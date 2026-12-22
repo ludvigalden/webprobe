@@ -1316,3 +1316,7 @@ exec-read-moves-light mode=exec doc=read-moves page=moves.html exit=0 hops=1
 exec-read-moves-full mode=exec doc=read-moves page=moves.html class=full exit=0 hops=1
 exec-goto-written-light mode=exec doc=goto-written page=left.html exit=0 hops=1
 exec-goto-written-full mode=exec doc=goto-written page=left.html class=full exit=0 hops=1
+exec-forged-light mode=exec doc=forged page=forged.html exit=0 hops=1
+exec-forged-full mode=exec doc=forged page=forged.html class=full exit=0 hops=1
+exec-custom-light mode=exec doc=custom page=custom.html exit=0 hops=1
+exec-custom-full mode=exec doc=custom page=custom.html class=full exit=0 hops=1

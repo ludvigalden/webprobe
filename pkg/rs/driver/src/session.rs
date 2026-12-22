@@ -2,9 +2,9 @@
 //! domains enabled by name, its commands wrapped in the session id
 //! (flat demux over one websocket).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use webprobe_lease::Class;
@@ -34,6 +34,29 @@ pub struct Session {
     pub target_id: TargetId,
     /// Whether a router already answers the session's paused requests.
     routed: Arc<AtomicBool>,
+    /// The world of webprobe's own scripts in the document that stands.
+    world: Arc<World>,
+}
+
+/// The name of the world webprobe's own scripts run in: it shares the
+/// page's document and none of its globals, so a page that replaces
+/// `JSON.stringify` or `querySelector` decides nothing a script here
+/// answers.
+pub(crate) const WORLD: &str = "webprobe";
+
+/// How often a script is sent again whose world went with its document
+/// before it ran.
+const WORLD_TRIES: usize = 5;
+/// The pause before it is, longer each time.
+const WORLD_PAUSE: Duration = Duration::from_millis(10);
+
+struct World {
+    /// The execution context, until its document goes.
+    context: Mutex<Option<i64>>,
+    /// The mark the world carries. A browser may give a later document's
+    /// context the number of one that is gone: a script that finds no mark
+    /// is in another world and runs nothing.
+    mark: String,
 }
 
 impl Session {
@@ -43,6 +66,10 @@ impl Session {
             session_id,
             target_id,
             routed: Arc::new(AtomicBool::new(false)),
+            world: Arc::new(World {
+                context: Mutex::new(None),
+                mark: format!("webprobe-{}", crate::netcount::own_token()),
+            }),
         }
     }
 
@@ -74,45 +101,99 @@ impl Session {
             .call(method, params, Some(&self.session_id), deadline)
     }
 
-    /// Evaluate an expression in the session, its value returned
+    /// The execution context of webprobe's own scripts in the document that
+    /// stands, made on first use.
+    pub(crate) fn world(&self, deadline: Duration) -> Result<i64, Error> {
+        let mut context = self.world.context.lock().unwrap();
+        if let Some(id) = *context {
+            return Ok(id);
+        }
+        let made = self.call_within(
+            "Page.createIsolatedWorld",
+            json!({ "frameId": self.target_id, "worldName": WORLD }),
+            deadline,
+        )?;
+        let id = made
+            .get("executionContextId")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| Error::Protocol("the isolated world has no context".to_owned()))?;
+        let mark = Value::from(self.world.mark.as_str());
+        self.call_within(
+            "Runtime.evaluate",
+            json!({ "expression": format!("globalThis[{mark}]=1"), "contextId": id }),
+            deadline,
+        )?;
+        *context = Some(id);
+        Ok(id)
+    }
+
+    /// Forget the world a document took with it.
+    pub(crate) fn leave_world(&self) {
+        *self.world.context.lock().unwrap() = None;
+    }
+
+    /// `Runtime.evaluate` in webprobe's own world. A script whose world was
+    /// gone before it ran is sent to the next document's; one that began
+    /// is never sent again.
+    pub(crate) fn evaluate_in_world(
+        &self,
+        mut params: Value,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
+        let until = Instant::now() + deadline;
+        let mark = Value::from(self.world.mark.as_str());
+        let script = params["expression"].as_str().unwrap_or_default();
+        let script = script.trim_end().trim_end_matches(';');
+        params["expression"] = json!(format!("globalThis[{mark}]===1?({script}\n):{mark}"));
+        let mut tried = 0;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            tried += 1;
+            let answer = self.world(left).and_then(|id| {
+                params["contextId"] = json!(id);
+                self.call_within("Runtime.evaluate", params.clone(), left)
+            });
+            let elsewhere = match &answer {
+                Ok(answer) => answer.pointer("/result/value") == Some(&mark),
+                Err(Error::Protocol(why)) => {
+                    why.contains("Cannot find context") || why.contains("No frame")
+                }
+                Err(_) => false,
+            };
+            if !elsewhere {
+                return answer;
+            }
+            self.leave_world();
+            if tried >= WORLD_TRIES {
+                return answer.and(Err(Error::Protocol(
+                    "Cannot find context with specified id".to_owned(),
+                )));
+            }
+            std::thread::sleep(WORLD_PAUSE * tried as u32);
+        }
+    }
+
+    /// Evaluate an expression in webprobe's own world, its value returned
     /// by-value when there is one.
-    pub fn evaluate(&self, expression: &str) -> Result<Value, Error> {
+    pub(crate) fn read(&self, expression: &str) -> Result<Value, Error> {
         Ok(self.outcome(expression)?.unwrap_or(Value::Null))
     }
 
     /// The same, with what the expression threw where it threw.
     pub(crate) fn outcome(&self, expression: &str) -> Result<Result<Value, String>, Error> {
+        let params = json!({ "expression": expression, "returnByValue": true });
+        value_of(&self.evaluate_in_world(params, CALL_TIMEOUT)?)
+    }
+
+    /// Evaluate an expression in the page's own world, which the page
+    /// governs: for what only the page's scripts know.
+    pub fn evaluate(&self, expression: &str) -> Result<Value, Error> {
         let params = EvaluateParams {
             expression: expression.to_owned(),
             return_by_value: Some(true),
             ..EvaluateParams::default()
         };
-        let returned = self.command(&params)?;
-        // The page's own scripts throw a SyntaxError too, from a getter a
-        // read calls: only the browser's words for a selector count.
-        let thrown = returned
-            .pointer("/exceptionDetails/exception")
-            .filter(|thrown| {
-                thrown.get("className").and_then(Value::as_str) == Some("DOMException")
-            })
-            .and_then(|thrown| thrown.get("description").and_then(Value::as_str))
-            .and_then(|thrown| thrown.strip_prefix("SyntaxError: "))
-            .filter(|thrown| {
-                thrown.contains("is not a valid selector")
-                    || thrown.starts_with("The string did not match the expected pattern")
-            });
-        if let Some(thrown) = thrown {
-            let first = thrown.lines().next().unwrap_or_default();
-            return Err(Error::Selector(first.to_owned()));
-        }
-        if let Some(threw) = threw(&returned) {
-            return Ok(Err(threw));
-        }
-        Ok(Ok(returned
-            .get("result")
-            .and_then(|result| result.get("value"))
-            .cloned()
-            .unwrap_or(Value::Null)))
+        Ok(value_of(&self.command(&params)?)?.unwrap_or(Value::Null))
     }
 
     /// Send a typed command and return its decoded result object.
@@ -164,6 +245,34 @@ impl Session {
     pub fn subscribe(&self, method: &str) -> std::sync::mpsc::Receiver<crate::transport::Event> {
         self.transport.subscribe(method)
     }
+}
+
+/// An evaluation's value, or what it threw; a selector the browser refused
+/// is an error of its own.
+fn value_of(returned: &Value) -> Result<Result<Value, String>, Error> {
+    // The page's own scripts throw a SyntaxError too, from a getter a
+    // read calls: only the browser's words for a selector count.
+    let thrown = returned
+        .pointer("/exceptionDetails/exception")
+        .filter(|thrown| thrown.get("className").and_then(Value::as_str) == Some("DOMException"))
+        .and_then(|thrown| thrown.get("description").and_then(Value::as_str))
+        .and_then(|thrown| thrown.strip_prefix("SyntaxError: "))
+        .filter(|thrown| {
+            thrown.contains("is not a valid selector")
+                || thrown.starts_with("The string did not match the expected pattern")
+        });
+    if let Some(thrown) = thrown {
+        let first = thrown.lines().next().unwrap_or_default();
+        return Err(Error::Selector(first.to_owned()));
+    }
+    if let Some(threw) = threw(returned) {
+        return Ok(Err(threw));
+    }
+    Ok(Ok(returned
+        .get("result")
+        .and_then(|result| result.get("value"))
+        .cloned()
+        .unwrap_or(Value::Null)))
 }
 
 /// What a script threw, in the engine's words, from an evaluation's answer.

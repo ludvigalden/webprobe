@@ -573,14 +573,14 @@ fn stability_observer() -> String {
 /// it holds now and on every document it navigates to.
 pub(crate) fn install_layout_observers(page: &crate::session::Session) -> Result<(), PageError> {
     for source in layout_observer_sources() {
-        page.call(
-            "Runtime.evaluate",
+        page.evaluate_in_world(
             json!({ "expression": source, "returnByValue": true }),
+            crate::session::CALL_TIMEOUT,
         )
         .map_err(backend)?;
         page.call(
             "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": source }),
+            json!({ "source": source, "worldName": crate::session::WORLD }),
         )
         .map_err(backend)?;
     }

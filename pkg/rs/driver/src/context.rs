@@ -865,7 +865,7 @@ impl CdpPage {
         sessions.extend(self.session.clone());
         let mut urls = Vec::new();
         for session in sessions {
-            let answer = session.evaluate("location.href").map_err(backend)?;
+            let answer = session.read("location.href").map_err(backend)?;
             if let Some(url) = answer.as_str()
                 && url != "about:blank"
             {
@@ -1021,6 +1021,7 @@ impl CdpPage {
                 .and_then(|context| context.viewport.clone())
                 .and_then(|(_, _, dpr)| dpr);
             self.apply_viewport(width, height, dpr.as_deref())?;
+            self.next_frame()?;
         }
         Ok(())
     }
@@ -1156,6 +1157,7 @@ impl CdpPage {
             self.page_mut()?
                 .call("Emulation.setEmulatedMedia", params)
                 .map_err(backend)?;
+            self.next_frame()?;
         }
         if let Some(enabled) = touch {
             self.gate(Capability::EmulationViewport)?;
@@ -2411,7 +2413,7 @@ pub(crate) fn prepare_paused(
         for source in crate::geometry::layout_observer_sources() {
             commands.push((
                 "Page.addScriptToEvaluateOnNewDocument",
-                json!({ "source": source }),
+                json!({ "source": source, "worldName": crate::session::WORLD }),
             ));
         }
     }

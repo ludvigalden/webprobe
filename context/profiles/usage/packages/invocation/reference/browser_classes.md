@@ -88,11 +88,14 @@ check on light would pass or fail on made-up numbers. So:
   chromium answer each at once: an `alert` and the question before leaving
   a page are accepted, a `confirm` and a `prompt` cancelled. A page that
   must hear yes gets it from an `init-script` that replaces `confirm`;
-- a read is as honest as the page it reads: webprobe's reads run in the
-  page's own JavaScript, on both classes, so a page that replaces what
-  they use (`JSON.stringify`, `getComputedStyle`, on light `fetch`)
-  decides what they answer. A check says what a page shows of itself; it
-  proves nothing about a page written to deceive;
+- webprobe's own reads and actions run beside the page's JavaScript, on
+  light and chromium: they share its document and none of its globals, so
+  a page that replaces `JSON.stringify`, `getComputedStyle` or
+  `querySelector` decides nothing they answer. Three things stay the
+  page's to say: what an `eval` or an `init-script` gets, a custom
+  element's own `value`, `checked` and `disabled`, and what the document
+  itself shows. On firefox and webkit every read runs in the page's own
+  JavaScript, so there a page can decide the answer;
 - a page whose script never ends ends the step it holds: on full as
   `step-timeout` (exit 3), since the browser still answers for itself; on
   light the whole engine is held, which is the browser's failure (exit

@@ -267,8 +267,19 @@ impl CdpPage {
     /// The remote object of one matched backend node.
     pub(crate) fn ax_object(&mut self, backend: i64) -> Result<String, PageError> {
         let page = self.session()?;
-        let resolved = page
-            .call("DOM.resolveNode", json!({ "backendNodeId": backend }))
+        let resolve = || {
+            let world = page.world(crate::session::CALL_TIMEOUT)?;
+            page.call(
+                "DOM.resolveNode",
+                json!({ "backendNodeId": backend, "executionContextId": world }),
+            )
+        };
+        // The world kept may have gone with the last document.
+        let resolved = resolve()
+            .or_else(|_| {
+                page.leave_world();
+                resolve()
+            })
             .map_err(PageError::Backend)?;
         resolved
             .pointer("/object/objectId")
@@ -316,7 +327,7 @@ impl CdpPage {
         self.object_body(&object, count, body)
     }
 
-    /// Run one function in the page's main world with the matched
+    /// Run one function in webprobe's own world with the matched
     /// elements as its spread arguments: the elision membership a
     /// layout-shift read needs, without leaving a handle behind.
     pub(crate) fn ax_call_over(

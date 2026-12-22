@@ -270,7 +270,18 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let read = self.state_probe(target)?;
+            let mut read = self.state_probe(target)?;
+            // A custom element's `disabled` is its page's.
+            if read.get("cu").and_then(Json::as_u64) == Some(1)
+                && matches!(state, ElementState::Enabled | ElementState::Disabled)
+            {
+                let own = "return JSON.stringify({en:e.disabled===true?0:1});";
+                match self.reread(|page| page.act_in_page(target, own)) {
+                    Ok(told) => read["en"] = told["en"].clone(),
+                    Err(PageError::LocatorZero(_)) => read = json!({ "z": 1 }),
+                    Err(other) => return Err(other),
+                }
+            }
             // Ambiguity errors at once: a locator that matches several
             // never waits its bound out, and never silently picks one.
             // `amb`, not `a` — the state body's own `a` is attached.
@@ -336,6 +347,7 @@ impl CdpPage {
              if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){v=false;break;}}\
              return JSON.stringify({a:e.isConnected?1:0,v:v?1:0,\
              en:e.matches(':disabled')||e.disabled===true?0:1,\
+             cu:e.localName.includes('-')&&!e.matches(':disabled')?1:0,\
              f:e.ownerDocument.activeElement===e?1:0});";
 
     /// The one-shot state probe of an element: its match, then the

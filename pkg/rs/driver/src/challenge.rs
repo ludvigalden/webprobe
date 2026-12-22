@@ -173,7 +173,7 @@ impl Site for CdpPage {
             _ => ("g-recaptcha-response", ".g-recaptcha"),
         };
         let fields = self
-            .evaluate_json(&delivery(response, container, &solution.token))?
+            .page_json(&delivery(response, container, &solution.token))?
             .get("fields")
             .and_then(Json::as_u64)
             .unwrap_or(0);

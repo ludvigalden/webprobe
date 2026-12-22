@@ -386,6 +386,8 @@ fn answer(
                         "revision": "@fixture",
                         "userAgent": "fixture"
                     }),
+                    // The driver's own world: every page here has the one.
+                    ("Page.createIsolatedWorld", None) => json!({ "executionContextId": 7 }),
                     _ => json!({}),
                 };
                 let reply = json!({ "id": id, "result": result });
@@ -608,7 +610,7 @@ impl Catalog {
                     .get("expression")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let value = self.evaluate(expression)?;
+                let value = self.evaluate(own_script(expression))?;
                 (
                     json!({ "result": { "type": "string", "value": value } }),
                     Vec::new(),
@@ -676,6 +678,10 @@ impl Catalog {
             if count == 0 {
                 return Some(json!({ "z": 1, "n": 0 }).to_string());
             }
+            // No element of the catalog is a custom one.
+            if expression.contains("const custom=") {
+                return Some(json!({ "c": false }).to_string());
+            }
             if expression.contains("getAttribute(\"data-to\")") {
                 return Some(json!({ "v": (self.at + 2).to_string() }).to_string());
             }
@@ -685,6 +691,17 @@ impl Catalog {
         }
         None
     }
+}
+
+/// The script inside the guard the driver sends one with, which asks
+/// first whether it runs in the driver's own world.
+fn own_script(expression: &str) -> &str {
+    let Some((_, guarded)) = expression.split_once("]===1?(") else {
+        return expression;
+    };
+    guarded
+        .rsplit_once("\n):")
+        .map_or(expression, |(script, _)| script)
 }
 
 /// The first selector a script passes to `querySelectorAll`, the JSON

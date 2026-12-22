@@ -349,7 +349,7 @@ fn light_fidelity(
         )));
     }
     let read = session
-        .evaluate(
+        .read(
             "Object.getOwnPropertyDescriptor(Document.prototype,'characterSet').get.call(document)",
         )
         .map_err(|error| PageError::SourceUnavailable(format!("{SOURCE_CALL_FAILED}: {error}")))?;

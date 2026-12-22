@@ -262,7 +262,7 @@ impl CdpPage {
                 return Err(PageError::Cancelled);
             }
             let state = session
-                .evaluate("JSON.stringify([location.href, document.readyState])")
+                .read("JSON.stringify([location.href, document.readyState])")
                 .map_err(PageError::Backend)?;
             let pair: Option<(String, String)> = state
                 .as_str()

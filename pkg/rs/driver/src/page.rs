@@ -16,7 +16,6 @@ use crate::interact::{SHIFT_BIT, key_of, modifier_bits, quote, set_key_fields};
 
 use crate::Error;
 use crate::launch::Driver;
-use crate::protocol::runtime::EvaluateParams;
 use crate::session::{CALL_TIMEOUT, Session};
 use crate::transport::Event;
 
@@ -34,12 +33,8 @@ fn holds_page(status: u64) -> Result<(), PageError> {
 /// How long the round behind an action may take: a page that is busy
 /// longer has told nothing, and the next step waits for it.
 const OPENING_ROUND: Duration = Duration::from_secs(1);
-/// One turn of the page's own loop. A page with a clock of its own, as a
-/// test installs, may never call back, so its `setTimeout` is used only
-/// where it is the browser's.
-const ROUND: &str = "new Promise(done=>{\
-     if(/\\[native code\\]/.test(Function.prototype.toString.call(setTimeout)))setTimeout(done,0);\
-     else{const c=new MessageChannel();c.port1.onmessage=done;c.port2.postMessage(0);}})";
+/// One turn of the page's own loop.
+const ROUND: &str = "new Promise(done=>setTimeout(done,0))";
 
 /// How long the history-settle poll sleeps between probes.
 const HISTORY_POLL: Duration = Duration::from_millis(30);
@@ -1114,6 +1109,15 @@ impl CdpPage {
             .map_err(|error| PageError::Backend(Error::Protocol(format!("the page read: {error}"))))
     }
 
+    /// The same in the page's own world, for what its scripts alone know.
+    pub(crate) fn page_json(&mut self, script: &str) -> Result<Json, PageError> {
+        match self.page_mut()?.evaluate(script)?.as_str() {
+            Some(text) => crate::transport::parse_json(text)
+                .map_err(|error| Error::Protocol(format!("the page read: {error}")).into()),
+            None => Err(Error::Protocol("the page read answered no string".into()).into()),
+        }
+    }
+
     pub(crate) fn text(&mut self, script: &str) -> Result<String, PageError> {
         let answer = self
             .page_mut()?
@@ -1160,18 +1164,17 @@ impl CdpPage {
         }
         let token = crate::netcount::own_token();
         let header = crate::netcount::OWN_REQUEST_HEADER;
-        let params = EvaluateParams {
-            expression: format!(
+        let params = json!({
+            "expression": format!(
                 "fetch(location.href,{{headers:{{'{header}':'{token}'}}}})\
                  .then(r=>String(r.status)).catch(()=>'')"
             ),
-            return_by_value: Some(true),
-            await_promise: Some(true),
-            ..EvaluateParams::default()
-        };
+            "returnByValue": true,
+            "awaitPromise": true,
+        });
         let net = page.transport().net();
         net.exempt(&token);
-        let answer = page.command(&params);
+        let answer = page.evaluate_in_world(params, CALL_TIMEOUT);
         net.retire(&token);
         let answer = answer.map_err(|error| deadline(error, "the status read", CALL_TIMEOUT))?;
         let observed = answer
@@ -1272,6 +1275,115 @@ impl CdpPage {
         }
         let script = self.act_on(target, body)?;
         self.evaluate_json(&script)
+    }
+
+    /// Let the page draw once: the browser tells it of a wheel, a scroll and
+    /// a new size with its next frame, and the step's effect is there for
+    /// the one after. A page that draws nothing is not waited for.
+    pub(crate) fn next_frame(&mut self) -> Result<(), PageError> {
+        if self.light() {
+            return Ok(());
+        }
+        let page = self.session()?;
+        let frame = "new Promise(done=>{requestAnimationFrame(()=>setTimeout(done,0));\
+             setTimeout(done,200);})";
+        let _ = page.evaluate_in_world(
+            json!({ "expression": frame, "awaitPromise": true }),
+            OPENING_ROUND,
+        );
+        Ok(())
+    }
+
+    /// Whether the element is a custom one, or one of its insides, or holds
+    /// one: what such an element calls its `value` or `checked` is a
+    /// property its page wrote, which webprobe's own world does not see.
+    pub(crate) fn is_custom(&mut self, target: &str, within: bool) -> Result<bool, PageError> {
+        let body = format!(
+            "const custom=x=>!!x&&(x.localName.includes('-')||x.hasAttribute('is'));\
+             const host=e.getRootNode().host;let c=custom(e)||custom(host);\
+             if({within}){{const l=e.closest('label')||e;\
+             c=c||custom(l.control)||[...l.querySelectorAll('*')].some(custom);}}\
+             return JSON.stringify({{c:c}});"
+        );
+        let read = self.act_checked(target, &body)?;
+        Ok(read.get("c").and_then(Json::as_bool) == Some(true))
+    }
+
+    /// `act_checked` in the page's own world, for a custom element's own
+    /// properties: the element is found in webprobe's, and handed over.
+    pub(crate) fn act_in_page(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
+        let (object, count) = self.single_object(target)?;
+        let object = self.handed_over(&object)?;
+        self.object_body(&object, count, body)
+    }
+
+    /// One element of webprobe's own world as the page's world has it.
+    fn handed_over(&mut self, object: &str) -> Result<String, PageError> {
+        let page = self.session()?;
+        let node = page
+            .call("DOM.describeNode", json!({ "objectId": object }))
+            .map_err(PageError::Backend)?;
+        let resolved = page
+            .call(
+                "DOM.resolveNode",
+                json!({ "backendNodeId": node.pointer("/node/backendNodeId") }),
+            )
+            .map_err(PageError::Backend)?;
+        resolved
+            .pointer("/object/objectId")
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Protocol("the element resolved to no object".into()).into())
+    }
+
+    /// Fill the `value` cells of a list item webprobe's own world found
+    /// none for: a custom element's value is a property of its page's.
+    fn custom_values(
+        &mut self,
+        item: impl FnOnce(&mut Self) -> Result<Option<String>, PageError>,
+        fields: &[ListField],
+        row: &mut [Option<String>],
+    ) -> Result<(), PageError> {
+        let wanted: Vec<usize> = (0..row.len().min(fields.len()))
+            .filter(|&at| row[at].is_none() && matches!(fields[at].kind, FieldKind::Value))
+            .collect();
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let Some(item) = item(self)? else {
+            return Ok(());
+        };
+        for at in wanted {
+            let scope = match &fields[at].of {
+                Some(of) => format!("this.querySelector({})", self.parts(of)?.1),
+                None => "this".to_owned(),
+            };
+            let out = self
+                .session()?
+                .call(
+                    "Runtime.callFunctionOn",
+                    json!({
+                        "functionDeclaration": format!(
+                            "function(){{const s={scope};return s&&(s.localName.includes('-')\
+                             ||s.hasAttribute('is'))?s:null;}}"
+                        ),
+                        "objectId": item,
+                        "returnByValue": false,
+                    }),
+                )
+                .map_err(PageError::Backend)?;
+            let Some(element) = out.pointer("/result/objectId").and_then(Json::as_str) else {
+                continue;
+            };
+            let element = self.handed_over(element)?;
+            let read = self.object_body(
+                &element,
+                1,
+                "return JSON.stringify({v:e.value===undefined?null:String(e.value)});",
+            )?;
+            row[at] = read.get("v").and_then(Json::as_str).map(str::to_owned);
+        }
+        Ok(())
     }
 
     /// `act_eval` with the floor's zero, ambiguous and out-of-range
@@ -1457,9 +1569,9 @@ impl CdpPage {
             }
         } else {
             let out = page
-                .call(
-                    "Runtime.evaluate",
+                .evaluate_in_world(
                     json!({ "expression": expression, "returnByValue": false }),
+                    CALL_TIMEOUT,
                 )
                 .map_err(backend)?;
             let object = out
@@ -2194,7 +2306,7 @@ impl BrowserDriver for CdpPage {
             )));
         }
         // A page that answers after all was only slow.
-        match session.evaluate("1") {
+        match session.read("1") {
             Ok(_) => PageError::Busy(said),
             Err(_) => PageError::Silent(said),
         }
@@ -2422,8 +2534,18 @@ impl BrowserDriver for CdpPage {
             "const v=({read})(e);\
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
-        let read = self.reread(|page| page.act_eval(locator, &script))?;
-        self.resolved(locator, &read)?;
+        let read = self.reread(|page| {
+            let read = page.act_eval(locator, &script)?;
+            page.resolved(locator, &read)?;
+            // The page's own property is the value of a custom element.
+            if kind == ElementKind::Value
+                && read.get("v") == Some(&Json::Null)
+                && page.is_custom(locator, false)?
+            {
+                return page.act_in_page(locator, &script);
+            }
+            Ok(read)
+        })?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
             Some(Json::Null) | None => Err(PageError::ValueAbsent(locator.to_owned())),
@@ -2510,7 +2632,9 @@ impl BrowserDriver for CdpPage {
             for object in &matched[..take] {
                 let item = "const item=e;const row=[];{cells}return JSON.stringify(row);";
                 let read = self.object_body(object, count, &item.replace("{cells}", &cells))?;
-                rows.push(list_row_of(&read));
+                let mut row = list_row_of(&read);
+                self.custom_values(|_| Ok(Some(object.clone())), fields, &mut row)?;
+                rows.push(row);
             }
             return Ok(rows);
         }
@@ -2523,7 +2647,9 @@ impl BrowserDriver for CdpPage {
             for backend in &matched[..take] {
                 let item = "const item=e;const row=[];{cells}return JSON.stringify(row);";
                 let read = self.ax_body(*backend, count, &item.replace("{cells}", &cells))?;
-                rows.push(list_row_of(&read));
+                let mut row = list_row_of(&read);
+                self.custom_values(|page| page.ax_object(*backend).map(Some), fields, &mut row)?;
+                rows.push(row);
             }
             return Ok(rows);
         }
@@ -2543,7 +2669,12 @@ impl BrowserDriver for CdpPage {
                 "the list read answered no rows".into(),
             )));
         };
-        Ok(rows.iter().map(list_row_of).collect())
+        let mut rows: Vec<_> = rows.iter().map(list_row_of).collect();
+        for (at, row) in rows.iter_mut().enumerate() {
+            let item = format!("{}.querySelectorAll({root})[{at}]", self.doc_expr());
+            self.custom_values(|page| page.object_of(&item), fields, row)?;
+        }
+        Ok(rows)
     }
 
     fn read_style(
@@ -2684,8 +2815,7 @@ impl BrowserDriver for CdpPage {
         // whether the page is being left. A page that is gone by then
         // answers with an error, which says the same.
         let round = || {
-            let _ = page.call_within(
-                "Runtime.evaluate",
+            let _ = page.evaluate_in_world(
                 json!({ "expression": ROUND, "awaitPromise": true }),
                 until
                     .saturating_duration_since(Instant::now())
@@ -2718,10 +2848,16 @@ impl BrowserDriver for CdpPage {
 
     fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        let read = self.act_checked(target, FIELD_STATE)?;
+        // A custom element's `value` is its page's, and so is its setter.
+        let act = if self.is_custom(target, false)? {
+            Self::act_in_page
+        } else {
+            Self::act_checked
+        };
+        let read = act(self, target, FIELD_STATE)?;
         fillable(target, &read, self.light())?;
         let quoted = quote(value)?;
-        let asked = self.act_checked(target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
+        let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
         if self.light() {
             let node = self.node_id(target)?;
@@ -2739,7 +2875,7 @@ impl BrowserDriver for CdpPage {
                     other => backend(other),
                 })?;
             // A field may take none of it, as one of a color does a name.
-            let holds = self.act_checked(target, FIELD_HOLDS)?;
+            let holds = act(self, target, FIELD_HOLDS)?;
             let same = holds
                 .get("v")
                 .and_then(Json::as_str)
@@ -2762,7 +2898,7 @@ impl BrowserDriver for CdpPage {
                  e.dispatchEvent(new Event('input',{bubbles:true}));\
                  e.dispatchEvent(new Event('change',{bubbles:true}));\
                  return JSON.stringify({v:VALUE});";
-            self.act_checked(target, &body.replace("VALUE", &quoted))?;
+            act(self, target, &body.replace("VALUE", &quoted))?;
             let longer = longer(&read, value);
             self.doubtful = locked(&read).is_some() || longer.is_some();
             Ok(match locked(&read) {
@@ -2818,7 +2954,12 @@ impl BrowserDriver for CdpPage {
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        self.act_checked(target, "e.focus();return JSON.stringify({done:1});")?;
+        let focus = "e.focus();return JSON.stringify({done:1});";
+        if self.is_custom(target, false)? {
+            self.act_in_page(target, focus)?;
+        } else {
+            self.act_checked(target, focus)?;
+        }
         Ok(format!("focused {target}"))
     }
 
@@ -2833,7 +2974,13 @@ impl BrowserDriver for CdpPage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        let read = self.act_checked(target, BOX_STATE)?;
+        // A custom element's `checked` is its page's.
+        let act = if self.is_custom(target, true)? {
+            Self::act_in_page
+        } else {
+            Self::act_checked
+        };
+        let read = act(self, target, BOX_STATE)?;
         // The desired state is `!uncheck`; only a box not in it is
         // clicked.
         if box_checked(target, &read)? != uncheck {
@@ -2848,7 +2995,7 @@ impl BrowserDriver for CdpPage {
         } else {
             self.scroll_into_view(target)?;
             let (x, y) = self.center(target)?;
-            let aside = self.act_checked(target, BOX_ASIDE)?;
+            let aside = act(self, target, BOX_ASIDE)?;
             if let Some(kind) = aside.get("o").and_then(Json::as_str) {
                 return Err(PageError::NoEffect(format!(
                     "the middle of {target} is a {kind}, which would get the click: name the box itself"
@@ -2859,7 +3006,7 @@ impl BrowserDriver for CdpPage {
             over
         };
         box_took(target, &read, uncheck, &over, || {
-            self.act_checked(BOX_AFTER_ON, BOX_AFTER)
+            act(self, BOX_AFTER_ON, BOX_AFTER)
         })?;
         Ok(format!(
             "{} {target}",
@@ -2901,6 +3048,7 @@ impl BrowserDriver for CdpPage {
             && scroll.to.is_none()
         {
             self.scroll_into_view(target)?;
+            self.next_frame()?;
             return Ok(format!("scrolled {target} into view"));
         }
         if let Some(target) = &scroll.target
@@ -2921,6 +3069,7 @@ impl BrowserDriver for CdpPage {
                 1,
                 &format!("{action}return JSON.stringify({{done:1}});"),
             )?;
+            self.next_frame()?;
             return Ok(format!("scrolled {target}"));
         }
         let (scope, on) = match &scroll.target {
@@ -2946,6 +3095,7 @@ impl BrowserDriver for CdpPage {
              return JSON.stringify({{done:1}});}})()"
         );
         self.evaluate_json(&script)?;
+        self.next_frame()?;
         Ok(format!("scrolled{on}"))
     }
 
@@ -3004,6 +3154,7 @@ impl BrowserDriver for CdpPage {
                 json!({ "type": "mouseMoved", "x": from_x + (x - from_x) * share, "y": from_y + (y - from_y) * share }),
             )?;
         }
+        self.next_frame()?;
         Ok(format!(
             "moved to {target} at {x:.0},{y:.0} over {steps} step(s)"
         ))
@@ -3024,6 +3175,7 @@ impl BrowserDriver for CdpPage {
                 "deltaY": dy,
             }),
         )?;
+        self.next_frame()?;
         Ok(format!("wheeled {target} by {dx},{dy}"))
     }
 

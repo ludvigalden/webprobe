@@ -115,9 +115,9 @@ impl CdpPage {
     pub(crate) fn object_of(&mut self, expression: &str) -> Result<Option<String>, PageError> {
         let out = self
             .session()?
-            .call(
-                "Runtime.evaluate",
+            .evaluate_in_world(
                 json!({ "expression": expression, "returnByValue": false }),
+                crate::session::CALL_TIMEOUT,
             )
             .map_err(PageError::Backend)?;
         thrown(&out, "the element expression")?;
