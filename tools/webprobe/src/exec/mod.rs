@@ -3146,7 +3146,7 @@ impl Interp<'_, '_> {
                             return self.error_flow(
                                 detail,
                                 &info,
-                                Code::UnsetVariable,
+                                Code::OperandInvalid,
                                 "the hit-test point is not two numbers".to_owned(),
                             );
                         }
@@ -5536,7 +5536,7 @@ impl Interp<'_, '_> {
                         .map_err(|why| (Code::UnsetVariable, why))?;
                     resolved.parse::<u64>().map_err(|_| {
                         (
-                            Code::UnsetVariable,
+                            Code::OperandInvalid,
                             format!("`viewport {resolved}` is not a whole number of pixels"),
                         )
                     })
@@ -5937,7 +5937,7 @@ impl Interp<'_, '_> {
                 return self.error_flow(
                     detail,
                     &info,
-                    Code::UnsetVariable,
+                    Code::OperandInvalid,
                     "`each` iterates a captured list".to_owned(),
                 );
             }
@@ -6375,7 +6375,7 @@ impl Interp<'_, '_> {
                             return self.error_flow(
                                 self.detail(&info),
                                 &info,
-                                Code::UnsetVariable,
+                                Code::OperandInvalid,
                                 "the actual operand of `expect-fields` is a namespace whose \
                                  fields are not all values; name the record inside it"
                                     .to_owned(),
@@ -6386,7 +6386,7 @@ impl Interp<'_, '_> {
                         return self.error_flow(
                             self.detail(&info),
                             &info,
-                            Code::UnsetVariable,
+                            Code::OperandInvalid,
                             "the actual operand of `expect-fields` is neither a record nor a \
                              list of records"
                                 .to_owned(),
@@ -6407,12 +6407,18 @@ impl Interp<'_, '_> {
                     row_info.label = Some(row.name.clone());
                     // The row holds when every item's field satisfies
                     // it; the first violating value is what shows.
-                    let judged = (|| -> Result<Option<String>, String> {
-                        let expected = self.scalar(&row.expected)?;
+                    let judged = (|| -> Result<Option<String>, (Code, String)> {
+                        let expected = self.scalar_operand(&row.expected)?;
                         let mut violating = None;
                         for captured in &records {
                             let value = captured.field(&row.name).ok_or_else(|| {
-                                format!("one record has no `{}` field this row judges", row.name)
+                                (
+                                    Code::OperandInvalid,
+                                    format!(
+                                        "one record has no `{}` field this row judges",
+                                        row.name
+                                    ),
+                                )
                             })?;
                             let held = compare(
                                 &Scalar::Str(value.to_owned()),
@@ -6429,8 +6435,8 @@ impl Interp<'_, '_> {
                     })();
                     let detail = self.detail(&row_info);
                     match judged {
-                        Err(why) => {
-                            return self.error_flow(detail, &row_info, Code::UnsetVariable, why);
+                        Err((code, why)) => {
+                            return self.error_flow(detail, &row_info, code, why);
                         }
                         Ok(violating) => {
                             let status = if violating.is_none() {
@@ -6467,10 +6473,7 @@ impl Interp<'_, '_> {
                 let started = Instant::now();
                 let mut detail = self.detail(&info);
                 let held = match self.operand(list) {
-                    Err(why) => Err(why),
-                    Ok(Val::Scalar(_)) => {
-                        Err("the list operand of `expect-ordered` is not a list".to_owned())
-                    }
+                    Err(why) => Err((Code::UnsetVariable, why)),
                     Ok(Val::List(rows)) => {
                         let items: Result<Vec<String>, String> = rows
                             .iter()
@@ -6481,25 +6484,30 @@ impl Interp<'_, '_> {
                                 None => Ok(row.render()),
                             })
                             .collect();
-                        items.map(|items| {
-                            let broken = disorder(&items, *asc, *strict);
-                            if let Some(at) = broken {
-                                detail.observed = Some(format!(
-                                    "{} before {} (items {} and {} of {})",
-                                    self.shown(&[list], items[at].clone()),
-                                    self.shown(&[list], items[at + 1].clone()),
-                                    at + 1,
-                                    at + 2,
-                                    items.len()
-                                ));
-                            }
-                            broken.is_none()
-                        })
+                        items
+                            .map_err(|why| (Code::OperandInvalid, why))
+                            .map(|items| {
+                                let broken = disorder(&items, *asc, *strict);
+                                if let Some(at) = broken {
+                                    detail.observed = Some(format!(
+                                        "{} before {} (items {} and {} of {})",
+                                        self.shown(&[list], items[at].clone()),
+                                        self.shown(&[list], items[at + 1].clone()),
+                                        at + 1,
+                                        at + 2,
+                                        items.len()
+                                    ));
+                                }
+                                broken.is_none()
+                            })
                     }
-                    Ok(_) => Err("the list operand of `expect-ordered` is not a list".to_owned()),
+                    Ok(_) => Err((
+                        Code::OperandInvalid,
+                        "the list operand of `expect-ordered` is not a list".to_owned(),
+                    )),
                 };
                 match held {
-                    Err(why) => self.error_flow(detail, &info, Code::UnsetVariable, why),
+                    Err((code, why)) => self.error_flow(detail, &info, code, why),
                     Ok(held) => {
                         let status = if held { Status::Ok } else { Status::Fail };
                         self.record(
@@ -6542,10 +6550,14 @@ impl Interp<'_, '_> {
                         }
                         Ok(held)
                     }
-                    _ => Err("`expect-same-set` compares two captured lists".to_owned()),
+                    (Err(why), _) | (_, Err(why)) => Err((Code::UnsetVariable, why)),
+                    _ => Err((
+                        Code::OperandInvalid,
+                        "`expect-same-set` compares two captured lists".to_owned(),
+                    )),
                 };
                 match held {
-                    Err(why) => self.error_flow(detail, &info, Code::UnsetVariable, why),
+                    Err((code, why)) => self.error_flow(detail, &info, code, why),
                     Ok(held) => {
                         let status = if held { Status::Ok } else { Status::Fail };
                         self.record(
@@ -7316,6 +7328,15 @@ impl Interp<'_, '_> {
         match self.operand(value)? {
             Val::Scalar(scalar) => Ok(scalar),
             _ => Err("the operand is a list".to_owned()),
+        }
+    }
+
+    /// One scalar operand of a check, a failure under its own code.
+    fn scalar_operand(&self, value: &KdlValue) -> Result<Scalar, (Code, String)> {
+        match self.operand(value) {
+            Ok(Val::Scalar(scalar)) => Ok(scalar),
+            Ok(_) => Err((Code::OperandInvalid, "the operand is a list".to_owned())),
+            Err(why) => Err((Code::UnsetVariable, why)),
         }
     }
 
@@ -8530,12 +8551,12 @@ fn pattern_failure(pattern: &str, error: &regex::Error) -> String {
 
 /// The report code a failed comparison ends its step with: a pattern
 /// that does not compile is `pattern-invalid`, every other failure
-/// (a missing number, a variable left unset) `unset-variable`.
+/// (text where a number is needed) `operand-invalid`.
 fn comparison_code(why: &str) -> Code {
     if why.starts_with("the pattern ") && why.contains(PATTERN_DOES_NOT_COMPILE) {
         Code::PatternInvalid
     } else {
-        Code::UnsetVariable
+        Code::OperandInvalid
     }
 }
 

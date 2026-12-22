@@ -692,7 +692,11 @@ numbers as numbers (`1.0` is `1`, `007` is `7`), whole ones digit by
 digit whatever their length (a number in a JSON read past 64 bits is
 rounded before that: carry such an id as a string), and any other pair as text; `matches
 "^007$"` tells the spelling. `lt`, `le`, `gt`, `ge` and `approx` take
-numbers alone. A list-typed actual — a
+numbers alone: over text they are the step error `operand-invalid` (exit
+3), and so is a value of the wrong shape under `expect-fields`,
+`expect-ordered` or `expect-same-set`, an `each` over what
+is no list, or a `hit-test` point or `viewport` that is no number. (Until the code existed these were reported as `unset-variable`;
+the exit code is unchanged.) A list-typed actual — a
 captured or file-sourced list — compares only under the list modes:
 `count-eq` holds when the list's length equals its expected operand,
 one nonnegative integer, and `contains-any` holds when at least one

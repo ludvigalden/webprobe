@@ -1259,3 +1259,9 @@ exec-act-no-effect-country-full  mode=exec doc=act-no-effect-country page=act-bo
 exec-act-state-light             mode=exec doc=act-state page=act-state.html exit=0
 exec-act-state-full              mode=exec doc=act-state page=act-state.html class=full exit=0
 exec-act-covered-full            mode=exec doc=act-covered page=act-state.html class=full exit=0 stdout=lies
+exec-operand-invalid-number      mode=exec doc=operand-invalid-number class=light exit=3 codes=operand-invalid
+exec-operand-invalid-fields      mode=exec doc=operand-invalid-fields class=light exit=3 codes=operand-invalid
+exec-operand-invalid-ordered     mode=exec doc=operand-invalid-ordered class=light exit=3 codes=operand-invalid
+exec-operand-invalid-each        mode=exec doc=operand-invalid-each class=light exit=3 codes=operand-invalid
+exec-operand-invalid-set         mode=exec doc=operand-invalid-set class=light exit=3 codes=operand-invalid
+exec-operand-invalid-point       mode=exec doc=operand-invalid-point class=full exit=3 codes=operand-invalid

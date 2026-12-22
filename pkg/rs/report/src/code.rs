@@ -264,6 +264,8 @@ codes! {
         "the `allow-hosts` guard refused a navigation's own request, or a redirect of it";
     ActionNoEffect => "action-no-effect", Error, final,
         "a `check`, `uncheck` or `fill` left its element as it was: a disabled or read-only one, or one with no such state";
+    OperandInvalid => "operand-invalid", Error, final,
+        "an operand holds a value its check cannot compare: text where a number is needed, or no list or record where one is";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {
