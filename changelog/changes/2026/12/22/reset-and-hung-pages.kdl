@@ -1,0 +1,14 @@
+change reset-and-hung-pages {
+    summary "A reset connection is no page, and a hung page is a failed step"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "tests/tools/webprobe-drive" \
+            "tools/webprobe"
+    commit "eb4ce259c9e0fb7f2d8774ee32ac913c931016f2"
+    commit "973675a7c283b63eafc4be3f3ac5174d2b5c8be4"
+    commit "3a94d4b9d814dc41e486087f11cd46eb84c82689"
+    detail """
+        On the full class a page whose script never ends is `step-timeout`, not a \
+        fault of the browser.
+        """
+}

@@ -1,0 +1,12 @@
+change operand-locator-refused {
+    summary "`vet` refuses a check that compares a locator's own text"
+    category changed
+    impact public
+    touches "context" "pkg/rs/plan"
+    commit "2712598ac2da2e5b9d6695dafe44e7db41985259"
+    commit "d7e5c09625fac2e2f6f3adf561638125a9c3aa2f"
+    detail """
+        `expect "css=#total" eq "3"` never read the page. It is refused as `operand- \
+        locator`.
+        """
+}

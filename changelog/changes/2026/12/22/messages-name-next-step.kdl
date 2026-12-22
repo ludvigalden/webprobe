@@ -1,0 +1,12 @@
+change messages-name-next-step {
+    summary "Messages say where a run stopped and what to do next"
+    category changed
+    impact public
+    touches "context" "tools/webprobe"
+    commit "738829aafd10cf2b994e4c6dfb9ca6d2cf0f88cb"
+    commit "818555abce2fe5f8c58e110d3fc04fd2b66c1a2d"
+    detail """
+        The verdict names the run's folder, a failure that ends the run names its \
+        step, and a param without a value names its flag.
+        """
+}

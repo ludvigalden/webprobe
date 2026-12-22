@@ -1,0 +1,12 @@
+change attach-keeps-off-debugging-port {
+    summary "An attached run's page does not open the browser's debugging port"
+    category security
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "f477adbe7387b942bc579cf265db5fc4e471b8dd"
+    detail """
+        A redirect, script or link that leads the page there is stopped with a \
+        warning. A popup or a sandboxed frame can still send a request, whose answer \
+        the page cannot read.
+        """
+}

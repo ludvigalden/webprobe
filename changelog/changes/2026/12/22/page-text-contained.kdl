@@ -1,0 +1,12 @@
+change page-text-contained {
+    summary "A page's text no longer passes for a line of the output"
+    category security
+    impact public
+    touches "context" "pkg/rs/report"
+    commit "1fa25e267aef950e247d3791a61dcf5764fe9438"
+    commit "7d27a3f3637a90da5bd342b130171b9fe8262889"
+    detail """
+        In the text and agent encodings, further lines of what a page wrote are \
+        indented, and control, direction and invisible characters are spelled out.
+        """
+}
