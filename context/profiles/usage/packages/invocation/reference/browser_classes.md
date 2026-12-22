@@ -85,6 +85,11 @@ check on light would pass or fail on made-up numbers. So:
   classes answer each at once: an `alert` and the question before leaving
   a page are accepted, a `confirm` and a `prompt` cancelled. A page that
   must hear yes gets it from an `init-script` that replaces `confirm`;
+- a read is as honest as the page it reads: webprobe's reads run in the
+  page's own JavaScript, on both classes, so a page that replaces what
+  they use (`JSON.stringify`, `getComputedStyle`, on light `fetch`)
+  decides what they answer. A check says what a page shows of itself; it
+  proves nothing about a page written to deceive;
 - `html source=#true` reads the main document as received on light
   as on full, for a document the light engine decoded as UTF-8. The
   light engine answers a document of any other encoding with its raw
