@@ -1,0 +1,9 @@
+<!doctype html>
+<title>asks</title>
+<h1>waiting</h1>
+<script>
+    const headers = { Authorization: "Bearer har-made-up-value", "X-Api-Key": "har-made-up-value", "X-Access-Key": "har-made-up-value", "X-Plain": "seen" };
+    fetch("/asked", { headers })
+        .then((answer) => answer.text())
+        .then(() => (document.querySelector("h1").textContent = "asked"));
+</script>

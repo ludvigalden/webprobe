@@ -35,6 +35,7 @@ attach-file-slow                 class=full mode=attach-file-slow
 attach-cookie-names              class=full mode=attach-cookie-names
 attach-session                   class=full mode=attach-session
 attach-left                      class=full mode=attach-left
+attach-gone                      class=full mode=attach-gone
 attach-refused                   class=full mode=attach-refused
 exec-pass-full                   mode=exec doc=pass class=full exit=0 witness=0 browser-log=1 browser-log-has=DevTools%20listening
 exec-pass-light                  mode=exec doc=pass class=light exit=0 browser-log=1 browser-log-has=server%20running
@@ -890,6 +891,11 @@ exec-crash-log-full              mode=exec-crash doc=crash-log class=full exit=4
 exec-har-full               mode=exec doc=har class=full exit=0 har=1
 exec-har-light              mode=exec doc=har class=light exit=0 har=1
 exec-har-secret             mode=exec doc=har-secret class=full exit=0 har=1 args=--set,api-token=drive-har-secret-value secret=drive-har-secret-value
+# What it says is what was sent: a redirect is an entry of its own with
+# its 302, an answer's headers are the server's, its size is the body's,
+# and a header that signs in keeps its name alone.
+exec-har-true-light         mode=exec doc=har-true page=har-asks.html class=light exit=0 hops=1 har=3 har-has=302%20/hop-host%20Content-Length=0,200%20/landed%20Content-Type=text/html%20size=341,200%20/asked%20Authorization=[withheld]%20X-Api-Key=[withheld]%20X-Plain=seen secret=har-made-up-value
+exec-har-true-full          mode=exec doc=har-true page=har-asks.html class=full exit=0 hops=1 har=3 har-has=302%20/hop-host%20Content-Length=0,200%20/landed%20Content-Type=text/html%20size=341,200%20/asked%20Authorization=[withheld]%20X-Api-Key=[withheld]%20X-Plain=seen secret=har-made-up-value
 exec-har-engine             mode=exec doc=har class=full args=--engine,firefox exit=2 codes=engine-lacks-capability
 
 # The diff verb over two real captured runs: one passing document and

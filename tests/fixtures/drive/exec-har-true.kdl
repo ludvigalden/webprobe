@@ -1,0 +1,13 @@
+// A HAR is read as what the browser sent and got: a redirect on the way
+// to the page, the page, and a request of its script's that signs in.
+probe "exec-har-true" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    har #true
+    page {
+        goto "/hop-host"
+        wait-text "css=h1" eq "asked"
+        text "css=h1" as=heading
+        expect "${heading}" eq "asked"
+    }
+}

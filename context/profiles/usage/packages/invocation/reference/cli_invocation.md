@@ -525,7 +525,8 @@ lines in its reason, so the cause shows without opening the file. A log
 that cannot be read, redacted or written fails a run that would
 otherwise stand (`persistence-failed`, `redaction-failed`); a run that
 already failed keeps its own reason. A run interrupted by a signal, and
-a `webprobe session`, keep no browser log.
+a `webprobe session`, keep no browser log, and the log of a run in an
+attached browser is empty: its output is not webprobe's to read.
 
 `webprobe run < <runid>/input.kdl`, from the same document root,
 reproduces a run. `events.ndjson` and `result.json` are written whatever
@@ -558,6 +559,12 @@ exits 0 when the runs
 agree, 1 when they differ, 2 when a run artifact is absent, unreadable
 or malformed (an interim `run.json`, a missing `result.json`, or two
 records naming different exits), and 6 on command-line misuse.
+
+A session's records carry each step's path without its command, since a
+host may name its commands anew every time. Steps of one path are
+paired in the order they ran: compare two sessions that sent the same
+commands in the same order, or run the commands as documents of their
+own.
 
 ## Browsers
 

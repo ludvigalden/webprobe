@@ -3751,12 +3751,14 @@ impl BrowserDriver for CdpPage {
 
     fn arm_har(&mut self) -> Result<(), PageError> {
         self.gate(Capability::NetworkEvents)?;
+        let counts_headers = !self.light();
         let transport = self.driver.transport();
         self.har = Some(crate::har::HarWatch::new(
             transport.subscribe("Network.requestWillBeSent"),
             transport.subscribe("Network.responseReceived"),
             transport.subscribe("Network.loadingFinished"),
             transport.subscribe("Network.loadingFailed"),
+            counts_headers,
         ));
         Ok(())
     }

@@ -34,7 +34,10 @@ against.
      line get no `result`;
    - a command read and still queued when the session ends on its
      timeout or on infrastructure, or sent after `close`, gets no
-     `result`.
+     `result`;
+   - a signal to the webprobe process ends it at once, the running
+     command without its `result`: the stream's end is the end of the
+     command, and its run tree records the interrupt.
 
    A host that sends one command at a time and waits for its `result`
    never has one queued.

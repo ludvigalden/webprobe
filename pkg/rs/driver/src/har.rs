@@ -15,6 +15,8 @@ struct Entry {
     /// entry's own duration, and a fallback pairing clock.
     started: Option<f64>,
     ended: Option<f64>,
+    /// The bytes the backend had counted when the load finished.
+    loaded: Option<i64>,
     /// The epoch seconds `requestWillBeSent` carried, when it did.
     wall: Option<f64>,
     method: String,
@@ -32,7 +34,44 @@ struct Reply {
     status_text: String,
     headers: Vec<(String, String)>,
     mime: String,
+    /// The bytes the backend had counted when the answer began.
     encoded: i64,
+}
+
+impl Reply {
+    fn read(response: &Value) -> Self {
+        let read = |key: &str| {
+            response
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Self {
+            status: response
+                .get("status")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+            status_text: read("statusText"),
+            headers: headers(response.get("headers")),
+            mime: read("mimeType"),
+            encoded: response
+                .get("encodedDataLength")
+                .and_then(Value::as_i64)
+                .unwrap_or(-1),
+        }
+    }
+
+    /// Where the answer sends the browser on to.
+    fn location(&self) -> &str {
+        if !(300..400).contains(&self.status) {
+            return "";
+        }
+        self.headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+            .map_or("", |(_, value)| value)
+    }
 }
 
 /// The recorder a run arms when its document opts in.
@@ -41,6 +80,9 @@ pub(crate) struct HarWatch {
     received: Receiver<Event>,
     finished: Receiver<Event>,
     failed: Receiver<Event>,
+    /// Whether the backend counts an answer's header bytes with its
+    /// body's, as chromium does.
+    counts_headers: bool,
     entries: Vec<Entry>,
     index: BTreeMap<String, usize>,
 }
@@ -51,12 +93,14 @@ impl HarWatch {
         received: Receiver<Event>,
         finished: Receiver<Event>,
         failed: Receiver<Event>,
+        counts_headers: bool,
     ) -> Self {
         Self {
             sent,
             received,
             finished,
             failed,
+            counts_headers,
             entries: Vec::new(),
             index: BTreeMap::new(),
         }
@@ -88,13 +132,21 @@ impl HarWatch {
         let Some(id) = text(&event.params, "requestId") else {
             return;
         };
-        if self.index.contains_key(&id) {
-            return;
+        if let Some(&at) = self.index.get(&id) {
+            // A redirect asks again under the same id and carries the
+            // answer that sent it on: that request ends here.
+            let Some(redirect) = event.params.get("redirectResponse") else {
+                return;
+            };
+            let entry = &mut self.entries[at];
+            entry.response = Some(Reply::read(redirect));
+            entry.ended = number(&event.params, "timestamp");
         }
         self.index.insert(id, self.entries.len());
         self.entries.push(Entry {
             started: number(&event.params, "timestamp"),
             ended: None,
+            loaded: None,
             wall: number(&event.params, "wallTime"),
             method: event
                 .params
@@ -124,26 +176,7 @@ impl HarWatch {
         let Some(response) = event.params.get("response") else {
             return;
         };
-        let read = |key: &str| {
-            response
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        self.entries[at].response = Some(Reply {
-            status: response
-                .get("status")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            status_text: read("statusText"),
-            headers: headers(Some(response)),
-            mime: read("mimeType"),
-            encoded: response
-                .get("encodedDataLength")
-                .and_then(Value::as_i64)
-                .unwrap_or(-1),
-        });
+        self.entries[at].response = Some(Reply::read(response));
     }
 
     fn ended(&mut self, event: &Event) {
@@ -154,6 +187,11 @@ impl HarWatch {
             return;
         };
         self.entries[at].ended = number(&event.params, "timestamp");
+        self.entries[at].loaded = event
+            .params
+            .get("encodedDataLength")
+            .and_then(Value::as_f64)
+            .map(|bytes| bytes as i64);
         if self.entries[at].response.is_none() {
             self.entries[at].error = Some(
                 event
@@ -186,6 +224,17 @@ impl HarWatch {
         serde_json::to_string(&log).unwrap_or_default()
     }
 
+    /// The bytes of an answer's body, -1 where the backend named none.
+    fn size(&self, entry: &Entry, reply: &Reply) -> i64 {
+        if !self.counts_headers {
+            return reply.encoded;
+        }
+        match entry.loaded {
+            Some(loaded) if reply.encoded >= 0 && loaded >= reply.encoded => loaded - reply.encoded,
+            _ => -1,
+        }
+    }
+
     fn one(&self, entry: &Entry, drained: SystemTime) -> Value {
         let started = entry
             .wall
@@ -214,8 +263,8 @@ impl HarWatch {
                 "httpVersion": "",
                 "headers": named(&reply.headers),
                 "cookies": [],
-                "content": { "size": reply.encoded, "mimeType": reply.mime },
-                "redirectURL": "",
+                "content": { "size": self.size(entry, reply), "mimeType": reply.mime },
+                "redirectURL": reply.location(),
                 "headersSize": -1,
                 "bodySize": -1,
             }),
@@ -258,11 +307,44 @@ fn headers(object: Option<&Value>) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// Name-value pairs as HAR header objects.
+/// What stands for the value of a header that signs in.
+const WITHHELD: &str = "[withheld]";
+
+/// Whether a header's value may sign its bearer in, by its name. What a
+/// server asks for (`WWW-Authenticate`) and the address's own host
+/// (`:authority`) do not.
+fn signs_in(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if name.starts_with(':') || name.ends_with("-authenticate") {
+        return false;
+    }
+    [
+        "cookie",
+        "auth",
+        "token",
+        "key",
+        "secret",
+        "session",
+        "csrf",
+        "xsrf",
+        "passw",
+        "credential",
+        "jwt",
+        "signature",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
+}
+
+/// Name-value pairs as HAR header objects. A value that signs in stays
+/// out of the file, whoever wrote it: only its name is recorded.
 fn named(pairs: &[(String, String)]) -> Vec<Value> {
     pairs
         .iter()
-        .map(|(name, value)| json!({ "name": name, "value": value }))
+        .map(|(name, value)| {
+            let value = if signs_in(name) { WITHHELD } else { value };
+            json!({ "name": name, "value": value })
+        })
         .collect()
 }
 
