@@ -122,7 +122,11 @@ fn folded(text: &str) -> String {
 /// and text — the `text=` locator matches through this same function.
 pub(crate) fn name_matches(want: &Match, name: &str) -> Result<bool, PageError> {
     let held = match want {
-        Match::Exact(text) => name.trim() == *text,
+        // A no-break space reads as a space to anybody who writes one.
+        Match::Exact(text) => {
+            name.trim() == *text
+                || name.replace('\u{a0}', " ").trim() == text.replace('\u{a0}', " ")
+        }
         Match::Contains(text) => folded(name).contains(&folded(text)),
         Match::Pattern(pattern) => Regex::new(pattern)
             .map_err(|error| {
@@ -142,11 +146,27 @@ fn backends(
     nodes: &[crate::protocol::accessibility::AxNode],
     target: &AxTarget,
 ) -> Result<Vec<i64>, PageError> {
+    let found = found_over(nodes, target)?;
+    Ok(found.into_iter().map(|found| found.backend).collect())
+}
+
+/// The matches in document order. A choice's option of the same words as
+/// a field's label is no second field: it answers `label=` only where
+/// nothing else does.
+fn found_over(
+    nodes: &[crate::protocol::accessibility::AxNode],
+    target: &AxTarget,
+) -> Result<Vec<AxMatch>, PageError> {
     let mut matched = Vec::new();
     for at in 0..nodes.len() {
         if let Some(found) = ax_match_at(nodes, at, target)? {
-            matched.push(found.backend);
+            matched.push(found);
         }
+    }
+    if matches!(target.locator, AxLocator::Label { .. })
+        && matched.iter().any(|found| found.role != "option")
+    {
+        matched.retain(|found| found.role != "option");
     }
     Ok(matched)
 }
@@ -174,13 +194,7 @@ pub fn matches_over(
     nodes: &[crate::protocol::accessibility::AxNode],
 ) -> Result<Vec<AxMatch>, PageError> {
     let parsed = parse_ax_target(target)?;
-    let mut matched = Vec::new();
-    for at in 0..nodes.len() {
-        if let Some(found) = ax_match_at(nodes, at, &parsed)? {
-            matched.push(found);
-        }
-    }
-    Ok(matched)
+    found_over(nodes, &parsed)
 }
 
 /// The parsed `role=`/`label=` locator, refusing the other kinds.

@@ -1,0 +1,12 @@
+// A dialog taller than the window that stays where it is: no pointer
+// reaches its button, and the step does not say it was clicked.
+probe "outside" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#far"
+        text "css=#log" as=log
+        expect "${log}" eq "far;"
+    }
+}

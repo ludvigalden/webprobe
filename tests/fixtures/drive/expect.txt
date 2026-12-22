@@ -1343,3 +1343,13 @@ exec-run-deadline-agent mode=exec doc=run-deadline-wait class=light exit=4 codes
 session-page-hangs mode=session doc=page-hangs page=endless.html class=full exit=3 statuses=error,pass
 session-empty-line mode=session doc=empty-line exit=6 statuses=pass events=hello,ready,accepted,result,protocol-error,summary codes=line
 session-refusal-line mode=session doc=refusal-line exit=3 statuses=invalid stdout="2:1:
+# A round of modern pages: smooth scrolling, what stands outside the
+# window, names beyond ASCII, a question answered no, a frame of another
+# origin, a page that never stands still.
+exec-reach-full mode=exec doc=reach page=reach.html class=full exit=0
+exec-outside-full mode=exec doc=outside page=reach.html class=full exit=3 codes=hit-test-empty
+exec-frame-elsewhere-full mode=exec doc=frame-elsewhere page=reach.html class=full exit=3 codes=locator-zero format=ndjson stdout=origin
+exec-asked-light mode=exec doc=asked page=reach.html exit=0 format=ndjson stdout=told
+exec-asked-full mode=exec doc=asked page=reach.html class=full exit=0 format=ndjson stdout=told
+exec-replaces-itself-light mode=exec doc=replaces-itself page=replaces-itself.html exit=0
+exec-replaces-itself-full mode=exec doc=replaces-itself page=replaces-itself.html class=full exit=0

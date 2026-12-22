@@ -398,9 +398,7 @@ pub(crate) fn attach_existing(
         Class::Light => &["Runtime.enable", "Page.enable"],
         _ => &["Runtime.enable", "Page.enable", "Log.enable"],
     };
-    if class != Class::Light {
-        answer_dialogs(&session);
-    }
+    answer_dialogs(&session, class != Class::Light);
     for method in enables {
         session.call(method, json!({}))?;
     }
@@ -409,9 +407,10 @@ pub(crate) fn attach_existing(
 
 /// Answer the page's dialogs, which hold it still until someone does:
 /// an `alert` and the question before leaving a page are accepted, a
-/// `confirm` and a `prompt` cancelled, as the light class does. One
-/// thread answers for every page of the connection and ends with it.
-pub(crate) fn answer_dialogs(session: &Session) {
+/// `confirm` and a `prompt` cancelled, as the light class does by itself
+/// (`answer` false: its dialogs are only heard). One thread answers for
+/// every page of the connection and ends with it.
+pub(crate) fn answer_dialogs(session: &Session, answer: bool) {
     let transport = session.transport().clone();
     if !transport.keep(&session.session_id) {
         return;
@@ -424,6 +423,14 @@ pub(crate) fn answer_dialogs(session: &Session) {
             };
             let kind = event.params.get("type").and_then(Value::as_str);
             let accept = matches!(kind, Some("alert" | "beforeunload"));
+            if !accept {
+                let asked = event.params.get("message").and_then(Value::as_str);
+                let asked = asked.unwrap_or_default().to_owned();
+                transport.refuse(page, kind.unwrap_or_default().to_owned(), asked);
+            }
+            if !answer {
+                continue;
+            }
             let _ = transport.call(
                 "Page.handleJavaScriptDialog",
                 json!({ "accept": accept }),

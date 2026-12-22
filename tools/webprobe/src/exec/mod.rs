@@ -3569,6 +3569,11 @@ impl Interp<'_, '_> {
                 if late {
                     observed.push_str(OPENED_LATE);
                 }
+                // A question the page asked was answered no, and what the
+                // action was for has likely not been done.
+                let question = self.driver.take_refused_dialog();
+                let asked = question.is_some();
+                observed.push_str(&question.unwrap_or_default());
                 detail.observed = Some(observed);
                 detail.duration_ms = Some(elapsed_ms(started));
                 let mut record = Record::new(Status::Ok, None).with_detail(detail);
@@ -3577,7 +3582,7 @@ impl Interp<'_, '_> {
                 }
                 // An action no person could have done is shown at the
                 // ordinary level: what follows it may be judging that.
-                if self.driver.take_doubt() {
+                if self.driver.take_doubt() || asked {
                     record = record.reporting();
                 }
                 self.record(record);
@@ -8315,7 +8320,7 @@ fn one_or_all(rows: Vec<Row>, all: bool) -> Val {
 fn step_error(error: &PageError) -> Option<(Code, String)> {
     let message = error.to_string();
     let code = match error {
-        PageError::LocatorZero(_) => Code::LocatorZero,
+        PageError::LocatorZero(_) | PageError::FrameElsewhere(_) => Code::LocatorZero,
         PageError::LocatorAmbiguous(_, _) => Code::LocatorAmbiguous,
         PageError::LocatorOrdinalRange(_, _, _) => Code::LocatorOrdinalRange,
         PageError::LocatorAxScope(_, _) => Code::LocatorAxScope,
@@ -8324,7 +8329,9 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::FieldAbsent(_, _) => Code::FieldAbsent,
         PageError::ValueAbsent(_) => Code::ValueAbsent,
         PageError::StylePropUnknown(_, _) => Code::StylePropUnknown,
-        PageError::HitTestEmpty(_, _) | PageError::NotLaidOut(_) => Code::HitTestEmpty,
+        PageError::HitTestEmpty(_, _)
+        | PageError::NotLaidOut(_)
+        | PageError::OutsideWindow(_, _, _) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
         PageError::EvalFailed(_) | PageError::PageThrew(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {

@@ -104,6 +104,9 @@ struct Shared {
     net: crate::netcount::NetCounter,
     /// The sessions whose dialogs are answered, once one's are.
     kept: Mutex<Option<BTreeSet<String>>>,
+    /// The last question of each session's page that was answered no: its
+    /// kind and its words.
+    refused: Mutex<HashMap<String, (String, String)>>,
     /// The sessions whose page lost its renderer.
     crashed: Mutex<BTreeSet<String>>,
 }
@@ -189,6 +192,7 @@ impl Transport {
             rouse,
             net: crate::netcount::NetCounter::default(),
             kept: Mutex::new(None),
+            refused: Mutex::new(HashMap::new()),
             crashed: Mutex::new(BTreeSet::new()),
         });
         let watched = Arc::clone(&shared);
@@ -308,6 +312,17 @@ impl Transport {
     pub(crate) fn keeps(&self, session: &str) -> bool {
         let kept = self.shared.kept.lock().unwrap();
         kept.as_ref().is_some_and(|kept| kept.contains(session))
+    }
+
+    /// Keep the question a page of `session` was answered no to.
+    pub(crate) fn refuse(&self, session: &str, kind: String, asked: String) {
+        let mut refused = self.shared.refused.lock().unwrap();
+        refused.insert(session.to_owned(), (kind, asked));
+    }
+
+    /// Take the question [`Self::refuse`] kept last for `session`.
+    pub(crate) fn take_refused(&self, session: &str) -> Option<(String, String)> {
+        self.shared.refused.lock().unwrap().remove(session)
     }
 
     /// Every event whose method is `method` and whose string parameter

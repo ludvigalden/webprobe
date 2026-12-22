@@ -1,0 +1,12 @@
+// A frame of another origin is there, and out of reach.
+probe "frame-elsewhere" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#other" {
+            text "css=body" as=body
+        }
+        expect "${body}" ne ""
+    }
+}

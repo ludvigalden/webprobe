@@ -581,11 +581,14 @@ the middle of the element, scrolled into view first; one without a box of
 its own (`display: contents`) at the first part inside it that has one. An
 element that is
 not laid out (`display: none`) has no such point, and the step ends as
-`hit-test-empty`. What lies there receives the pointer: where another
+`hit-test-empty`; so does one that lies outside the window and does not
+scroll into it, as the button of a fixed dialog taller than the window,
+which a larger `viewport` reaches. What lies there receives the pointer: where another
 element covers the target, the cover does, and a `click` that ends `ok`
 all the same names it (`div#banner lies over css=#save there and got the
 click`). On the light class the element itself gets the click. A disabled
-control ignores it: the step ends `ok` and says so.
+control ignores it: the step ends `ok` and says so. Where the page asks a
+`confirm` or a `prompt`, which is answered no, the step says that too.
 
 A `click`, `tap`, `check`, `uncheck`, `select` or `press` that opens
 another page in place of this one ends once that page's document is
@@ -625,7 +628,9 @@ button, its label, an element that keeps its state in `aria-checked`,
 with one box inside. The box is given five seconds to show the click, and
 one the page replaces, or leaves, took it. A box that does not change, a disabled
 one say, and an element with no box end as `action-no-effect` (exit 3).
-So does a `fill` of an element that holds no text, a button say, or of
+So does a `fill` of an element that holds no text, a button say, of an
+editable element (`contenteditable`) on light and chromium, where `press`
+types into it key by key, or of
 text its type refuses (`abc` in a number field), and a `select` of an
 element that offers no options. A read-only or disabled field is
 `action-no-effect` on the light class, firefox and webkit; chromium sets
@@ -1000,6 +1005,8 @@ and `label=` do. Inside `in-frame` only `css=`, `testid=` and `text=`
 resolve. The two classes compute an accessible name each in its own way:
 where hidden parts, pictures or line breaks make up a name, `~=` or
 `testid=` holds on both.
+A frame whose document is of another origin (a payment form, say) is not
+entered: `goto` its own address where that is enough.
 
 ## Variables
 

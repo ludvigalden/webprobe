@@ -11,7 +11,7 @@ use webprobe_lease::Class;
 use webprobe_solver::{Found, Kind, Site, Solution, Task};
 
 use crate::context::CookieWrite;
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, PageError, left_behind};
 
 /// Ported from fetchx (its `cdp/stealth.go`): `navigator.webdriver`
 /// answers `undefined` on every document, before any page script runs;
@@ -118,7 +118,11 @@ impl Site for CdpPage {
     type Error = PageError;
 
     fn probe(&mut self) -> Result<Option<Found>, PageError> {
-        let read = self.evaluate_json(PROBE)?;
+        let read = match self.read_json(PROBE) {
+            // A page that goes on replacing itself holds nobody up.
+            Err(error) if left_behind(&error) => return Ok(None),
+            read => read?,
+        };
         if read.is_null() {
             return Ok(None);
         }

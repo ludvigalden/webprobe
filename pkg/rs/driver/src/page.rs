@@ -30,6 +30,9 @@ fn holds_page(status: u64) -> Result<(), PageError> {
     }
 }
 
+/// How much of a dialog's words a step repeats.
+const ASKED_SHOWN: usize = 80;
+
 /// How long the round behind an action may take: a page that is busy
 /// longer has told nothing, and the next step waits for it.
 const OPENING_ROUND: Duration = Duration::from_secs(1);
@@ -66,7 +69,7 @@ const REREADS: usize = 5;
 
 /// Whether a navigation took the document away under a script: the script
 /// answers nothing, whatever it did.
-fn left_behind(error: &PageError) -> bool {
+pub(crate) fn left_behind(error: &PageError) -> bool {
     let PageError::Backend(error) = error else {
         return false;
     };
@@ -182,6 +185,14 @@ pub enum PageError {
         "the element {0:?} matched is not laid out (display: none), so it has no point to act on"
     )]
     NotLaidOut(String),
+    #[error(
+        "the element {0:?} matched lies outside the window, at {1:.0},{2:.0}, and does not scroll into it: no pointer reaches it (a larger `viewport` may)"
+    )]
+    OutsideWindow(String, f64, f64),
+    #[error(
+        "the frame {0:?} matched shows a document of another origin, which `in-frame` does not enter: open its address itself"
+    )]
+    FrameElsewhere(String),
     /// An action the element did not take, and why.
     #[error("{0}")]
     NoEffect(String),
@@ -548,6 +559,11 @@ pub trait BrowserDriver {
     /// have, which its words then say; asking clears it.
     fn take_doubt(&mut self) -> bool {
         false
+    }
+    /// The question the page asked since the last action began and was
+    /// answered no, as a clause; asking clears it.
+    fn take_refused_dialog(&mut self) -> Option<String> {
+        None
     }
     /// Watch from here on for a page the next action opens.
     fn watch_opening(&mut self) -> Result<(), PageError> {
@@ -1176,27 +1192,25 @@ impl CdpPage {
         if self.light() {
             self.fail_on_error_status(answers, ask)
         } else {
-            self.fail_on_document_status()
+            match self.fail_on_document_status() {
+                // The document put another in its own place before it was
+                // read: what the server answered for it stands.
+                Err(error) if left_behind(&error) => match self.heard_status(answers)? {
+                    Some(status) => holds_page(status),
+                    None => Err(error),
+                },
+                judged => judged,
+            }
         }
     }
 
-    /// Light's half of the one goto contract: an error status fails
-    /// the navigation, as chromium's errorText does, and so does an answer
-    /// that carries no page. The navigation's own answer names the
-    /// status. Where the engine told of none, the page's own same-origin
-    /// re-fetch of its settled URL observes it; an unobservable status is
-    /// the failure, never a pass. That re-fetch is the driver's, not the
-    /// page's: it carries a token the network counter leaves out, so the
-    /// `net` meter counts what full counts.
-    fn fail_on_error_status(
-        &mut self,
-        answers: &Receiver<Event>,
-        ask: bool,
-    ) -> Result<(), PageError> {
+    /// The status the page's last document was answered with, where the
+    /// engine told of one.
+    fn heard_status(&mut self, answers: &Receiver<Event>) -> Result<Option<u64>, PageError> {
         let page = self.page_mut()?.clone();
         // The engine answers a connection the server reset with the status
         // 0 and an empty page.
-        let heard = answers
+        Ok(answers
             .try_iter()
             .filter(|event| {
                 let named = |key: &str| event.params.get(key).and_then(Json::as_str);
@@ -1214,13 +1228,29 @@ impl CdpPage {
                     .and_then(Json::as_u64)
             })
             .last()
-            .filter(|status| *status > 0);
-        if let Some(status) = heard {
+            .filter(|status| *status > 0))
+    }
+
+    /// Light's half of the one goto contract: an error status fails
+    /// the navigation, as chromium's errorText does, and so does an answer
+    /// that carries no page. The navigation's own answer names the
+    /// status. Where the engine told of none, the page's own same-origin
+    /// re-fetch of its settled URL observes it; an unobservable status is
+    /// the failure, never a pass. That re-fetch is the driver's, not the
+    /// page's: it carries a token the network counter leaves out, so the
+    /// `net` meter counts what full counts.
+    fn fail_on_error_status(
+        &mut self,
+        answers: &Receiver<Event>,
+        ask: bool,
+    ) -> Result<(), PageError> {
+        if let Some(status) = self.heard_status(answers)? {
             return holds_page(status);
         }
         if !ask {
             return Ok(());
         }
+        let page = self.page_mut()?.clone();
         let token = crate::netcount::own_token();
         let header = crate::netcount::OWN_REQUEST_HEADER;
         let params = json!({
@@ -1723,16 +1753,30 @@ impl CdpPage {
             doc = self.doc_expr(),
         ))
     }
+
     /// Scroll the one element a locator matches into view, ahead of a
-    /// coordinate dispatch: a click at an off-screen centre would be
-    /// clamped to the viewport and hit nothing.
+    /// coordinate dispatch: a pointer at an off-screen centre meets
+    /// nothing. At once, also where the page's style scrolls smoothly:
+    /// the point would be measured before the page moved.
     pub(crate) fn scroll_into_view(&mut self, target: &str) -> Result<(), PageError> {
         self.act_checked(
             target,
             "const boxed=e=>M(e,'getClientRects').length;\
              const t=boxed(e)?e:[...M(e,'querySelectorAll','*')].find(boxed)||e;\
-             if(P(t,'scrollIntoViewIfNeeded'))M(t,'scrollIntoViewIfNeeded',true);\
-             else M(t,'scrollIntoView',{block:'center'});return JSON.stringify({done:1});",
+             const up=n=>P(n,'parentElement')||M(n,'getRootNode').host||null;\
+             const q=M(t,'getBoundingClientRect'),m=[(q.left+q.right)/2,(q.top+q.bottom)/2];\
+             const out=r=>m[0]<r.left||m[0]>r.right||m[1]<r.top||m[1]>r.bottom;\
+             let slow=false,far=false,doc=P(t,'ownerDocument'),w=doc.defaultView;\
+             if(out({left:0,top:0,right:w.innerWidth,bottom:w.innerHeight}))far=true;\
+             for(let n=t;n;){const s=w.getComputedStyle(n);if(s.scrollBehavior==='smooth')slow=true;\
+             if(n!==t&&n!==doc.documentElement&&n!==doc.body&&s.overflow!=='visible'\
+             &&out(M(n,'getBoundingClientRect')))far=true;\
+             n=up(n);if(!n&&w!==w.parent&&w.frameElement){n=w.frameElement;far=true;\
+             doc=n.ownerDocument;w=doc.defaultView;}}\
+             if(slow){if(far)M(t,'scrollIntoView',{block:'center',behavior:'instant'});}\
+             else if(P(t,'scrollIntoViewIfNeeded'))M(t,'scrollIntoViewIfNeeded',true);\
+             else M(t,'scrollIntoView',{block:'center',behavior:'instant'});\
+             return JSON.stringify({done:1});",
         )?;
         Ok(())
     }
@@ -1775,13 +1819,14 @@ impl CdpPage {
                 "if(![e,...M(e,'querySelectorAll','*')].some(e=>M(e,'getClientRects').length))\
                  return JSON.stringify({b:0});",
                 hit_point!(),
-                "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView;\
+                "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView,o=0;\
+             const gone=()=>{if(x<0||y<0||x>=w.innerWidth||y>=w.innerHeight)o=1;};gone();\
              while(w&&w!==w.parent&&w.frameElement){\
-             const o=w.frameElement,f=o.getBoundingClientRect(),c=w.parent.getComputedStyle(o);\
-             x=f.left+(o.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/o.offsetWidth||1);\
-             y=f.top+(o.clientTop+parseFloat(c.paddingTop)+y)*(f.height/o.offsetHeight||1);\
-             w=w.parent;}\
-             return JSON.stringify({x:x,y:y});"
+             const k=w.frameElement,f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
+             x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/k.offsetWidth||1);\
+             y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*(f.height/k.offsetHeight||1);\
+             w=w.parent;gone();}\
+             return JSON.stringify({x:x,y:y,o:o});"
             ),
         )?;
         self.resolved(target, &read)?;
@@ -1791,7 +1836,11 @@ impl CdpPage {
                 PageError::Backend(Error::Protocol(format!("the element box named no {key}")))
             })
         };
-        Ok((at("x")?, at("y")?))
+        let (x, y) = (at("x")?, at("y")?);
+        if at("o")? != 0.0 {
+            return Err(PageError::OutsideWindow(target.to_owned(), x, y));
+        }
+        Ok((x, y))
     }
 }
 
@@ -1982,6 +2031,12 @@ pub(crate) fn not_refused(target: &str, asked: &Json) -> Result<(), PageError> {
 pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), PageError> {
     let is = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
     if !is("v") && !(typed && is("h")) {
+        if is("h") {
+            return Err(PageError::NoEffect(format!(
+                "{target} is an editable element, not a field: `fill` does not write one, `press` \
+                 types into it"
+            )));
+        }
         return Err(PageError::NoEffect(format!(
             "{target} is no field: it holds no value to fill"
         )));
@@ -2015,6 +2070,21 @@ pub(crate) fn laid_out(target: &str, read: &Json) -> Result<(), PageError> {
         return Err(PageError::NotLaidOut(target.to_owned()));
     }
     Ok(())
+}
+
+/// The argument of a scroll by an offset that is done when it returns,
+/// also where the page's style scrolls smoothly.
+fn at_once(x: Option<i64>, y: Option<i64>) -> String {
+    let (x, y) = (x.unwrap_or(0), y.unwrap_or(0));
+    format!("{{left:{x},top:{y},behavior:'instant'}}")
+}
+
+/// Why an element is no frame a block can enter.
+fn no_frame(target: &str, read: &Json) -> PageError {
+    if read.get("w").and_then(Json::as_bool) == Some(true) {
+        return PageError::FrameElsewhere(target.to_owned());
+    }
+    PageError::LocatorZero(format!("{target} as a frame"))
 }
 
 /// The per-item cell extractors of a list read, as one script
@@ -2969,6 +3039,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn watch_opening(&mut self) -> Result<(), PageError> {
+        self.take_refused_dialog();
         let page = self.session()?.clone();
         self.opening = Some(page.transport().subscribe_all(OPENING_EVENTS));
         Ok(())
@@ -3081,6 +3152,16 @@ impl BrowserDriver for CdpPage {
 
     fn take_doubt(&mut self) -> bool {
         std::mem::take(&mut self.doubtful)
+    }
+
+    fn take_refused_dialog(&mut self) -> Option<String> {
+        let page = self.session.as_ref()?;
+        let (kind, asked) = page.transport().take_refused(&page.session_id)?;
+        let mut words: String = asked.chars().take(ASKED_SHOWN).collect();
+        if words.len() < asked.len() {
+            words.push('…');
+        }
+        Some(format!("; the page asked {kind} {words:?} and was told no"))
     }
 
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {
@@ -3230,10 +3311,17 @@ impl BrowserDriver for CdpPage {
             // shape cannot name an element the selector never could.
             let (object, _) = self.single_object(target)?;
             let action = match (scroll.x, scroll.y, scroll.to) {
-                (x, y, None) => format!("M(e,'scrollBy',{},{});", x.unwrap_or(0), y.unwrap_or(0)),
+                (x, y, None) => {
+                    format!("M(e,'scrollBy',{});", at_once(x, y))
+                }
                 (_, _, Some(to)) => match to {
-                    ScrollTo::Top => "M(e,'scrollTo',0,0);".to_owned(),
-                    ScrollTo::Bottom => "M(e,'scrollTo',0,P(e,'scrollHeight'));".to_owned(),
+                    ScrollTo::Top => {
+                        "M(e,'scrollTo',{left:0,top:0,behavior:'instant'});".to_owned()
+                    }
+                    ScrollTo::Bottom => {
+                        "M(e,'scrollTo',{left:0,top:P(e,'scrollHeight'),behavior:'instant'});"
+                            .to_owned()
+                    }
                 },
             };
             self.object_body(
@@ -3255,11 +3343,13 @@ impl BrowserDriver for CdpPage {
         };
         let action = match (scroll.x, scroll.y, scroll.to) {
             (x, y, None) => {
-                format!("S.scrollBy({},{});", x.unwrap_or(0), y.unwrap_or(0))
+                format!("S.scrollBy({});", at_once(x, y))
             }
             (_, _, Some(to)) => match to {
-                ScrollTo::Top => "S.scrollTo(0,0);".to_owned(),
-                ScrollTo::Bottom => "S.scrollTo(0,S.scrollHeight);".to_owned(),
+                ScrollTo::Top => "S.scrollTo({left:0,top:0,behavior:'instant'});".to_owned(),
+                ScrollTo::Bottom => {
+                    "S.scrollTo({left:0,top:(S===window?document.scrollingElement||document.documentElement:S).scrollHeight,behavior:'instant'});".to_owned()
+                },
             },
         };
         let script = format!(
@@ -3422,10 +3512,10 @@ impl BrowserDriver for CdpPage {
             let read = self.object_body(
                 &object,
                 1,
-                "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
+                "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
             )?;
             if read.get("v").and_then(Json::as_bool) != Some(true) {
-                return Err(PageError::LocatorZero(format!("{target} as a frame")));
+                return Err(no_frame(target, &read));
             }
             // The frame expression must reach the same element across
             // later evaluations, so the one retained handle parks on
@@ -3438,12 +3528,12 @@ impl BrowserDriver for CdpPage {
         }
         let script = self.act_on(
             target,
-            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
+            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
         )?;
         let read = self.evaluate_json(&script)?;
         self.resolved(target, &read)?;
         if read.get("v").and_then(Json::as_bool) != Some(true) {
-            return Err(PageError::LocatorZero(format!("{target} as a frame")));
+            return Err(no_frame(target, &read));
         }
         let element = self.element_expr(target)?;
         self.frames.push(format!("({element}).contentDocument"));

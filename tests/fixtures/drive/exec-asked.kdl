@@ -1,0 +1,11 @@
+// A question the page asks is answered no, and the click tells of it.
+probe "asked" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#ask"
+        text "css=#log" as=log
+        expect "${log}" eq "false;"
+    }
+}

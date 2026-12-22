@@ -44,7 +44,7 @@ pub struct Spawned {
 }
 
 /// The child program a backend runs: an empty environment, a minimal
-/// PATH, the staged HOME, and its standard output and error both onto
+/// PATH, the staged HOME, file names in UTF-8, and its standard output and error both onto
 /// `output` when the caller keeps the browser's log (one file, written
 /// by the child directly, so no pipe can fill and stall it), else
 /// nowhere.
@@ -58,6 +58,9 @@ pub(crate) fn program(
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home)
+        // A file name beyond ASCII is lost in the C locale: an upload
+        // attaches nothing and a download is named `download`.
+        .env("LC_CTYPE", "C.UTF-8")
         .stdin(Stream::Null)
         .stdout(Stream::Null)
         .stderr(Stream::Null);
