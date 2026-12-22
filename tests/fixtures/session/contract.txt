@@ -28,6 +28,8 @@ context-journey-full.ndjson        valid
 # a segment refused at vet is an invalid result: the wire line is valid
 context-light-refused.ndjson       valid
 deadline.ndjson                    valid
+# an empty line is no end of input
+empty-line.ndjson                  invalid=3 refused=violation
 # no close: end of input ends the session as end-of-input, exit 130
 eof-release.ndjson                 valid
 extract-below-min.ndjson           valid
@@ -90,6 +92,8 @@ purpose-unknown.ndjson             invalid=1 refused=violation
 rapid-goto.ndjson                  valid
 redirect-persist.ndjson            valid
 redirect-wait.ndjson               valid
+# a segment refused at vet is an invalid result: the wire line is valid
+refusal-line.ndjson                valid
 reset-isolation.ndjson             valid
 run-headers.ndjson                 valid
 run-headers-context.ndjson         valid

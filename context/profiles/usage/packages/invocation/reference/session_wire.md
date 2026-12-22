@@ -119,6 +119,10 @@ any other. Validate a line against `#/$defs/out` exactly when its
 `type` is one a branch of `#/$defs/out`'s `oneOf` pins with its
 `const`, as above.
 
+A line is UTF-8 and never empty: one that is not is a protocol
+violation, as one that is no JSON object is. A `result`'s `refusals` and
+its `failed_step` count lines from the segment's own first.
+
 A line valid against `#/$defs/in` can still be refused: by the
 session's state (a reused `id`, a `cancel` of an id the session never
 read, a `provide` with no outstanding call, a first line that is not

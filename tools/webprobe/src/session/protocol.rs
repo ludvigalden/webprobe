@@ -147,21 +147,23 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
     let mut opened = false;
     loop {
         line_no += 1;
-        let mut line = String::new();
-        let read = bounded_line(&mut reader, &mut line);
-        match read {
-            Ok(0) => {
+        let line = match bounded_line(&mut reader) {
+            Ok(None) => {
                 let _ = send.send(Msg::Eof);
                 return;
             }
-            Ok(_) => {}
+            Ok(Some(line)) => line,
             Err(()) => {
                 cancel_running(shared);
                 let _ = send.send(Msg::Overflow { line: line_no });
                 return;
             }
-        }
-        let message = match parse(&line, &mut seen, shared) {
+        };
+        // A byte replaced would reach the page as another value.
+        let parsed = String::from_utf8(line)
+            .map_err(|_| "a line is not UTF-8".to_owned())
+            .and_then(|line| parse(&line, &mut seen, shared));
+        let message = match parsed {
             Ok(Msg::Command(command)) if opened && matches!(*command, In::Init { .. }) => {
                 Msg::Violation {
                     reason: "init arrives twice".to_owned(),
@@ -199,24 +201,20 @@ fn cancel_running(shared: &Shared) {
     }
 }
 
-/// One line, refused past the cap. `Ok(0)` is end of input; `Err(())`
-/// is a line longer than the cap, which the caller must refuse exactly
-/// as loudly as a read failure it cannot diagnose further.
-fn bounded_line(reader: &mut impl BufRead, line: &mut String) -> Result<usize, ()> {
+/// One line without its newline, refused past the cap. `Ok(None)` is end
+/// of input, and an empty line is not; `Err(())` is a line longer than
+/// the cap, which the caller must refuse exactly as loudly as a read
+/// failure it cannot diagnose further.
+fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, ()> {
     let mut bytes: Vec<u8> = Vec::new();
     let mut ended = false;
     while !ended {
         let (take, newline) = {
             let available = reader.fill_buf().map_err(|_| ())?;
             if available.is_empty() {
-                return if bytes.is_empty() {
-                    Ok(0)
-                } else {
-                    // End of input without the newline: the line still
-                    // counts.
-                    line.push_str(&String::from_utf8_lossy(&bytes));
-                    Ok(bytes.len())
-                };
+                // End of input without the newline: the line still
+                // counts.
+                return Ok((!bytes.is_empty()).then_some(bytes));
             }
             match available.iter().position(|byte| *byte == b'\n') {
                 Some(at) => (at + 1, true),
@@ -238,8 +236,7 @@ fn bounded_line(reader: &mut impl BufRead, line: &mut String) -> Result<usize, (
         reader.consume(take);
         ended = newline;
     }
-    line.push_str(&String::from_utf8_lossy(&bytes));
-    Ok(bytes.len())
+    Ok(Some(bytes))
 }
 
 /// Parse and framing-check one line. Every command carries `v` and a

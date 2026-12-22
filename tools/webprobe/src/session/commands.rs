@@ -801,7 +801,7 @@ impl Runner<'_> {
             Err(failure) => return self.infra(id, failure, started),
         };
         if reading.failed() {
-            return self.invalid(id, &refusals_of(&reading));
+            return self.invalid(id, &refusals_of(&reading, &shown, self.wrap_lines));
         }
         let lowered = webprobe_plan::lower_segment(
             &reading,
@@ -816,9 +816,15 @@ impl Runner<'_> {
                 let said: Vec<String> = refusals
                     .iter()
                     .map(|refusal| {
+                        // By the segment's own line, not the wrapper's.
+                        let wrapped = if refusal.site.path == shown {
+                            self.wrap_lines
+                        } else {
+                            0
+                        };
                         format!(
                             "{}:{}: {}: {}",
-                            refusal.site.line,
+                            refusal.site.line.saturating_sub(wrapped),
                             refusal.site.column,
                             refusal.code.spelling(),
                             refusal.message
@@ -896,9 +902,15 @@ impl Runner<'_> {
                 let said: Vec<String> = refusals
                     .iter()
                     .map(|refusal| {
+                        // By the segment's own line, not the wrapper's.
+                        let wrapped = if refusal.site.path == shown {
+                            self.wrap_lines
+                        } else {
+                            0
+                        };
                         format!(
                             "{}:{}: {}: {}",
-                            refusal.site.line,
+                            refusal.site.line.saturating_sub(wrapped),
                             refusal.site.column,
                             refusal.code.spelling(),
                             refusal.message
@@ -1181,6 +1193,7 @@ impl Runner<'_> {
                 status
             }
             Err(failure) => {
+                let failure = self.memory_kill(failure);
                 // A read-back that withheld files before the failure still
                 // applies to the session's own records.
                 let _ = self.withhold_files();
@@ -1467,6 +1480,10 @@ impl Runner<'_> {
                 target.insert(name.clone(), value.clone());
             }
         }
+        // A leak, not the walk, is why such a command failed.
+        if leaked > 0 && body.get("failed_step").is_none() && status == Status::Fail {
+            body["precedence_reason"] = json!(reason);
+        }
         // Only a result that is still interrupted says it was cancelled:
         // one the transcript turned into a failure says what it is.
         if status != Status::Interrupted {
@@ -1602,6 +1619,26 @@ impl Runner<'_> {
 
     /// A command the infrastructure failed: session-fatal, so the
     /// caller ends the session after this result.
+    /// A browser killed for its memory shows first as a lost connection:
+    /// one more look at the lease names what ended it.
+    fn memory_kill(&self, failure: Failure) -> Failure {
+        if failure.code != Some(Code::BackendCrashed) {
+            return failure;
+        }
+        let mut run = interrupt::lock(self.shared);
+        if run.fault.is_none() {
+            crate::lease::sample(&mut run);
+        }
+        match &run.fault {
+            Some(fault) => Failure {
+                exit: fault.exit,
+                message: fault.message.clone(),
+                code: fault.code,
+            },
+            None => failure,
+        }
+    }
+
     fn infra(&mut self, id: &str, failure: Failure, started: Instant) -> Status {
         let message = failure.message.clone();
         let duration = elapsed_ms(started);
@@ -1957,14 +1994,17 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 }
 
 /// A refused read's diagnostics, one line each.
-fn refusals_of(reading: &Reading<Item>) -> Vec<String> {
+fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32) -> Vec<String> {
     reading
         .diagnostics()
         .iter()
         .map(|diagnostic| {
             format!(
                 "{}:{}: {}: {}{}",
-                diagnostic.line.unwrap_or(0),
+                match diagnostic.source_path.as_deref() {
+                    Some(path) if path != segment => diagnostic.line.unwrap_or(0),
+                    _ => diagnostic.line.unwrap_or(0).saturating_sub(wrap_lines),
+                },
                 diagnostic.col.unwrap_or(0),
                 diagnostic.code.as_str(),
                 diagnostic.message.as_deref().unwrap_or(""),

@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"empty-line"}
+{"v":1,"id":"r0","type":"run","kdl":"goto \"{{BASE}}/\"\nexpect 1 eq 1"}
+
+{"v":1,"id":"c9","type":"close"}
