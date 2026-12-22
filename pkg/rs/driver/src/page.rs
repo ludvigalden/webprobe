@@ -1714,7 +1714,12 @@ impl BrowserDriver for CdpPage {
         // renders as content, as lightpanda renders every one. Each
         // class therefore observes the landed document's status itself.
         if self.driver.class() == Class::Light {
-            self.fail_on_error_status()?;
+            // The blank page is no response and has no status. By the
+            // address asked for, never the one landed on: a navigation
+            // that failed may leave a blank page too.
+            if url != "about:blank" {
+                self.fail_on_error_status()?;
+            }
         } else {
             self.fail_on_document_status()?;
         }
