@@ -165,6 +165,7 @@ later step that binds one of those names again is refused as
 | `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                                                                  |
 | `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`)                                                               |
 | `--engine chromium\|firefox\|webkit` | which engine `class full` runs, beside the class; `chromium` is the default, an engine never combines with `--variant` or `--browser-path` (`WEBPROBE_ENGINE`)                       |
+| `--attach ADDRESS:PORT`              | works in the chromium already running at this loopback debugging address instead of starting one; needs `WEBPROBE_ALLOW_ATTACH=1`. `session` takes it too (see below)                 |
 | `--map-host HOST=ADDRESS[:PORT]`     | resolves one exact hostname to an IPv4 loopback address in the browser and `http` steps, connecting to `PORT` when given; repeatable, each hostname once (see below)                 |
 | `--tls-host HOST`                    | reaches a mapped hostname over https through TLS the run terminates itself, in front of the plain-HTTP port its `--map-host` rule names; repeatable, each hostname once (see below) |
 | `--max-solves N`                    | the per-process ceiling on the solving step: it is started at most N times (default `5`); `0` starts none, ever. `session` takes it too (see below)                                |
@@ -339,6 +340,73 @@ its place and its outcome, for example
 A limit, a missing key or a challenge with no task writes one line
 saying so. An attempt is given the time the step's own `timeout` has
 left; with none left nothing is started.
+
+## Working in a running browser
+
+`--attach 127.0.0.1:9222`, on `run` and `session`, starts no browser. It
+works in the chromium that already listens at that debugging address,
+with that browser's sign-ins, on class full. Start one with a port and a
+profile of its own; chromium opens no port on the everyday profile:
+
+```sh
+chromium --remote-debugging-port=9222 --user-data-dir="$HOME/browser-for-webprobe"
+```
+
+Attaching is only ever asked for by name:
+
+- The flag, on each command line. No document, no field on the session
+  wire and no configuration turns it on, and a run that finds no browser
+  of its own never falls back to it.
+- `WEBPROBE_ALLOW_ATTACH=1` in the environment beside it; without it the
+  command is refused (exit 6). A tool host that passes a tool only the
+  variables its declaration names, as ctxmod does, decides there whether
+  a tool may attach. Do not name the variable for a tool whose documents
+  or arguments you would not let into that browser.
+- A loopback address written as one, `127.0.0.1:PORT` or `[::1]:PORT`.
+  A hostname is refused, `localhost` too.
+
+What webprobe does there:
+
+- Each page opens in a window of its own, behind the others. A page
+  outside a named `context` is signed in as the browser is; a `context`
+  with a name is separate, starts empty and is deleted at the end.
+- It closes the pages it opened and the pages those opened, also when
+  it is interrupted or its terminal closes. It never closes the browser
+  or any other page. A webprobe killed with `SIGKILL` or `SIGQUIT`
+  cannot, and leaves its window open. So does a page's own script that
+  opens a tab with no opener, as a made-up Ctrl-click does: nothing tells
+  that tab from yours.
+- A `goto` takes `http`, `https`, `data:` and `about:blank` addresses
+  alone, and none on the debugging port's number, whatever the host:
+  there an address by itself closes or lists tabs. Any other fails
+  `host-refused` (exit 3), whatever variable it came through. Where a
+  site then redirects, or a script or link goes, is not checked.
+- The lease is taken as for any run, so attached runs queue with the
+  others, but the browser runs outside it: nothing measures, limits or
+  ends it. The record says so as the `attached-browser` limitation and
+  names no binary, and a result has no `cache_key`.
+- The solving step is off.
+
+What would reach past its own pages is refused before the lease, by name
+and place (exit 6; in a session, the command ends `invalid`):
+
+| Refused | Why |
+| --- | --- |
+| `cookies`, `storage`, and an `eval` or inline `init-script` that names `document.cookie` or `cookieStore` | a sign-in would be copied into the run's records |
+| `set-cookie`, `load-cookies`, `clear-cookies`, a session's `reset`, `run.reset` and `load_cookies_json` | they would change or end the browser's own sign-ins |
+| `http`, `fetch` | they send the browser's cookies from a second client |
+| `allow-hosts` | a worker or a socket of the browser's profile would go past the guard |
+| `click` with `modifiers` or the middle button, `press` of a modified `Enter` or `Space` | they can open a tab with no opener, which nothing tells from yours |
+| `download`, `popup`, `lighthouse`, `identity` | they set something for the whole browser, or need another one |
+| `persistent-profile`, `extension`, `client-cert`, `proxy`, `ignore-https-errors`; `--browser-path`, `--light-binary`, `--variant`, `--engine`, `--map-host`, `--tls-host` | they belong to a browser webprobe starts |
+
+The refusals keep a document from doing this by accident; they are no
+sandbox. A signed-in page shows what the person sees, and `text`, `html`,
+`eval` and a screenshot record it. A script that spells `document.cookie`
+another way is not caught. Anything the document clicks is done as the
+person. Any page open in that browser, the run's or yours, can reach the
+debugging port as any program on the machine can; close the browser, or
+start it without the port, when you are done.
 
 ## The document root
 

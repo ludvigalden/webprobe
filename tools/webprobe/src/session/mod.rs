@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use clap::Args;
 use serde_json::json;
-use webprobe_driver::{BrowserDriver as _, CdpPage, Identity, LaunchConfig};
+use webprobe_driver::{BrowserDriver as _, CdpPage, LaunchConfig};
 use webprobe_kdl::types::GuardMode;
 use webprobe_lease::Class;
 use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
@@ -81,6 +81,13 @@ pub(crate) struct SessionArgs {
     /// `WEBPROBE_VARIANT`
     #[arg(long, value_name = "VARIANT", value_parser = crate::browsers::variant_of)]
     variant: Option<crate::browsers::Variant>,
+    /// Work in the chromium already running at this loopback debugging
+    /// address, for example `127.0.0.1:9222`, instead of starting one:
+    /// in tabs of its own, with that browser's sign-ins, closing only
+    /// what it opened. Never a hostname, never a default, and only with
+    /// `WEBPROBE_ALLOW_ATTACH=1` in the environment
+    #[arg(long, value_name = "ADDRESS:PORT", value_parser = crate::attach::endpoint_of)]
+    attach: Option<webprobe_driver::attach::Endpoint>,
     #[command(flatten)]
     solver: crate::solver::SolverArgs,
 }
@@ -114,6 +121,20 @@ fn timeout_of(word: &str) -> Result<u64, String> {
 /// input, a violation or the deadline, each of which releases the
 /// grant and exits by the session's own table.
 pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
+    // Judged before `hello`: a command line that may not attach opens
+    // no wire.
+    if args.attach.is_some()
+        && let Err(message) = crate::attach::beside(&[
+            ("--browser-path", args.browser_path.is_some()),
+            ("--light-binary", args.light_binary.is_some()),
+            ("--variant", args.variant.is_some()),
+        ])
+        .and_then(|()| crate::attach::permitted())
+    {
+        crate::decide_usage(shared, &message);
+        eprintln!("webprobe: {message}");
+        return Exit::Usage;
+    }
     let started = Instant::now();
     let mut wire = Wire::new();
     let vault = interrupt::lock(shared).secrets.clone();
@@ -398,6 +419,25 @@ fn run_session(
             "init guard csp_violation fail needs csp-events, which the light class does not have",
         );
     }
+    if args.attach.is_some() {
+        if matches!(lease_class, Class::Light) {
+            return refused(
+                shared,
+                wire,
+                &init.id,
+                "--attach works in a running chromium, and init asks for class light",
+            );
+        }
+        if init.ignore_https_errors {
+            return refused(
+                shared,
+                wire,
+                &init.id,
+                "init ignore_https_errors is refused under --attach: the browser's own \
+                 certificate checks stand",
+            );
+        }
+    }
     let timeout_ms = init.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS);
 
     // The run tree the session's records live in.
@@ -454,7 +494,7 @@ fn run_session(
             return Exit::Usage;
         }
     };
-    let solver = args.solver.step(key);
+    let solver = args.solver.step(key).filter(|_| args.attach.is_none());
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
@@ -464,11 +504,14 @@ fn run_session(
     // The managed install's in-use lock, or a served build's hold,
     // outlives the grant: it drops only after the deciding release
     // below, when this function returns.
-    let (resolved, _inuse) =
+    let (resolved, _inuse) = if args.attach.is_some() {
+        (resolve::Resolved::attached(), None)
+    } else {
         match crate::browsers::resolve_installing(lease_class, &overrides, shared) {
             Ok(resolved) => resolved,
             Err(failure) => return infra(shared, &failure),
-        };
+        }
+    };
     if let Err(failure) = crate::run::record(shared, |provenance| {
         provenance.set_browser(resolved.record());
     }) {
@@ -511,7 +554,10 @@ fn run_session(
         Err(failure) => return infra(shared, &failure),
     };
     // The browser, launched once for the session's life.
-    let launched = launch(&resolved, &tree, shared, solver.as_ref());
+    let launched = match args.attach {
+        Some(endpoint) => attach(endpoint, shared),
+        None => launch(&resolved, &tree, shared, solver.as_ref()),
+    };
     let (mut page, sampler) = match launched {
         Ok(launched) => launched,
         Err(failure) => return infra(shared, &failure),
@@ -677,7 +723,11 @@ fn run_session(
                 variant.map(str::to_owned),
             )
         }),
-        browser_overridden: resolved.source == crate::browsers::resolve::Source::Override,
+        browser_overridden: matches!(
+            resolved.source,
+            resolve::Source::Override | resolve::Source::Attached
+        ),
+        attached: args.attach.is_some(),
         served: !serves.is_empty(),
         init_digest: digest_of_init,
         clean: true,
@@ -1088,6 +1138,22 @@ fn launch(
     }
 }
 
+/// Attach the session to a running browser.
+fn attach(
+    endpoint: webprobe_driver::attach::Endpoint,
+    shared: &Shared,
+) -> Result<(CdpPage, Result<Sampler, Failure>), Failure> {
+    let (driver, sampler) = crate::launch::attached(endpoint, shared)?;
+    let observed = crate::launch::launch_observed(&driver, Class::Full);
+    crate::run::record_launch(shared, observed)?;
+    interrupt::lock(shared)
+        .limits
+        .push(webprobe_report::Limitation::AttachedBrowser);
+    let mut page = CdpPage::new(driver);
+    page.enable_shared_profile();
+    Ok((page, sampler))
+}
+
 /// The run's own browser tree removal, retried while a straggler
 /// helper keeps a file open inside it.
 fn remove_tree(dir: &std::path::Path) -> Result<(), std::io::Error> {
@@ -1101,44 +1167,7 @@ fn launch_within(
     cfg: &LaunchConfig<'_>,
     shared: &Shared,
 ) -> Result<(CdpPage, Result<Sampler, Failure>), Failure> {
-    let (spawned, probe) = {
-        let run = interrupt::lock(shared);
-        let crate::lease::Slot::Granted(holding) = &run.lease else {
-            return Err(crate::launch::without_grant());
-        };
-        let spawned = webprobe_driver::launch::start(&holding.grant, cfg)
-            .map_err(crate::launch::driver_failure)?;
-        let probe = match resolved.version() {
-            Some(_) => None,
-            None => Some(
-                webprobe_driver::launch::version_probe(&holding.grant, cfg)
-                    .map_err(crate::launch::driver_failure)?,
-            ),
-        };
-        (spawned, probe)
-    };
-    let identity = match (cfg.named_identity(), probe) {
-        (Some(identity), _) => identity,
-        (None, Some(probe)) => {
-            let line = probe.line().map_err(crate::launch::driver_failure)?;
-            Identity::from_line(resolved.class, &line)
-        }
-        (None, None) => {
-            return Err(Failure::infra(
-                "launch: an override's identity was never probed".to_owned(),
-            ));
-        }
-    };
-    let sampler = Sampler::start(shared);
-    let connected = spawned.connect(identity);
-    let driver = match connected {
-        Ok(driver) => driver,
-        Err(error) => {
-            let stopped = sampler.and_then(Sampler::stop);
-            stopped?;
-            return Err(crate::launch::driver_failure(error));
-        }
-    };
+    let (driver, sampler) = crate::launch::started(resolved, shared, cfg)?;
     let observed = crate::launch::launch_observed(&driver, resolved.class);
     crate::run::record_launch(shared, observed)?;
     Ok((CdpPage::new(driver), sampler))

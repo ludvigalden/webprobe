@@ -192,7 +192,7 @@
     },
     "browser_source_known": {
       "description": "The `ready.browser.source` values a /1 build has published.",
-      "enum": ["served", "managed", "override"]
+      "enum": ["served", "managed", "override", "attached"]
     },
     "net_counted_known": {
       "description": "The `meters.net_counted` values a /1 build has published.",

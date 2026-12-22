@@ -35,6 +35,10 @@ repo webprobe {
         the challenge pass's page side on a real chromium: a case module of the drive \
         suite, the vendor a stub on loopback
         """
+    tests allow "tests/tools/webprobe-drive/src/attach.rs" reason="""
+        attach against a chromium the case starts itself: a case module of the drive \
+        suite
+        """
     // The release workflow is linted by actionlint and planned by act,
     // as relmap's own are, neither needing a container runtime.
     enable core.shell-lint core.taplo-format core.yaml-lint \

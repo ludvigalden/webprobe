@@ -1,5 +1,6 @@
 //! The webprobe command line: argument parsing and verb dispatch.
 
+mod attach;
 mod browser_log;
 mod browsers;
 mod cache_key;

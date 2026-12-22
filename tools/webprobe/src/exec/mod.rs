@@ -1426,7 +1426,7 @@ impl Interp<'_, '_> {
             let outcome = if self.session.is_some() {
                 self.driver.open_named_context(None).map(|_| ())
             } else {
-                self.driver.open_context()
+                self.driver.open_context(None)
             };
             if let Err(error) = outcome {
                 let detail = self.detail(&info);
@@ -2293,7 +2293,7 @@ impl Interp<'_, '_> {
                 let opened = if session {
                     self.driver.open_named_context(name.as_deref())
                 } else {
-                    self.driver.open_context().map(|()| false)
+                    self.driver.open_context(name.as_deref()).map(|()| false)
                 };
                 let flow = match opened {
                     Err(error) => {
@@ -7335,7 +7335,7 @@ pub(crate) fn children_of(step: &Step) -> Option<&[Step]> {
     step.children()
 }
 
-fn site_of(step: &Step) -> &Site {
+pub(crate) fn site_of(step: &Step) -> &Site {
     match step {
         Step::Context { site, .. }
         | Step::Page { site, .. }
@@ -7434,7 +7434,7 @@ fn saved_status_is_success(observed: Option<&str>) -> bool {
         .is_some_and(|status| (200..300).contains(&status))
 }
 
-fn name_of(step: &Step) -> &str {
+pub(crate) fn name_of(step: &Step) -> &str {
     match step {
         Step::Context { .. } => "context",
         Step::Page { .. } => "page",
@@ -7945,7 +7945,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
             ));
         }
         PageError::NavigationFailed(_) => Code::NavigationFailed,
-        PageError::HostRefused(_) => Code::HostRefused,
+        PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,

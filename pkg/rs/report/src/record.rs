@@ -133,6 +133,9 @@ pub enum Limitation {
     /// So many processes a `secret` step's source left behind were still
     /// alive when the step ended: they would not die.
     SecretLeftoverOutlived { count: u64 },
+    /// The run worked in a browser it did not start: its state is the
+    /// browser's own, and the lease neither measures nor bounds it.
+    AttachedBrowser,
 }
 
 impl Limitation {
@@ -156,6 +159,7 @@ impl Limitation {
             Limitation::AppendTruncated { .. } => "append-truncated",
             Limitation::SecretLeftoverUnheld => "secret-leftover-unheld",
             Limitation::SecretLeftoverOutlived { .. } => "secret-leftover-outlived",
+            Limitation::AttachedBrowser => "attached-browser",
         }
     }
 

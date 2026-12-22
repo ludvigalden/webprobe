@@ -287,7 +287,7 @@ impl BrowserDriver for EnginePage {
         self.cancel = cancel;
     }
 
-    fn open_context(&mut self) -> Result<(), PageError> {
+    fn open_context(&mut self, _name: Option<&str>) -> Result<(), PageError> {
         if self.context.is_some() {
             return Ok(());
         }
@@ -309,7 +309,7 @@ impl BrowserDriver for EnginePage {
         if self.context.is_some() {
             return Ok(true);
         }
-        self.open_context()?;
+        self.open_context(None)?;
         Ok(false)
     }
 
@@ -398,7 +398,7 @@ impl BrowserDriver for EnginePage {
             self.frames.clear();
             return Ok(true);
         }
-        self.open_context()?;
+        self.open_context(None)?;
         let context = self.context.clone().unwrap_or_default();
         let outcome = match &mut self.adapter {
             Adapter::Firefox(bidi) => bidi.new_page(&self.driver.transport, &context),

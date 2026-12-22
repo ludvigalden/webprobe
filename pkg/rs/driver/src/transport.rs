@@ -11,8 +11,9 @@ use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tungstenite::client as ws_client;
+use tungstenite::client::client_with_config as ws_client;
 use tungstenite::handshake::HandshakeError;
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message, WebSocket};
 
 use crate::Error;
@@ -314,6 +315,11 @@ impl Transport {
     }
 }
 
+/// The longest message read from a browser. One carries a whole
+/// console line, script result, response body or screenshot, and one
+/// past the limit ends the connection and with it the run.
+const MESSAGE_MAX: usize = 256 * 1024 * 1024;
+
 fn shared_dead(shared: &Shared) -> Option<String> {
     shared.dead.lock().unwrap().clone()
 }
@@ -334,7 +340,10 @@ fn handshake(
         )),
         other => Error::BackendCrashed(format!("the websocket handshake with {endpoint}: {other}")),
     };
-    let mut pending = match ws_client(url, stream) {
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MESSAGE_MAX))
+        .max_frame_size(Some(MESSAGE_MAX));
+    let mut pending = match ws_client(url, stream, Some(config)) {
         Ok((socket, _)) => return Ok(socket),
         Err(HandshakeError::Failure(error)) => return Err(classify(error)),
         Err(HandshakeError::Interrupted(mid)) => mid,

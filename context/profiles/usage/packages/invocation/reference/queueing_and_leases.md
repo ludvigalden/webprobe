@@ -83,7 +83,7 @@ the run waited.
 ## Release
 
 The webprobe process holds its lease for its own lifetime. The lease is
-released on every exit path: success, any failure, Ctrl-C and SIGTERM.
+released on every exit path: success, any failure, Ctrl-C, SIGTERM and SIGHUP.
 If the process is killed outright, the operating system drops its hold
 and the next waiter is admitted. There is no separate lease command,
 keeper process or liveness pipe to manage. A `webprobe session` holds

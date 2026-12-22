@@ -1,0 +1,19 @@
+change attach-running-browser {
+    summary "Work in a running Chromium with `--attach 127.0.0.1:PORT`"
+    category added
+    impact public
+    touches "@repo" "context" "pkg/rs/driver" "pkg/rs/report" \
+            "tests/tools/webprobe-drive" "tests/tools/webprobe-engine-spike" \
+            "tools/webprobe"
+    commit "a966cba9715c5b3a35a87dd22d506f32c1a7d2ec"
+    commit "38a0fbe59d98f047ba3f30e7bc37346729ed6cf9"
+    commit "dda867ab107e513c365d61448fb0d576828d8dc0"
+    detail """
+        `run` and `session` take `--attach` with a loopback address and work in the \
+        browser that listens there, with its sign-ins, in pages of their own. The \
+        environment must also hold `WEBPROBE_ALLOW_ATTACH=1`, and nothing falls back \
+        to it. webprobe closes the pages it opened and never the browser or another \
+        page, and it refuses what reads or changes the browser's cookies and storage. \
+        A message of the browser may now hold 256 MiB instead of 16 before a run ends.
+        """
+}

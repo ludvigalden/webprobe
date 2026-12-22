@@ -192,7 +192,8 @@ pub(crate) fn release_lease(run: &mut Run) -> Vec<String> {
                         let sample = released.peak_bytes.zip(peak_millicores).and_then(
                             |(bytes, millicores)| Sample::new(bytes.div_ceil(1 << 20), millicores),
                         );
-                        match (run.executed, sample) {
+                        // Nor did one whose browser ran elsewhere.
+                        match (run.executed && run.attached.is_none(), sample) {
                             (true, Some(sample)) => fold(&learn, sample, &mut said).err(),
                             _ => None,
                         }

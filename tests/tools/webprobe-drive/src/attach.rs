@@ -1,0 +1,779 @@
+//! `--attach` against a chromium the case starts itself, played as a
+//! signed-in person's: a signed-in tab, a popup that tab opened and a
+//! cookie, all of which must stand unchanged after every run, with the
+//! browser alive.
+
+use std::collections::BTreeSet;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
+
+use serde_json::{Value, json};
+use webprobe_driver::Transport;
+
+use crate::{Browser, browsers_home, live_of, run_record, spawn_live};
+
+/// The person's session cookie: no byte a run writes may hold it.
+const COOKIE: &str = "PERSON-SESSION-COOKIE-0001";
+const CALL: Duration = Duration::from_secs(10);
+const UP: Duration = Duration::from_secs(30);
+/// The permission `--attach` needs beside it.
+const ALLOW: &str = "WEBPROBE_ALLOW_ATTACH";
+
+/// The site: `/login` signs in, every page says whether the request was
+/// signed in, and its buttons open popups with and without an opener, a
+/// moment after the click, so one is still open while a later step holds.
+struct Site {
+    url: String,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Site {
+    fn serve() -> Result<Self, String> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    // A thread each: chromium opens a connection ahead
+                    // of need and sends nothing on it.
+                    Ok((stream, _)) => {
+                        thread::spawn(move || answer(stream));
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        });
+        Ok(Self {
+            url: format!("http://127.0.0.1:{port}"),
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn answer(mut stream: TcpStream) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut request = [0u8; 4096];
+    let read = stream.read(&mut request).unwrap_or(0);
+    // A connection opened ahead of need and never used: an answer on it
+    // would meet a later request as its own.
+    if read == 0 {
+        return;
+    }
+    let text = String::from_utf8_lossy(&request[..read]);
+    let who = if text.contains(COOKIE) {
+        "signed in"
+    } else {
+        "anonymous"
+    };
+    let set = if text.starts_with("GET /login") {
+        format!("Set-Cookie: sid={COOKIE}; Path=/; HttpOnly\r\n")
+    } else {
+        String::new()
+    };
+    let body = format!(
+        "<!doctype html><title>site</title><h1>{who}</h1>\
+         <script>const later=(to,how)=>setTimeout(()=>window.open(to,'_blank',how||''),700)</script>\
+         <button id=\"open\" onclick=\"later('/opened')\">open</button>\
+         <button id=\"bare\" onclick=\"later('/bare','noopener')\">bare</button>"
+    );
+    let _ = stream.write_all(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{set}Cache-Control: no-store\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    );
+}
+
+/// The person's browser, and the case's own connection to it.
+struct Person {
+    child: Child,
+    endpoint: String,
+    transport: Transport,
+    /// The signed-in tab.
+    tab: String,
+}
+
+impl Person {
+    fn start(browser: &Browser, dir: &Path, site: &Site) -> Result<Self, String> {
+        let profile = dir.join("person");
+        fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+        let mut child = Command::new(&browser.binary)
+            .args([
+                "--headless=new",
+                "--no-sandbox",
+                "--no-first-run",
+                "--remote-debugging-port=0",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("about:blank")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| format!("the person's browser: {e}"))?;
+        let connected = (|| {
+            let (endpoint, socket) = endpoint(&profile)?;
+            let address = endpoint.parse().map_err(|e| format!("{endpoint}: {e}"))?;
+            let transport = Transport::connect(&socket, address)
+                .map_err(|e| format!("the person's socket: {e}"))?;
+            Ok::<_, String>((endpoint, transport))
+        })();
+        let (endpoint, transport) = match connected {
+            Ok(connected) => connected,
+            Err(why) => {
+                end(&mut child);
+                return Err(why);
+            }
+        };
+        let mut person = Self {
+            child,
+            endpoint,
+            transport,
+            tab: String::new(),
+        };
+        let opened = person.call(
+            "Target.createTarget",
+            json!({ "url": format!("{}/login", site.url) }),
+        )?;
+        person.tab = text(&opened, "/targetId")?;
+        person.until(|person| Ok(person.cookies()?.contains(COOKIE)))?;
+        person.open("/mine")?;
+        Ok(person)
+    }
+
+    fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.transport
+            .call(method, params, None, CALL)
+            .map_err(|e| format!("the person's {method}: {e}"))
+    }
+
+    /// The signed-in tab opens a popup, as the person would, and leaves
+    /// it open.
+    fn open(&self, path: &str) -> Result<(), String> {
+        let session = text(
+            &self.call(
+                "Target.attachToTarget",
+                json!({ "targetId": self.tab, "flatten": true }),
+            )?,
+            "/sessionId",
+        )?;
+        self.transport
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": format!("void window.open('{path}')"), "userGesture": true }),
+                Some(&session),
+                CALL,
+            )
+            .map_err(|e| format!("the person's popup: {e}"))?;
+        self.call("Target.detachFromTarget", json!({ "sessionId": session }))?;
+        self.until(|person| Ok(person.pages()?.iter().any(|(_, url)| url.ends_with(path))))
+    }
+
+    /// Every page open, by target id and address.
+    fn pages(&self) -> Result<BTreeSet<(String, String)>, String> {
+        let targets = self.call("Target.getTargets", json!({}))?;
+        Ok(targets
+            .get("targetInfos")
+            .and_then(Value::as_array)
+            .ok_or("the browser listed no targets")?
+            .iter()
+            .filter(|info| info.get("type").and_then(Value::as_str) == Some("page"))
+            .filter_map(|info| {
+                Some((
+                    info.get("targetId")?.as_str()?.to_owned(),
+                    info.get("url")?.as_str()?.to_owned(),
+                ))
+            })
+            .collect())
+    }
+
+    fn cookies(&self) -> Result<String, String> {
+        Ok(self.call("Storage.getCookies", json!({}))?.to_string())
+    }
+
+    fn until(&self, holds: impl Fn(&Self) -> Result<bool, String>) -> Result<(), String> {
+        let started = Instant::now();
+        while !holds(self)? {
+            if started.elapsed() > UP {
+                return Err("the person's browser never got there".to_owned());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
+    /// What must stand after a run: the pages and the cookies.
+    fn state(&self) -> Result<(BTreeSet<(String, String)>, String), String> {
+        Ok((self.pages()?, self.cookies()?))
+    }
+
+    /// The browser is up and holds exactly `before`.
+    fn stands(
+        &mut self,
+        before: &(BTreeSet<(String, String)>, String),
+        after: &str,
+    ) -> Result<(), String> {
+        if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
+            return Err(format!("{after}: the person's browser ended with {status}"));
+        }
+        let now = self.state()?;
+        if now.0 != before.0 {
+            return Err(format!(
+                "{after}: the pages are {:?}, not {:?}",
+                now.0, before.0
+            ));
+        }
+        if now.1 != before.1 {
+            return Err(format!("{after}: the person's cookies changed"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        end(&mut self.child);
+    }
+}
+
+/// End the case's own browser, the whole of its process group.
+fn end(child: &mut Child) {
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: killpg only reads its arguments; the group is the
+        // child's own, made at its spawn.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+    let _ = child.wait();
+}
+
+/// The browser's address and socket, from the file it writes when up.
+fn endpoint(profile: &Path) -> Result<(String, String), String> {
+    let file = profile.join("DevToolsActivePort");
+    let started = Instant::now();
+    loop {
+        if let Ok(text) = fs::read_to_string(&file)
+            && let Some((port, path)) = text.split_once('\n')
+            && !path.is_empty()
+        {
+            let endpoint = format!("127.0.0.1:{port}");
+            let socket = format!("ws://{endpoint}{}", path.trim());
+            return Ok((endpoint, socket));
+        }
+        if started.elapsed() > UP {
+            return Err("the person's browser never named its port".to_owned());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn text(value: &Value, at: &str) -> Result<String, String> {
+    value
+        .pointer(at)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{value} names no {at}"))
+}
+
+/// One webprobe against the person's browser.
+struct Tool<'a> {
+    binary: &'a str,
+    state: PathBuf,
+}
+
+impl Tool<'_> {
+    fn command(&self, verb: &str, args: &[&str]) -> Result<Command, String> {
+        fs::create_dir_all(&self.state).map_err(|e| e.to_string())?;
+        let mut command = Command::new(self.binary);
+        command
+            .arg(verb)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", std::env::var_os("HOME").ok_or("HOME is not set")?)
+            .env("XDG_STATE_HOME", &self.state)
+            .env("WEBPROBE_BROWSERS_HOME", browsers_home()?)
+            .env(ALLOW, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        Ok(command)
+    }
+
+    /// Run `command` over `input` to its end: the exit and both streams.
+    fn end(&self, command: Command, input: &str) -> Result<(Option<i32>, String), String> {
+        let (exit, stdout, stderr) = spawn_live(command, input)?.finish()?;
+        Ok((exit, format!("{stdout}{stderr}")))
+    }
+
+    /// No file any run wrote, and nothing it said, holds the cookie.
+    fn kept_nothing(&self, said: &str) -> Result<(), String> {
+        fn scan(dir: &Path) -> Result<usize, String> {
+            let mut files = 0;
+            for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.is_dir() {
+                    files += scan(&path)?;
+                } else if let Ok(bytes) = fs::read(&path) {
+                    files += 1;
+                    if bytes
+                        .windows(COOKIE.len())
+                        .any(|at| at == COOKIE.as_bytes())
+                    {
+                        return Err(format!("{} holds the person's cookie", path.display()));
+                    }
+                }
+            }
+            Ok(files)
+        }
+        if said.contains(COOKIE) {
+            return Err("the run printed the person's cookie".to_owned());
+        }
+        if scan(&self.state)? == 0 {
+            return Err("no file was written, so the scan proves nothing".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// A document of class full around `header` and `body`.
+fn document(header: &str, body: &str) -> String {
+    format!("probe \"attached\" {{\n    class full\n    {header}\n    {body}\n}}\n")
+}
+
+fn page(site: &Site, steps: &str) -> String {
+    format!("page {{\n goto \"{}/run\"\n {steps}\n }}", site.url)
+}
+
+const SIGNED_IN: &str = "text \"css=h1\" as=who\n expect \"${who}\" eq \"signed in\"";
+
+/// A run in the person's browser: signed in as they are, its named
+/// context apart from them, its own popups closed, theirs left, and a
+/// popup the person opens while it runs left too.
+pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let steps = format!(
+        "{SIGNED_IN}\n click \"css=#open\"\n \
+         eval \"new Promise(r => setTimeout(() => r(1), 1500))\" as=first reason=\"it opens\"\n \
+         click \"css=#bare\"\n \
+         eval \"new Promise(r => setTimeout(() => r(1), 4000))\" as=held reason=\"the person's turn\"\n \
+         screenshot as=shot scope=viewport"
+    );
+    let apart = format!(
+        "context \"apart\" {{\n page {{\n goto \"{}/run\"\n text \"css=h1\" as=other\n \
+         expect \"${{other}}\" eq \"anonymous\"\n }}\n }}",
+        site.url
+    );
+    let doc = document("", &format!("{}\n {apart}", page(&site, &steps)));
+    let endpoint = person.endpoint.clone();
+    let mut before = person.state()?;
+    let live = spawn_live(
+        tool.command("run", &["--attach", &endpoint, "--format", "text"])?,
+        &doc,
+    )?;
+    // The run closes its page's first popup at its next step and holds
+    // with the second open: now the person opens one.
+    person.until(|person| {
+        Ok(person
+            .pages()?
+            .iter()
+            .any(|(_, url)| url.ends_with("/bare")))
+    })?;
+    person.open("/meanwhile")?;
+    before.0.extend(
+        person
+            .pages()?
+            .into_iter()
+            .filter(|(_, url)| url.ends_with("/meanwhile")),
+    );
+    let (exit, stdout, stderr) = live.finish()?;
+    if exit != Some(0) {
+        return Err(format!("exit {exit:?}: {stdout}{stderr}"));
+    }
+    if !stdout.contains("attached-browser") {
+        return Err(format!("the limits do not name the browser: {stdout}"));
+    }
+    person.stands(&before, "the run")?;
+    tool.kept_nothing(&format!("{stdout}{stderr}"))?;
+    let record = run_record(&tool.state)?;
+    for (at, want) in [
+        ("/browser/source", json!("attached")),
+        ("/browser/path", Value::Null),
+        ("/browser/launch/pid", Value::Null),
+        ("/browser/launch/witnessed", json!(false)),
+    ] {
+        if record.pointer(at) != Some(&want) {
+            return Err(format!("run.json {at} is {:?}", record.pointer(at)));
+        }
+    }
+    Ok(())
+}
+
+/// A signal ends the run and closes its tab and the popup that tab
+/// opened, and nothing else.
+pub(super) fn interrupted(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let hold = "eval \"new Promise(r => setTimeout(() => r(1), 4500))\" reason=\"hold\" as=";
+    let doc = document(
+        "",
+        &page(
+            &site,
+            &format!("click \"css=#open\"\n {hold}a\n {hold}b\n {hold}c\n {SIGNED_IN}"),
+        ),
+    );
+    let endpoint = person.endpoint.clone();
+    for (signal, want) in [
+        (libc::SIGINT, 130),
+        (libc::SIGTERM, 143),
+        // The terminal closed.
+        (libc::SIGHUP, 143),
+    ] {
+        let before = person.state()?;
+        let live = spawn_live(tool.command("run", &["--attach", &endpoint])?, &doc)?;
+        person.until(|person| {
+            Ok(person
+                .pages()?
+                .iter()
+                .any(|(_, url)| url.ends_with("/opened")))
+        })?;
+        crate::signal(live.child.id(), signal)?;
+        let (exit, stdout, stderr) = live.finish()?;
+        if exit != Some(want) {
+            return Err(format!("exit {exit:?}, not {want}: {stdout}{stderr}"));
+        }
+        person.stands(&before, &format!("signal {signal}"))?;
+    }
+    Ok(())
+}
+
+/// A session in the person's browser: it runs, and every command that
+/// would reach past its own tab is refused by name.
+pub(super) fn session(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let go = format!("goto \"{}/run\"", site.url);
+    let jar = json!({ "format": "webprobe-cookie-jar/1", "cookies": [] });
+    let commands = [
+        json!({ "type": "init", "version": 1, "class": "full" }),
+        json!({ "type": "run", "kdl": format!("{go}\n{SIGNED_IN}") }),
+        json!({ "type": "run", "kdl": format!("{go}\ncookies as=jar") }),
+        json!({ "type": "run", "kdl": format!("allow-hosts \"127.0.0.1\"\n{go}") }),
+        json!({ "type": "run", "kdl": go, "reset": true }),
+        json!({ "type": "reset" }),
+        json!({ "type": "op", "op": "load_cookies_json", "args": { "jar": jar } }),
+        json!({ "type": "run", "kdl": SIGNED_IN.replace("who", "still") }),
+        json!({ "type": "close" }),
+    ];
+    let input: String = commands
+        .iter()
+        .enumerate()
+        .map(|(n, command)| {
+            let mut command = command.clone();
+            command["v"] = json!(1);
+            command["id"] = json!(format!("c{n}"));
+            format!("{command}\n")
+        })
+        .collect();
+    let before = person.state()?;
+    let endpoint = person.endpoint.clone();
+    let (exit, said) = tool.end(tool.command("session", &["--attach", &endpoint])?, &input)?;
+    person.stands(&before, "the session")?;
+    tool.kept_nothing(&said)?;
+    let lines: Vec<Value> = said
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let of = |kind: &'static str| {
+        lines
+            .iter()
+            .filter(move |line| line.get("type").and_then(Value::as_str) == Some(kind))
+    };
+    let source = of("ready").find_map(|line| line.pointer("/browser/source"));
+    if source != Some(&json!("attached")) {
+        return Err(format!("ready names the browser {source:?}: {said}"));
+    }
+    let results: Vec<(&str, String)> = of("result")
+        .map(|line| {
+            (
+                line.get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                line.get("refusals")
+                    .map(Value::to_string)
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    let want = [
+        ("pass", ""),
+        ("invalid", "`cookies` would copy"),
+        ("invalid", "`allow-hosts` cannot be kept"),
+        ("invalid", "reset is refused under --attach"),
+        ("invalid", "reset is refused under --attach"),
+        ("invalid", "`load-cookies` would write"),
+        ("pass", ""),
+    ];
+    if results.len() != want.len()
+        || !results
+            .iter()
+            .zip(want)
+            .all(|((status, why), (is, has))| *status == is && why.contains(has))
+    {
+        return Err(format!("exit {exit:?}, the results are {results:?}"));
+    }
+    Ok(())
+}
+
+/// Whatever a page of the run does, it is gone after the run, and no
+/// address sends a page where a tab of the person's could be closed.
+pub(super) fn left(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let endpoint = person.endpoint.clone();
+    let before = person.state()?;
+    let run = |body: String| {
+        let (exit, said) = tool.end(tool.command("run", &["--attach", &endpoint])?, &body)?;
+        Ok::<_, String>((exit, said))
+    };
+    // A message longer than the socket's own default would end the
+    // connection, and the page would be left.
+    let long = "eval \"console.log('x'.repeat(20000000)), 1\" as=said reason=\"long\"";
+    let (exit, said) = run(document("", &page(&site, &format!("{long}\n {SIGNED_IN}"))))?;
+    if exit != Some(0) {
+        return Err(format!("a long console line: exit {exit:?}: {said}"));
+    }
+    person.stands(&before, "a long console line")?;
+    // Through a variable, as an address read from a page would come.
+    let port = endpoint.rsplit(':').next().unwrap_or_default();
+    let close = format!("json/close/{}", person.tab);
+    for address in [
+        format!("http://{endpoint}/{close}"),
+        format!("http://localhost:{port}/{close}"),
+        format!("http://user@2130706433:{port}/{close}"),
+    ] {
+        let steps = format!(
+            "page {{\n let where \"{address}\"\n goto \"${{where}}\"\n expect \"1\" eq 1\n }}"
+        );
+        let (exit, said) = run(document("", &steps))?;
+        person.stands(&before, &address)?;
+        let refused = said.contains("host-refused") && said.contains("debugging port");
+        if exit != Some(3) || !refused {
+            return Err(format!("{address}: exit {exit:?}: {said}"));
+        }
+    }
+    let settings = "page {\n goto \"clearBrowserData\"\n expect \"1\" eq 1\n }";
+    let (exit, said) = run(document("base \"chrome://settings\"", settings))?;
+    if exit != Some(3) || !said.contains("not to chrome:") {
+        return Err(format!("chrome://settings: exit {exit:?}: {said}"));
+    }
+    person.stands(&before, "chrome://settings")?;
+    // A popup that opens after the last command of a session: its opener
+    // is closed first, and it goes too.
+    let mut child = tool
+        .command("session", &["--attach", &endpoint])?
+        .spawn()
+        .map_err(|e| format!("the session: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("the session has no stdin")?;
+    let live = live_of(child)?;
+    let go = format!(
+        "goto \"{}/run\"\nclick \"css=#open\"\n{SIGNED_IN}",
+        site.url
+    );
+    for line in [
+        json!({ "v": 1, "id": "c1", "type": "init", "version": 1, "class": "full" }),
+        json!({ "v": 1, "id": "c2", "type": "run", "kdl": go }),
+    ] {
+        writeln!(stdin, "{line}").map_err(|e| e.to_string())?;
+    }
+    person.until(|person| {
+        let pages = person.pages()?;
+        Ok(pages.iter().any(|(_, url)| url.ends_with("/opened")))
+    })?;
+    writeln!(stdin, "{}", json!({ "v": 1, "id": "c3", "type": "close" }))
+        .map_err(|e| e.to_string())?;
+    let (exit, stdout, stderr) = live.finish()?;
+    if exit != Some(0) {
+        return Err(format!("the session: exit {exit:?}: {stdout}{stderr}"));
+    }
+    person.stands(&before, "the session's last popup")
+}
+
+/// What is refused before anything reaches the browser, each by name.
+pub(super) fn refused(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let endpoint = person.endpoint.clone();
+    let port = endpoint.rsplit(':').next().unwrap_or_default().to_owned();
+    let before = person.state()?;
+    let fine = document("", &page(&site, SIGNED_IN));
+    let with =
+        |header: &str, step: &str| document(header, &page(&site, &format!("{step}\n {SIGNED_IN}")));
+    let inside = |option: &str| {
+        let page = page(&site, SIGNED_IN);
+        document("", &format!("context {{\n {option}\n {page}\n }}"))
+    };
+    let site_url = &site.url;
+    let named = |host: &str| format!("{host}:{port}");
+    // Where, what else on the command line, the document, the reason.
+    let on = |doc: String, why: &'static str| (endpoint.clone(), Vec::new(), doc, why);
+    let flag = |flag: &'static str, value: &'static str| {
+        (
+            endpoint.clone(),
+            vec![flag, value],
+            fine.clone(),
+            "cannot combine with --attach",
+        )
+    };
+    let rows: Vec<(String, Vec<&str>, String, &str)> = vec![
+        (
+            named("localhost"),
+            Vec::new(),
+            fine.clone(),
+            "not an IP address and port",
+        ),
+        (
+            named("192.0.2.1"),
+            Vec::new(),
+            fine.clone(),
+            "not a loopback address",
+        ),
+        (
+            named("0.0.0.0"),
+            Vec::new(),
+            fine.clone(),
+            "not a loopback address",
+        ),
+        flag("--browser-path", "/nowhere"),
+        flag("--variant", "full"),
+        flag("--map-host", "a.test=127.0.0.1"),
+        on(
+            fine.replace("class full", "class light"),
+            "runs on class light",
+        ),
+        on(
+            with("allow-hosts \"127.0.0.1\"", ""),
+            "`allow-hosts` cannot be kept",
+        ),
+        on(
+            inside("ignore-https-errors #true"),
+            "`ignore-https-errors` belongs",
+        ),
+        on(
+            inside("persistent-profile \"p\""),
+            "`persistent-profile` belongs",
+        ),
+        on(
+            inside("identity user-agent=\"Another/1.0\""),
+            "`context` declares an `identity`",
+        ),
+        on(inside("proxy \"http://127.0.0.1:9\""), "`proxy` belongs"),
+        on(with("", "cookies as=jar"), "`cookies` would copy"),
+        on(with("", "clear-cookies"), "`clear-cookies` would sign"),
+        on(
+            with("", "click \"css=#open\" { modifiers \"Control\"; }"),
+            "`click` with a modifier or the middle button",
+        ),
+        on(
+            with("", "click \"css=#open\" button=middle"),
+            "`click` with a modifier or the middle button",
+        ),
+        on(
+            with("", "press \"Control+Enter\" on=\"css=#open\""),
+            "`press` with a modifier on Enter",
+        ),
+        on(
+            with("", "press \"Shift+Space\" on=\"css=#open\""),
+            "`press` with a modifier on Enter or Space",
+        ),
+        on(
+            with("", &format!("set-cookie \"a\" \"b\" url=\"{site_url}/\"")),
+            "`set-cookie` would write",
+        ),
+        on(with("", "storage local as=kept"), "`storage` would copy"),
+        on(
+            with("", &format!("http GET \"{site_url}/x\" as=got")),
+            "`http` is sent by webprobe",
+        ),
+        on(
+            with("", "eval \"document.cookie\" as=read reason=\"r\""),
+            "`eval` names the page's cookies",
+        ),
+        on(
+            with(
+                "",
+                "group \"g\" {\n if \"1\" eq 1 {\n clear-cookies\n }\n }",
+            ),
+            "`clear-cookies` would sign",
+        ),
+    ];
+    for (at, args, doc, why) in &rows {
+        let mut line = vec!["--attach", at.as_str()];
+        line.extend(args);
+        let (exit, said) = tool.end(tool.command("run", &line)?, doc)?;
+        if exit != Some(6) || !said.contains(why) || said.contains("lease granted") {
+            return Err(format!(
+                "{at} {args:?}: exit {exit:?}, want 6 and {why:?}: {said}"
+            ));
+        }
+    }
+    // Without the permission, for a run and a session alike, and with a
+    // value that is not it.
+    for (verb, value) in [("run", None), ("session", None), ("run", Some("0"))] {
+        let mut command = tool.command(verb, &["--attach", &endpoint])?;
+        command.env_remove(ALLOW);
+        if let Some(value) = value {
+            command.env(ALLOW, value);
+        }
+        let (exit, said) = tool.end(command, &fine)?;
+        if exit != Some(6) || !said.contains(&format!("needs {ALLOW}=1")) {
+            return Err(format!("{verb} unpermitted: exit {exit:?}: {said}"));
+        }
+    }
+    person.stands(&before, "the refusals")
+}

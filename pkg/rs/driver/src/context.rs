@@ -235,14 +235,16 @@ impl CdpPage {
     /// partition belong to the context, never to the run. One context
     /// at a time — a context opened while another is live is refused —
     /// and a persistent-profile run instead uses the browser's own
-    /// default context, whose jar is the reused profile's.
-    pub(crate) fn open_context_impl(&mut self) -> Result<(), PageError> {
+    /// default context, whose jar is the reused profile's. In an
+    /// attached browser only an unnamed context does.
+    pub(crate) fn open_context_impl(&mut self, name: Option<&str>) -> Result<(), PageError> {
         if !self.contexts.is_empty() {
             return Err(PageError::Backend(Error::Protocol(
                 "a context opened while another is live".into(),
             )));
         }
-        let id = if self.shared_profile {
+        let own = name.is_some() && self.driver.is_attached();
+        let id = if self.shared_profile && !own {
             self.shared_profile_guarded()?;
             None
         } else {

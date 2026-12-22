@@ -1,4 +1,4 @@
-//! SIGINT and SIGTERM: blocked in every thread, taken by one watcher
+//! SIGINT, SIGTERM and SIGHUP: blocked in every thread, taken by one watcher
 //! that cleans up, records the interrupt and exits 130 or 143. The run
 //! changes shared state only under the run lock.
 
@@ -92,6 +92,9 @@ pub(crate) struct Run {
     /// slice of a trip instead of at the wait's own deadline. Reset
     /// before every command so a stale trip poisons nothing.
     pub(crate) cancel: webprobe_driver::Cancel,
+    /// The tabs the run holds in a browser it attached to: whoever ends
+    /// the run closes them, since that browser outlives it.
+    pub(crate) attached: Option<webprobe_driver::attach::Owned>,
     /// The run returned its exit; a later signal changes nothing.
     pub(crate) finished: bool,
     /// What the lease and the teardown measured, for the meters.
@@ -127,7 +130,7 @@ fn watcher_lock(shared: &Shared) -> MutexGuard<'_, Run> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Block SIGINT and SIGTERM and start the watcher. Runs before any
+/// Block SIGINT, SIGTERM and SIGHUP and start the watcher. Runs before any
 /// other thread exists, so every later thread inherits the mask.
 pub(crate) fn install() -> Result<Shared, String> {
     let shared: Shared = Arc::new(Mutex::new(Run {
@@ -156,6 +159,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         run_deadline_at: None,
         partials: Vec::new(),
         cancel: webprobe_driver::Cancel::new(),
+        attached: None,
         finished: false,
         meters: crate::meters::State::default(),
     }));
@@ -210,6 +214,8 @@ impl Write for Discard {
 enum Signal {
     Sigint,
     Sigterm,
+    /// A terminal that closes ends the run as a request to end does.
+    Sighup,
 }
 
 impl Signal {
@@ -217,6 +223,7 @@ impl Signal {
         match raw {
             libc::SIGINT => Some(Self::Sigint),
             libc::SIGTERM => Some(Self::Sigterm),
+            libc::SIGHUP => Some(Self::Sighup),
             _ => None,
         }
     }
@@ -224,7 +231,7 @@ impl Signal {
     fn code(self) -> Code {
         match self {
             Self::Sigint => Code::Sigint,
-            Self::Sigterm => Code::Sigterm,
+            Self::Sigterm | Self::Sighup => Code::Sigterm,
         }
     }
 
@@ -232,6 +239,7 @@ impl Signal {
         match self {
             Self::Sigint => "SIGINT",
             Self::Sigterm => "SIGTERM",
+            Self::Sighup => "SIGHUP",
         }
     }
 }
@@ -244,11 +252,25 @@ fn handled() -> Result<libc::sigset_t, String> {
         libc::sigemptyset(&mut mask) == 0
             && libc::sigaddset(&mut mask, libc::SIGINT) == 0
             && libc::sigaddset(&mut mask, libc::SIGTERM) == 0
+            // `nohup` ignores the hangup for its command: a blocked one
+            // would arrive all the same.
+            && (ignored(libc::SIGHUP) || libc::sigaddset(&mut mask, libc::SIGHUP) == 0)
     };
     if ok {
         Ok(mask)
     } else {
         Err("signals: the signal set could not be built".to_owned())
+    }
+}
+
+/// Whether the process was started with `signal` ignored.
+fn ignored(signal: libc::c_int) -> bool {
+    // SAFETY: an all-zero sigaction is a valid value to fill, and a null
+    // new action only reads the one in place.
+    unsafe {
+        let mut current: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(signal, std::ptr::null(), &mut current) == 0
+            && current.sa_sigaction == libc::SIG_IGN
     }
 }
 
@@ -267,7 +289,8 @@ pub(crate) fn arrived() -> bool {
     unsafe {
         libc::sigpending(&mut pending) == 0
             && (libc::sigismember(&pending, libc::SIGINT) == 1
-                || libc::sigismember(&pending, libc::SIGTERM) == 1)
+                || libc::sigismember(&pending, libc::SIGTERM) == 1
+                || libc::sigismember(&pending, libc::SIGHUP) == 1)
     }
 }
 
@@ -321,6 +344,9 @@ fn interrupt(shared: &Shared, signal: Signal) {
 /// Release the lease, then remove what the run staged outside its run
 /// tree: the staged directories. Returns what to tell the caller.
 pub(crate) fn release(run: &mut Run) -> Vec<String> {
+    if let Some(owned) = &run.attached {
+        owned.release();
+    }
     let messages = crate::lease::release_lease(run);
     for dir in std::mem::take(&mut run.staged) {
         // Staged directories hold copies only (the public schema text,
@@ -359,7 +385,7 @@ pub(crate) fn panicked() -> Option<&'static str> {
 fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
     let exit = match signal {
         Signal::Sigint => Exit::Sigint,
-        Signal::Sigterm => Exit::Sigterm,
+        Signal::Sigterm | Signal::Sighup => Exit::Sigterm,
     };
     // A panic the boundary has not yet recorded is still observed.
     let unrecorded = panicked().filter(|_| run.verdict.is_none()).map(|at| {

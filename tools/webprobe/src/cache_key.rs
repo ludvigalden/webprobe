@@ -46,7 +46,7 @@ pub(crate) fn for_run(
         host_files: &host_files,
         secret_set,
         env_or_provider: reads_env_or_provider(&accepted.program.body),
-        browser_overridden: resolved.source == Source::Override,
+        browser_overridden: matches!(resolved.source, Source::Override | Source::Attached),
         host_mapped: !policy.host_map.is_empty() || !policy.tls_hosts.is_empty(),
         profile_reused: accepted.program.process.persistent_profile.is_some(),
         not_clean: false,

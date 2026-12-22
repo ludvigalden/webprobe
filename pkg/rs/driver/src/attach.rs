@@ -1,0 +1,416 @@
+//! Attach: a browser somebody else started, reached over its own
+//! loopback debugging endpoint. webprobe owns the targets it opens
+//! there and nothing more: it never closes the browser, never signals
+//! it, and never touches a target it did not open.
+
+use std::collections::BTreeSet;
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use webprobe_lease::Class;
+
+use crate::Error;
+use crate::declare::Identity;
+use crate::launch::{Driver, close_target_within};
+use crate::session::CALL_TIMEOUT;
+use crate::transport::{Event, Transport};
+
+/// How long the endpoint may take to name its browser.
+const DISCOVER_CAP: Duration = Duration::from_secs(5);
+/// How much of its answer is read.
+const DISCOVER_MAX: u64 = 64 * 1024;
+/// How long one owned target may take to close as the run ends.
+const RELEASE_CAP: Duration = Duration::from_secs(2);
+/// How often the end looks for pages opened since it last looked.
+const RELEASE_ROUNDS: usize = 4;
+
+/// A browser's debugging endpoint on this machine: a loopback address,
+/// written as one, and a port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Endpoint(SocketAddr);
+
+impl Endpoint {
+    /// Parse `127.0.0.1:9222` or `[::1]:9222`. A hostname is refused,
+    /// `localhost` with it: what a name resolves to is not the caller's
+    /// to see.
+    pub fn parse(word: &str) -> Result<Self, String> {
+        let refuse = |why: &str| {
+            format!(
+                "invalid value `{word}`: {why}; expected a loopback address and port, for \
+                 example 127.0.0.1:9222"
+            )
+        };
+        let address: SocketAddr = word
+            .parse()
+            .map_err(|_| refuse("not an IP address and port"))?;
+        let loopback = match address.ip() {
+            IpAddr::V4(ip) => ip.is_loopback(),
+            IpAddr::V6(ip) => ip.is_loopback(),
+        };
+        if !loopback {
+            return Err(refuse("not a loopback address"));
+        }
+        if address.port() == 0 {
+            return Err(refuse("port 0 names no endpoint"));
+        }
+        Ok(Self(address))
+    }
+}
+
+impl std::fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// The targets a run opened in a browser it attached to, shared with
+/// whoever must close them when the run ends out of turn.
+#[derive(Clone)]
+pub struct Owned {
+    transport: Transport,
+    endpoint: Endpoint,
+    url: Arc<str>,
+    targets: Arc<Mutex<Targets>>,
+    /// Held while a target is being created, and set once none may be:
+    /// a run that ends meanwhile then knows of the target, or it is
+    /// never made.
+    ended: Arc<Mutex<bool>>,
+}
+
+struct Targets {
+    /// The browser's word of each new target, which names its opener
+    /// even when that is gone by the time it is read.
+    created: Receiver<Event>,
+    /// Open now, oldest first.
+    open: Vec<String>,
+    /// Every one there has been: a popup outlives its opener.
+    ever: BTreeSet<String>,
+}
+
+impl Owned {
+    pub(crate) fn new(transport: Transport, endpoint: Endpoint, url: &str) -> Result<Self, Error> {
+        let created = transport.subscribe("Target.targetCreated");
+        // For this connection alone: nothing in the browser changes.
+        transport.call(
+            "Target.setDiscoverTargets",
+            json!({ "discover": true }),
+            None,
+            RELEASE_CAP,
+        )?;
+        Ok(Self {
+            transport,
+            endpoint,
+            url: url.into(),
+            targets: Arc::new(Mutex::new(Targets {
+                created,
+                open: Vec::new(),
+                ever: BTreeSet::new(),
+            })),
+            ended: Arc::default(),
+        })
+    }
+
+    /// Create a target with `make` and own it, unless the run has ended.
+    pub(crate) fn open(
+        &self,
+        make: impl FnOnce() -> Result<String, Error>,
+    ) -> Result<String, Error> {
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        if *ended {
+            return Err(Error::BackendCrashed(
+                "the run has ended, so no page opens in the attached browser".to_owned(),
+            ));
+        }
+        let target = make()?;
+        self.add(&target);
+        Ok(target)
+    }
+
+    /// Why a page of the run may not be sent to `url`, if it may not:
+    /// only the web is, and never the browser's own debugging port,
+    /// where an address alone closes a tab or lists them all. The port
+    /// is refused on every host, since many spellings name this machine.
+    pub(crate) fn refuses(&self, url: &str) -> Option<String> {
+        // As a browser reads an address: these three are dropped.
+        let url: String = url
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+            .collect();
+        let (scheme, rest) = url.split_once(':')?;
+        let default = match scheme.to_ascii_lowercase().as_str() {
+            "http" => 80,
+            "https" => 443,
+            "data" => return None,
+            "about" if rest == "blank" || rest.starts_with("blank#") => return None,
+            _ => {
+                return Some(format!(
+                    "a page in an attached browser goes to http, https, data and about:blank \
+                     addresses alone, not to {scheme}:"
+                ));
+            }
+        };
+        let rest = rest.trim_start_matches(['/', '\\']);
+        let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+        let host = host.rsplit('@').next().unwrap_or_default();
+        let port = match host.rsplit_once(':') {
+            Some((_, port)) if !port.contains(']') && !port.is_empty() => port.parse().ok(),
+            _ => Some(default),
+        };
+        (port == Some(self.endpoint.0.port())).then(|| {
+            format!(
+                "port {} is the attached browser's debugging port, which closes and lists its \
+                 tabs; no page of the run goes there",
+                self.endpoint.0.port()
+            )
+        })
+    }
+
+    fn list(&self) -> std::sync::MutexGuard<'_, Targets> {
+        self.targets.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn add(&self, target: &str) {
+        let mut list = self.list();
+        list.ever.insert(target.to_owned());
+        if !list.open.iter().any(|known| known == target) {
+            list.open.push(target.to_owned());
+        }
+    }
+
+    pub(crate) fn remove(&self, target: &str) {
+        self.list().open.retain(|known| known != target);
+    }
+
+    /// Whether the run opened `target` at some point.
+    pub(crate) fn opened(&self, target: &str) -> bool {
+        self.list().ever.contains(target)
+    }
+
+    /// Close every target still open, newest first, the popups its
+    /// pages opened among them, and open no more. Each close is bounded,
+    /// and one that fails does not stop the next. A target leaves the
+    /// list as it is closed, not before: a signal that lands meanwhile
+    /// finds the rest. A connection that ended, by a message past what
+    /// webprobe reads, is made once more for it.
+    pub fn release(&self) {
+        self.end();
+        let mut again: Option<Transport> = None;
+        // A page may open one more while the others close.
+        for _ in 0..RELEASE_ROUNDS {
+            let transport = match &again {
+                Some(transport) => transport,
+                None if self.transport.dead().is_none() => &self.transport,
+                None => match Transport::connect(&self.url, self.endpoint.0) {
+                    Ok(fresh) => again.insert(fresh),
+                    Err(_) => return,
+                },
+            };
+            self.adopt_created();
+            self.adopt_listed(transport);
+            let targets = self.list().open.clone();
+            if targets.is_empty() {
+                break;
+            }
+            for target in targets.iter().rev() {
+                let closed = close_target_within(transport, target, RELEASE_CAP);
+                if closed.is_err() && transport.dead().is_some() {
+                    break;
+                }
+                self.remove(target);
+            }
+        }
+    }
+
+    /// Let no further target be created, waiting for one that is, as
+    /// long as its call may take.
+    fn end(&self) {
+        let until = Instant::now() + CALL_TIMEOUT;
+        loop {
+            match self.ended.try_lock() {
+                Ok(mut ended) => *ended = true,
+                Err(TryLockError::Poisoned(poisoned)) => *poisoned.into_inner() = true,
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(TryLockError::WouldBlock) => {}
+            }
+            return;
+        }
+    }
+
+    /// Own every page a page of the run has opened, by the browser's
+    /// word of each as it was made: the order they come in puts an
+    /// opener before what it opened.
+    pub(crate) fn adopt_created(&self) {
+        let mut list = self.list();
+        while let Ok(event) = list.created.try_recv() {
+            if event.session_id.is_some() {
+                continue;
+            }
+            let info = |key: &str| {
+                event
+                    .params
+                    .pointer(&format!("/targetInfo/{key}"))
+                    .and_then(Value::as_str)
+            };
+            let (Some("page"), Some(target), Some(opener)) =
+                (info("type"), info("targetId"), info("openerId"))
+            else {
+                continue;
+            };
+            if list.ever.contains(opener) && list.ever.insert(target.to_owned()) {
+                list.open.push(target.to_owned());
+            }
+        }
+    }
+
+    /// The same from the browser's list of what is open now, for what
+    /// was made while no connection stood.
+    fn adopt_listed(&self, transport: &Transport) {
+        let Ok(answer) = transport.call("Target.getTargets", json!({}), None, RELEASE_CAP) else {
+            return;
+        };
+        let pairs: Vec<(&str, &str)> = answer
+            .get("targetInfos")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter(|info| info.get("type").and_then(Value::as_str) == Some("page"))
+            .filter_map(|info| {
+                Some((
+                    info.get("targetId")?.as_str()?,
+                    info.get("openerId")?.as_str()?,
+                ))
+            })
+            .collect();
+        while let Some((target, _)) = pairs
+            .iter()
+            .find(|(target, opener)| self.opened(opener) && !self.opened(target))
+        {
+            self.add(target);
+        }
+    }
+}
+
+/// Attach to the browser listening at `endpoint`. The websocket is
+/// opened to `endpoint` itself, whatever host the browser's answer
+/// names.
+pub fn attach(endpoint: Endpoint) -> Result<Driver, Error> {
+    let path = discover(endpoint)?;
+    let url = format!("ws://{endpoint}{path}");
+    let transport = Transport::connect(&url, endpoint.0)?;
+    let proof = transport.call(
+        "Browser.getVersion",
+        json!({}),
+        None,
+        Duration::from_secs(5),
+    )?;
+    let product = proof
+        .get("product")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    // `Chrome/148.0.7778.96`, or `HeadlessChrome/…`: the version is the
+    // word a `--version` line carries.
+    let identity = Identity::from_line(Class::Full, &product.replace('/', " "));
+    let owned = Owned::new(transport.clone(), endpoint, &url)?;
+    Ok(Driver::attached(transport, url, owned, identity, proof))
+}
+
+/// The browser websocket's path, as `/json/version` names it.
+fn discover(endpoint: Endpoint) -> Result<String, Error> {
+    let failed = |why: String| {
+        Error::BackendLaunchFailed(format!(
+            "no browser to attach to at {endpoint}: {why}; start the browser with \
+             --remote-debugging-port and a --user-data-dir of its own"
+        ))
+    };
+    let body = ask(endpoint).map_err(|error| failed(error.to_string()))?;
+    let answer: Value = serde_json::from_slice(&body)
+        .map_err(|_| failed("/json/version answered no JSON".to_owned()))?;
+    let named = answer
+        .get("webSocketDebuggerUrl")
+        .and_then(Value::as_str)
+        .ok_or_else(|| failed("/json/version named no webSocketDebuggerUrl".to_owned()))?;
+    let path = named
+        .split_once("://")
+        .and_then(|(_, rest)| rest.find('/').map(|at| &rest[at..]))
+        .filter(|path| {
+            path.strip_prefix("/devtools/browser/").is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+        })
+        .ok_or_else(|| failed("/json/version named no browser websocket".to_owned()))?;
+    Ok(path.to_owned())
+}
+
+/// `GET /json/version`, bounded in time and size, on a socket of its
+/// own: no proxy of the environment's stands between.
+fn ask(endpoint: Endpoint) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error as IoError, ErrorKind};
+    let until = Instant::now() + DISCOVER_CAP;
+    let mut stream = TcpStream::connect_timeout(&endpoint.0, DISCOVER_CAP)?;
+    stream.set_write_timeout(Some(DISCOVER_CAP))?;
+    write!(
+        stream,
+        "GET /json/version HTTP/1.1\r\nHost: {endpoint}\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    loop {
+        if let Some(body) = body_of(&bytes)? {
+            return Ok(body);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(IoError::new(ErrorKind::TimedOut, "no whole answer in time"));
+        }
+        stream.set_read_timeout(Some(left))?;
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            return Err(IoError::new(
+                ErrorKind::UnexpectedEof,
+                "the answer ended early",
+            ));
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        if bytes.len() as u64 > DISCOVER_MAX {
+            return Err(IoError::new(
+                ErrorKind::InvalidData,
+                "the answer is too long",
+            ));
+        }
+    }
+}
+
+/// The body of a whole 200 answer that names its length, `None` while
+/// more is to come.
+fn body_of(bytes: &[u8]) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::{Error as IoError, ErrorKind};
+    let Some(at) = bytes.windows(4).position(|four| four == b"\r\n\r\n") else {
+        return Ok(None);
+    };
+    let bad = |why: String| IoError::new(ErrorKind::InvalidData, why);
+    let head = String::from_utf8_lossy(&bytes[..at]);
+    let mut lines = head.split("\r\n");
+    let status = lines.next().unwrap_or_default();
+    if status.split(' ').nth(1) != Some("200") {
+        return Err(bad(format!("/json/version answered {status:?}")));
+    }
+    let length = lines
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+        .ok_or_else(|| bad("/json/version named no length".to_owned()))?;
+    let body = &bytes[at + 4..];
+    Ok((body.len() >= length).then(|| body[..length].to_vec()))
+}

@@ -27,6 +27,9 @@ use webprobe_plan::policy::BROWSER_LOG_MAX_BYTES;
 #[path = "../../webprobe-fixtures/src/jsonschema.rs"]
 mod jsonschema;
 
+#[path = "attach.rs"]
+mod attach;
+
 #[path = "solver.rs"]
 mod solver;
 
@@ -846,6 +849,13 @@ fn drive(
                 "solver-asking" => solver::challenge_asking(&browser, &dir),
                 "solver-no-key" => solver::no_key(&browser, &dir),
                 "solver-webdriver" => solver::webdriver_marker(&browser, &dir),
+                // A chromium the case starts itself, played as a
+                // person's (attach.rs).
+                "attach-run" => attach::run(binary, &browser, &dir),
+                "attach-signal" => attach::interrupted(binary, &browser, &dir),
+                "attach-session" => attach::session(binary, &browser, &dir),
+                "attach-left" => attach::left(binary, &browser, &dir),
+                "attach-refused" => attach::refused(binary, &browser, &dir),
                 other => Err(format!("unknown mode {other:?}")),
             }
         }
@@ -4244,12 +4254,13 @@ impl LiveRun {
     fn finish(mut self) -> Result<(Option<i32>, String, String), String> {
         let status = self.child.wait().map_err(|e| format!("the child: {e}"))?;
         let mut stdout = String::new();
-        while let Ok(line) = self.lines.try_recv() {
+        // The reader threads may trail the child's end.
+        while let Ok(line) = self.lines.recv_timeout(Duration::from_secs(2)) {
             stdout.push_str(&line);
             stdout.push('\n');
         }
         let mut stderr = String::new();
-        while let Ok(line) = self.stderr.try_recv() {
+        while let Ok(line) = self.stderr.recv_timeout(Duration::from_secs(2)) {
             stderr.push_str(&line);
             stderr.push('\n');
         }
@@ -4326,6 +4337,12 @@ fn spawn_live(mut command: Command, doc: &str) -> Result<LiveRun, String> {
     thread::spawn(move || {
         let _ = stdin.write_all(text.as_bytes());
     });
+    live_of(child)
+}
+
+/// A started child's output, read as it comes; its stdin is the
+/// caller's.
+fn live_of(mut child: std::process::Child) -> Result<LiveRun, String> {
     let (out_send, out_recv) = std::sync::mpsc::channel::<String>();
     let (err_send, err_recv) = std::sync::mpsc::channel::<String>();
     let stdout = child

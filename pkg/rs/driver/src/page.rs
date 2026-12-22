@@ -136,6 +136,10 @@ pub enum PageError {
          does not allow"
     )]
     HostRefused(String),
+    /// An address no page of a run may go to in a browser webprobe
+    /// attached to, and why.
+    #[error("--attach refused the navigation: {0}")]
+    AttachRefused(String),
     /// A challenge holds the page and the automatic solver stopped at
     /// it: the document asked for was never reached.
     #[error("{0}")]
@@ -269,7 +273,10 @@ pub trait BrowserDriver {
     /// Open the run's next browser context: the jar and the pages of
     /// the block that follows belong to it. One context at a time —
     /// a context opened while another is live is refused.
-    fn open_context(&mut self) -> Result<(), PageError>;
+    /// The document's name for it decides only in an attached browser,
+    /// where a named context is one of webprobe's own, without the
+    /// browser's sign-ins, and an unnamed one is the browser's.
+    fn open_context(&mut self, name: Option<&str>) -> Result<(), PageError>;
     /// Close the current context and every page it holds.
     fn close_context(&mut self) -> Result<(), PageError>;
     /// Open the session's context `name` names, or re-enter the context
@@ -1533,8 +1540,8 @@ impl BrowserDriver for CdpPage {
         self.cancel = cancel;
     }
 
-    fn open_context(&mut self) -> Result<(), PageError> {
-        self.open_context_impl()
+    fn open_context(&mut self, name: Option<&str>) -> Result<(), PageError> {
+        self.open_context_impl(name)
     }
 
     fn close_context(&mut self) -> Result<(), PageError> {
@@ -1650,6 +1657,9 @@ impl BrowserDriver for CdpPage {
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
         let started = Instant::now();
+        if let Some(why) = self.driver.owned().and_then(|owned| owned.refuses(url)) {
+            return Err(PageError::AttachRefused(why));
+        }
         self.pump_source();
         let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");

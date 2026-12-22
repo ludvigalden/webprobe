@@ -111,7 +111,7 @@ const LEGS: &[(&str, Leg)] = &[
 
 /// Navigation and the load state: goto, title, url.
 fn leg_dom(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
-    page.open_context().map_err(why)?;
+    page.open_context(None).map_err(why)?;
     page.open_named_page(None).map_err(why)?;
     page.goto(
         &page_url("/"),
@@ -132,7 +132,7 @@ fn leg_dom(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
 
 /// The DOM reads: text, attr, count, list, value.
 fn leg_reads(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
-    page.open_context().map_err(why)?;
+    page.open_context(None).map_err(why)?;
     page.open_named_page(None).map_err(why)?;
     page.goto(
         &page_url("/"),
@@ -171,7 +171,7 @@ fn leg_reads(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
 /// Input: a fill through the engine's typing channel and a plain
 /// click through its pointer channel — the click must land.
 fn leg_input(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
-    page.open_context().map_err(why)?;
+    page.open_context(None).map_err(why)?;
     page.open_named_page(None).map_err(why)?;
     page.goto(
         &page_url("/"),
@@ -196,7 +196,7 @@ fn leg_input(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
 
 /// Keyboard: one key press lands on the focused field.
 fn leg_keyboard(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
-    page.open_context().map_err(why)?;
+    page.open_context(None).map_err(why)?;
     page.open_named_page(None).map_err(why)?;
     page.goto(
         &page_url("/"),
@@ -217,7 +217,7 @@ fn leg_keyboard(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
 
 /// Viewport: the channel answers, and the page sees its size.
 fn leg_viewport(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
-    page.open_context().map_err(why)?;
+    page.open_context(None).map_err(why)?;
     page.open_named_page(None).map_err(why)?;
     page.goto(
         &page_url("/"),
@@ -234,7 +234,7 @@ fn leg_viewport(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
 /// The refusal floor: style, screenshot and eval refuse by capability
 /// name, never degrade — the runtime gate agrees with the vet pass.
 fn leg_refusals(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
-    page.open_context().map_err(why)?;
+    page.open_context(None).map_err(why)?;
     page.open_named_page(None).map_err(why)?;
     page.goto(
         &page_url("/"),
