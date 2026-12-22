@@ -124,13 +124,13 @@ fn report(a: &Captured, b: &Captured) -> VerdictRecord {
                     rows.push(Row::Both { left, right });
                     aligned += 1;
                 }
-                for step in &lefts[rights.len()..] {
+                for step in lefts.iter().skip(rights.len()) {
                     rows.push(Row::Only {
                         step,
                         missing: true,
                     });
                 }
-                for step in &rights[lefts.len()..] {
+                for step in rights.iter().skip(lefts.len()) {
                     rows.push(Row::Only {
                         step,
                         missing: false,
