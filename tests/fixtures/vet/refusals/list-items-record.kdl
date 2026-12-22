@@ -1,0 +1,14 @@
+// A record equals no value, so `contains-any` over a list of them would
+// never hold.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=li" as=rows {
+            field name text
+        }
+        if "${rows}" contains-any "Ghost" {
+            expect "listed" eq "absent"
+        }
+        expect "${rows.count}" ge 1
+    }
+}

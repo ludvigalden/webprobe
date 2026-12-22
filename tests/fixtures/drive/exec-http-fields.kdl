@@ -1,0 +1,12 @@
+// An `http` answer is one record, though its headers nest.
+probe "http-fields" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        http GET "/" as=answer capture=#true
+        expect-fields "${answer}" {
+            is status eq 200
+        }
+    }
+}

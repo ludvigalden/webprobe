@@ -6615,19 +6615,7 @@ impl Interp<'_, '_> {
                 let records = match self.record_operand(actual) {
                     Ok(Val::List(rows)) => rows,
                     Ok(Val::Row(row @ Row::Record(_))) => vec![row],
-                    Ok(Val::Namespace(fields)) => match namespace_record(&fields) {
-                        Some(row) => vec![row],
-                        None => {
-                            return self.error_flow(
-                                self.detail(&info),
-                                &info,
-                                Code::OperandInvalid,
-                                "the actual operand of `expect-fields` is a namespace whose \
-                                 fields are not all values; name the record inside it"
-                                    .to_owned(),
-                            );
-                        }
-                    },
+                    Ok(Val::Namespace(fields)) => vec![namespace_record(&fields)],
                     Ok(_) => {
                         return self.error_flow(
                             self.detail(&info),
@@ -6730,8 +6718,8 @@ impl Interp<'_, '_> {
                                 None => Ok(row.render()),
                             })
                             .collect();
-                        items
-                            .map_err(|why| (Code::OperandInvalid, why))
+                        hollow(&rows, "expect-ordered")
+                            .and(items.map_err(|why| (Code::OperandInvalid, why)))
                             .map(|items| {
                                 let broken = disorder(&items, *asc, *strict);
                                 if let Some(at) = broken {
@@ -6772,6 +6760,14 @@ impl Interp<'_, '_> {
                 let mut detail = self.detail(&info);
                 let sets = (self.operand(actual), self.operand(expected));
                 let held = match sets {
+                    (Ok(Val::List(left)), Ok(Val::List(right)))
+                        if hollow(&left, "expect-same-set").is_err()
+                            || hollow(&right, "expect-same-set").is_err() =>
+                    {
+                        hollow(&left, "expect-same-set")
+                            .and(hollow(&right, "expect-same-set"))
+                            .map(|()| false)
+                    }
                     (Ok(Val::List(left)), Ok(Val::List(right))) => {
                         let left: Vec<String> = left.iter().map(Row::render).collect();
                         let right: Vec<String> = right.iter().map(Row::render).collect();
@@ -8458,17 +8454,30 @@ fn number(value: f64) -> String {
     }
 }
 
-/// A namespace of scalar fields (an `http` answer's `headers`) as the
-/// one record `expect-fields` judges; `None` when any field nests.
-fn namespace_record(fields: &BTreeMap<String, Val>) -> Option<Row> {
-    fields
-        .iter()
-        .map(|(name, value)| match value {
-            Val::Scalar(scalar) => Some((name.clone(), scalar.render())),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .map(Row::Record)
+/// A namespace (an `http` answer, or its `headers`) as the one record
+/// `expect-fields` judges: the fields that are values, not those that nest.
+fn namespace_record(fields: &BTreeMap<String, Val>) -> Row {
+    let values = fields.iter().filter_map(|(name, value)| match value {
+        Val::Scalar(scalar) => Some((name.clone(), scalar.render())),
+        _ => None,
+    });
+    Row::Record(values.collect())
+}
+
+/// Refuse a check over the items of a list that hold nothing: a `list`
+/// without a `field` only counts, and nothing equals nothing.
+fn hollow(rows: &[Row], check: &str) -> Result<(), (Code, String)> {
+    let nothing = |row: &Row| matches!(row, Row::Item(Scalar::Null));
+    if rows.is_empty() || !rows.iter().all(nothing) {
+        return Ok(());
+    }
+    Err((
+        Code::OperandInvalid,
+        format!(
+            "the items of the list hold nothing for `{check}` to compare; a `list` needs a \
+             `field` that says what to read of each"
+        ),
+    ))
 }
 
 /// A single-match read binds its one row; `all` binds the list.
@@ -8726,8 +8735,25 @@ fn compare_vals(
                     "`contains-any` judges a list-typed actual operand".to_owned(),
                 ));
             };
-            // Equality is per `eq`'s scalar semantics; a record never
-            // equals a scalar, so it matches nothing.
+            // Equality is per `eq`'s scalar semantics; a record equals no
+            // scalar, so a list of them would match nothing, unsaid.
+            hollow(rows, "contains-any")?;
+            let lists = match expected {
+                Val::List(wanted) => [rows.as_slice(), wanted.as_slice()],
+                _ => [rows.as_slice(), &[]],
+            };
+            if lists
+                .concat()
+                .iter()
+                .any(|row| matches!(row, Row::Record(_)))
+            {
+                return Err((
+                    Code::ListCompareMode,
+                    "the list holds records, which `contains-any` cannot compare; judge one of \
+                     their fields in an `each`, or read the values alone (`html … all=#true`)"
+                        .to_owned(),
+                ));
+            }
             fn items(rows: &[Row]) -> Vec<&Scalar> {
                 rows.iter()
                     .filter_map(|row| match row {

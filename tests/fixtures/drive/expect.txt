@@ -690,6 +690,10 @@ exec-count-expected-invalid-light mode=exec doc=count-expected-invalid exit=3 co
 exec-list-operand-required-light  mode=exec doc=list-operand-required exit=3 codes=list-operand-required page=list-modes.html
 # `each` over JSON a read holds: an array of objects as records whose
 # fields address, an object as its key and value entries.
+exec-list-items-record-light mode=exec doc=list-items-record page=named-page.html exit=3 codes=list-compare-mode
+exec-list-items-nothing-light mode=exec doc=list-items-nothing page=named-page.html exit=3 codes=operand-invalid
+exec-pixels-fraction-full mode=exec doc=pixels-fraction page=named-page.html class=full exit=0
+exec-http-fields-light mode=exec doc=http-fields page=named-page.html exit=0
 exec-each-json-light              mode=exec doc=each-json exit=0 page=list-modes.html
 exec-each-json-full               mode=exec doc=each-json class=full exit=0 page=list-modes.html
 exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot.html

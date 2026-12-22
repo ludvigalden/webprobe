@@ -817,7 +817,10 @@ captured or file-sourced list — compares only under the list modes:
 `count-eq` holds when the list's length equals its expected operand,
 one nonnegative integer, and `contains-any` holds when at least one
 list item equals at least one expected item (the candidate may be a
-scalar or a list; equality follows `eq`'s scalar semantics). Anything
+scalar or a list; equality follows `eq`'s scalar semantics). A record
+equals no value, so a list of them (`list` with fields) is refused there
+too: judge one field in an `each`, or read the values alone with `html …
+all=#true`. Anything
 else over a list-typed operand, including `in`, is refused — at `vet`
 when the document shows it statically, otherwise at run time — by the
 code `list-compare-mode`. The same holds for a record: a scalar operator
@@ -838,7 +841,9 @@ capture; reads alone never make a run pass (see `exit_codes.md`).
 A `list` reads what its `field` children name, `list "css=li" as=rows {
 field "label" text; }`, and each item is a record of them
 (`${rows[0].label}`). Without one it only counts the matches: its items
-hold nothing, so use it with `count-eq` or `${rows.count}`.
+hold nothing, so use it with `count-eq` or `${rows.count}`; a check that
+compares the items (`contains-any`, `expect-same-set`, `expect-ordered`)
+refuses it.
 A field reads the item itself, or with `of="css=.price"` the first match
 inside it (`css=` or `testid=`); `field "to" attr "href"` and `field "ink"
 style "color"` name what they read (`field "color" style` reads the
