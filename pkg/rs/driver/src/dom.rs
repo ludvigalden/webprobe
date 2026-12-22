@@ -59,7 +59,7 @@ impl CdpPage {
             doc = self.doc_expr(),
             norm = TEXT_NORM,
         );
-        let texts = self.evaluate_json(&script)?;
+        let texts = self.read_json(&script)?;
         texts
             .as_array()
             .map(|all| {
@@ -325,7 +325,7 @@ impl CdpPage {
             plain = ordinal.is_some(),
             at = ordinal.unwrap_or(1),
         );
-        let read = self.evaluate_json(&script)?;
+        let read = self.read_json(&script)?;
         if read.get("a").is_some() {
             if strict {
                 return Err(PageError::LocatorAmbiguous(
@@ -344,16 +344,7 @@ impl CdpPage {
 
 /// The exception a call answered, as the protocol fault it names.
 fn thrown(out: &Json, what: &str) -> Result<(), PageError> {
-    let Some(details) = out.get("exceptionDetails") else {
-        return Ok(());
-    };
-    let text = details
-        .get("exception")
-        .and_then(|exception| exception.get("description"))
-        .or_else(|| details.get("text"))
-        .and_then(Json::as_str)
-        .unwrap_or("an unnamed exception");
-    Err(PageError::Backend(Error::Protocol(format!(
-        "{what} threw: {text}"
-    ))))
+    crate::session::threw(out).map_or(Ok(()), |threw| {
+        Err(PageError::PageThrew(format!("{threw} ({what})")))
+    })
 }

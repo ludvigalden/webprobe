@@ -1,0 +1,17 @@
+// A read a navigation interrupts is asked of the page that comes.
+probe "read-moves" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        repeat 30 {
+            url as=at
+            text "css=h1" as=seen optional=#true
+            attr "css=h1" "title" as=title optional=#true
+            count "css=li" as=items
+            text "role=heading" as=heading optional=#true
+        }
+        url as=last
+        expect "${last}" matches "^http"
+    }
+}

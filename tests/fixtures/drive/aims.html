@@ -6,6 +6,9 @@
   srcdoc="<style>button{display:block;height:28px;margin:0}</style><button id='erase' onclick='parent.said(&quot;erase&quot;)'>Erase</button><button id='keep' onclick='parent.said(&quot;keep&quot;)'>Keep</button><button id='drop' onclick='parent.said(&quot;drop&quot;)'>Drop</button>"></iframe>
 <p style="width: 200px; font: 16px monospace">aaaaaaaaaaaaaa <a id="wrapped" href="#hit" onclick="said('wrapped')">bbbb<br>cccc</a> dddddddddddd</p>
 <button id="tall" style="display: block; width: 3000px; height: 3000px" onclick="said('tall')">tall</button>
+<svg width="200" height="60"><g id="group" onclick="said('group')"><rect width="20" height="20"/><rect x="150" y="40" width="20" height="20"/></g></svg>
+<div id="contents" style="display: contents" onclick="said('contents')"><b>contents</b></div>
+<div onclick="said('around')"><b id="mute" style="pointer-events: none">mute</b></div>
 <fieldset disabled><button id="within">Buy</button></fieldset>
 <select id="plan" onchange="said(this.value)"><option value="free">Free</option><option value="pro" disabled>Pro (sold out)</option></select>
 <input id="code" maxlength="4">

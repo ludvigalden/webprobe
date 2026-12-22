@@ -1305,3 +1305,12 @@ exec-goto-empty-light mode=exec doc=goto-empty page=aims.html exit=3 codes=navig
 exec-goto-empty-full mode=exec doc=goto-empty page=aims.html class=full exit=3 codes=navigation-failed hops=1
 exec-goto-landing-light mode=exec doc=goto-landing page=landing.html exit=0 hops=1
 exec-goto-landing-full mode=exec doc=goto-landing page=landing.html class=full exit=0 hops=1
+exec-left-busy-full mode=exec doc=left-busy page=left.html class=full exit=0 hops=1
+exec-left-clock-light mode=exec doc=left-clock page=left.html exit=0 hops=1
+exec-left-clock-full mode=exec doc=left-clock page=left.html class=full exit=0 hops=1
+exec-page-threw-light mode=exec doc=page-threw page=left.html exit=3 codes=eval-failed hops=1
+exec-page-threw-full mode=exec doc=page-threw page=left.html class=full exit=3 codes=eval-failed hops=1
+exec-download-kept-light mode=exec doc=download-kept page=left.html exit=0 hops=1
+exec-download-kept-full mode=exec doc=download-kept page=left.html class=full exit=0 hops=1
+exec-read-moves-light mode=exec doc=read-moves page=moves.html exit=0 hops=1
+exec-read-moves-full mode=exec doc=read-moves page=moves.html class=full exit=0 hops=1

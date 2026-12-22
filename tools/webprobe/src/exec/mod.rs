@@ -101,6 +101,9 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
     }
 }
 
+/// What an action says whose page the server has not answered with.
+const OPENED_LATE: &str = "; the page it opens has not come within the step's time";
+
 /// How one webprobe-side request is bounded, and how far its transport
 /// follows redirects by itself.
 #[derive(Clone, Copy)]
@@ -3535,7 +3538,7 @@ impl Interp<'_, '_> {
             Ok((mut observed, late)) => {
                 let mut detail = detail;
                 if late {
-                    observed.push_str("; the page it opens has not come within the step's time");
+                    observed.push_str(OPENED_LATE);
                 }
                 detail.observed = Some(observed);
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -3581,8 +3584,11 @@ impl Interp<'_, '_> {
             let bound = self.step_bound(&info);
             let attempted = self.driver.watch_opening().and_then(|()| {
                 let observed = self.driver.press(std::slice::from_ref(key), focus)?;
-                self.driver.await_opening(bound)?;
-                Ok(observed)
+                Ok(if self.driver.await_opening(bound)? {
+                    observed
+                } else {
+                    observed + OPENED_LATE
+                })
             });
             let flow = match attempted {
                 Ok(observed) => {
@@ -8285,7 +8291,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::StylePropUnknown(_, _) => Code::StylePropUnknown,
         PageError::HitTestEmpty(_, _) | PageError::NotLaidOut(_) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
-        PageError::EvalFailed(_) => Code::EvalFailed,
+        PageError::EvalFailed(_) | PageError::PageThrew(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {
             return Some((
                 Code::TripwireLayoutRead,
@@ -8354,8 +8360,10 @@ fn backend_failure(error: PageError) -> Failure {
                 webprobe_driver::Error::CallDeadline(_) => Some("the browser itself hangs"),
                 webprobe_driver::Error::Protocol(why)
                     if [
-                        "Could not find node with given id",
+                        "ode with given id",
+                        "UnknownNode",
                         "Execution context was destroyed",
+                        "Inspected target navigated or closed",
                         "Cannot find context with specified id",
                     ]
                     .iter()

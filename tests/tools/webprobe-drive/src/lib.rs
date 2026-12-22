@@ -1229,10 +1229,20 @@ impl Page {
                             }
                             continue;
                         }
-                        // A page a click opens, slower than the next step.
+                        // A part of a page that takes its time, while the
+                        // rest is served.
                         if let Some(ms) = target.strip_prefix("/pause/") {
-                            thread::sleep(Duration::from_millis(ms.parse().unwrap_or(0)));
+                            let pause = Duration::from_millis(ms.parse().unwrap_or(0));
+                            thread::spawn(move || {
+                                thread::sleep(pause);
+                                let _ = stream.write_all(
+                                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\
+                                      Connection: close\r\n\r\n",
+                                );
+                            });
+                            continue;
                         }
+                        // A page a click opens, slower than the next step.
                         if target.starts_with("/late") {
                             thread::sleep(Duration::from_millis(400));
                         }

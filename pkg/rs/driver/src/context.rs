@@ -389,6 +389,7 @@ impl CdpPage {
         self.responses = None;
         self.request_watch = None;
         self.download = None;
+        self.aside = None;
         self.popup = None;
         self.frames.clear();
         self.pointer = (0.0, 0.0);
@@ -1455,14 +1456,8 @@ impl CdpPage {
     }
 
     /// Begin watching for a download into `dir` on the current page.
-    pub(crate) fn arm_download_impl(&mut self, into: std::path::PathBuf) -> Result<(), PageError> {
+    pub(crate) fn arm_download_impl(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {
         self.gate(Capability::Downloads)?;
-        // The file lands in a folder of its own: the browser writes over
-        // one of the same name.
-        let dir = into.join(ARRIVING);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", dir.display())))?;
         let light = self.driver.class() == webprobe_lease::Class::Light;
         let session = self.page_mut()?.clone();
         session
@@ -1476,6 +1471,15 @@ impl CdpPage {
                 }),
             )
             .map_err(backend)?;
+        // The browser writes over a file of the same name: those there
+        // stand aside until this one has come. A watch no one took gives
+        // back what it held first.
+        self.download = None;
+        self.aside = None;
+        self.aside =
+            Some(Aside::of(&dir).map_err(|error| {
+                PageError::DownloadFailed(format!("{}: {error}", dir.display()))
+            })?);
         self.download = Some(if light {
             // No download event ever arrives, so the sink itself is the
             // only channel: the baseline of files already present tells
@@ -1514,31 +1518,27 @@ impl CdpPage {
         let Some(watch) = self.download.take() else {
             return Err(PageError::DownloadFailed("no download was armed".into()));
         };
-        let (dir, taken) = match watch {
+        let taken = match watch {
             DownloadWatch::Events {
                 dir,
                 begin,
                 progress,
                 session,
-            } => (
-                dir.clone(),
-                self.take_download_events(dir, begin, progress, session, timeout),
-            ),
+            } => self.take_download_events(dir, begin, progress, session, timeout),
             DownloadWatch::Poll {
                 dir,
                 present,
                 transfers,
-            } => (
-                dir.clone(),
-                self.take_download_poll(dir, present, transfers, timeout),
-            ),
+            } => self.take_download_poll(dir, present, transfers, timeout),
         };
-        let kept = taken.and_then(|file| {
-            keep_download(&file)
-                .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", file.display())))
-        });
-        let _ = std::fs::remove_dir_all(&dir);
-        kept
+        let aside = self.aside.take();
+        let file = taken?;
+        match aside {
+            Some(mut aside) => aside
+                .give_back(Some(&file))
+                .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", file.display()))),
+            None => Ok(file),
+        }
     }
 
     /// The events channel: `downloadWillBegin` names the file and
@@ -1701,30 +1701,87 @@ impl CdpPage {
     }
 }
 
-/// Where a download arrives, beneath the folder it is kept in.
-const ARRIVING: &str = ".arriving";
+/// Where earlier downloads wait while another comes, beneath the folder
+/// they are kept in.
+const WAITING: &str = ".waiting";
 
-/// Move a whole download up beside those before it, under a name none of
-/// them has: `report.pdf`, then `report (1).pdf`.
-fn keep_download(file: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
-    let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
-    let folder = file
-        .parent()
-        .and_then(std::path::Path::parent)
-        .ok_or_else(gone)?;
-    let name = file.file_name().ok_or_else(gone)?.to_string_lossy();
-    let (stem, end) = match name.rfind('.') {
-        Some(at) if at > 0 => name.split_at(at),
-        _ => (&*name, ""),
-    };
-    let mut kept = folder.join(&*name);
-    let mut more = 0;
-    while std::fs::symlink_metadata(&kept).is_ok() {
-        more += 1;
-        kept = folder.join(format!("{stem} ({more}){end}"));
+/// The downloads there were when a `download` was armed, out of the way of
+/// one of the same name. Dropped, it puts them back.
+pub(crate) struct Aside {
+    dir: std::path::PathBuf,
+    names: Vec<std::ffi::OsString>,
+}
+
+impl Aside {
+    fn of(dir: &std::path::Path) -> std::io::Result<Self> {
+        let mut aside = Self {
+            dir: dir.to_owned(),
+            names: Vec::new(),
+        };
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(aside),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            // One the browser is still writing is moved by the browser.
+            let arriving = entry
+                .path()
+                .extension()
+                .is_some_and(|end| end == "crdownload");
+            if arriving || !entry.file_type()?.is_file() {
+                continue;
+            }
+            std::fs::create_dir_all(dir.join(WAITING))?;
+            std::fs::rename(entry.path(), dir.join(WAITING).join(entry.file_name()))?;
+            aside.names.push(entry.file_name());
+        }
+        Ok(aside)
     }
-    std::fs::rename(file, &kept)?;
-    Ok(kept)
+
+    /// Put them back, each under its own name: a new file that has it
+    /// takes the next free one, `report.pdf` then `report (1).pdf`.
+    /// Returns where `new` is now.
+    fn give_back(&mut self, new: Option<&std::path::Path>) -> std::io::Result<std::path::PathBuf> {
+        let mut now = new.map(std::path::Path::to_owned).unwrap_or_default();
+        let names = std::mem::take(&mut self.names);
+        for name in &names {
+            let place = self.dir.join(name);
+            if std::fs::symlink_metadata(&place).is_ok() {
+                let free = self.free(name);
+                std::fs::rename(&place, &free)?;
+                if now == place {
+                    now = free;
+                }
+            }
+            std::fs::rename(self.dir.join(WAITING).join(name), &place)?;
+        }
+        if !names.is_empty() {
+            std::fs::remove_dir(self.dir.join(WAITING))?;
+        }
+        Ok(now)
+    }
+
+    fn free(&self, name: &std::ffi::OsStr) -> std::path::PathBuf {
+        let name = name.to_string_lossy();
+        let (stem, end) = match name.rfind('.') {
+            Some(at) if at > 0 => name.split_at(at),
+            _ => (&*name, ""),
+        };
+        let taken = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok();
+        (1_u64..)
+            .map(|more| format!("{stem} ({more}){end}"))
+            .find(|name| !taken(&self.dir.join(name)) && !taken(&self.dir.join(WAITING).join(name)))
+            .map(|name| self.dir.join(name))
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        let _ = self.give_back(None);
+    }
 }
 
 /// The transfers a light download may be, followed from the arm on: a

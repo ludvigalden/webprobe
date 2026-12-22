@@ -585,7 +585,9 @@ A `click`, `tap`, `check`, `uncheck`, `select` or `press` that opens
 another page in place of this one ends once that page's document is
 there, on the light class and chromium, so the next step reads the new
 page. It waits for what the action itself starts: a link, a sent form, a
-script that sets `location`. Where the page first does something of its
+script that sets `location`. Where the server has not answered within the
+step's bound the action still ends `ok`, says so, and the next step meets
+the wait. Where the page first does something of its
 own, as a `fetch` before it moves on, wait for what the next page shows
 (`wait-url`, `wait-text`). On firefox and webkit always do.
 
@@ -738,6 +740,10 @@ A selector the page's CSS parser refuses (`css=li:(`) is a mistake of the
 document, not a miss: the step ends as `operand-invalid` (exit 3), under
 `optional` too.
 
+A read a navigation interrupts is asked again of the page that comes; an
+action never is, since it may have acted. What a script of the page throws
+as it is read (a getter, say) ends the step as `eval-failed` (exit 3).
+
 ## Checks and comparisons
 
 One comparison form serves `expect`, `if`, `until` and `retry-until`:
@@ -780,7 +786,8 @@ field "label" text; }`, and each item is a record of them
 hold nothing, so use it with `count-eq` or `${rows.count}`.
 A field reads the item itself, or with `of="css=.price"` the first match
 inside it (`css=` or `testid=`); `field "to" attr "href"` and `field "ink"
-style "color"` name what they read, and the other kinds take nothing more
+style "color"` name what they read (`field "color" style` reads the
+property of the field's own name), and the other kinds take nothing more
 (`field-argument`). Where the item has no such element, attribute or
 value the field is the empty string, so check a field that must be there.
 `list` and `count` take `min=<n>`: a result below `n` is the step error

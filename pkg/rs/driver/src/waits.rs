@@ -305,7 +305,7 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let sample = self.act_eval(target, body)?;
+            let sample = self.reread(|page| page.act_eval(target, body))?;
             self.resolved(target, &sample)?;
             if let Some(before) = last.clone()
                 && sample == before
@@ -379,7 +379,7 @@ impl CdpPage {
             };
         }
         let script = self.state_script(target)?;
-        self.evaluate_json(&script)
+        self.read_json(&script)
     }
 
     /// The floor's one-shot state probe script, over the current
@@ -508,7 +508,7 @@ impl CdpPage {
              const s=a.every(function(x){{const p=x.playState;return p==='finished'||p==='idle';}});\
              return JSON.stringify({{s:s?1:0,n:a.length}});}})()"
         );
-        self.evaluate_json(&script)
+        self.read_json(&script)
     }
 
     /// `wait-fonts`: the document's FontFaceSet reports `loaded`. A
@@ -521,7 +521,7 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let read = self.evaluate_json(
+            let read = self.read_json(
                 "(function(){if(!document.fonts)return JSON.stringify({s:1});\
                  return JSON.stringify({s:document.fonts.status==='loaded'?1:0});})()",
             )?;

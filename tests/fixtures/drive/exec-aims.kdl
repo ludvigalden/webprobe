@@ -1,6 +1,7 @@
 // A click meets the element it names: in a frame with a border, padding
 // and a scale, on the lines of a wrapped link, on a button larger than
-// the window.
+// the window, on the parts of an element that has no box of its own. One
+// that takes no click is said to take none.
 probe "aims" {
     class {{CLASS}}
     base "{{BASE}}"
@@ -17,5 +18,12 @@ probe "aims" {
         click "css=#tall"
         text "css=h1" as=tall
         expect "${tall}" eq "tall"
+        click "css=#group"
+        text "css=h1" as=group
+        expect "${group}" eq "group"
+        click "css=#contents"
+        text "css=h1" as=contents
+        expect "${contents}" eq "contents"
+        click "css=#mute"
     }
 }

@@ -34,8 +34,12 @@ fn holds_page(status: u64) -> Result<(), PageError> {
 /// How long the round behind an action may take: a page that is busy
 /// longer has told nothing, and the next step waits for it.
 const OPENING_ROUND: Duration = Duration::from_secs(1);
-/// How often the wait for an opened page looks.
-const OPENING_POLL: Duration = Duration::from_millis(5);
+/// One turn of the page's own loop. A page with a clock of its own, as a
+/// test installs, may never call back, so its `setTimeout` is used only
+/// where it is the browser's.
+const ROUND: &str = "new Promise(done=>{\
+     if(/\\[native code\\]/.test(Function.prototype.toString.call(setTimeout)))setTimeout(done,0);\
+     else{const c=new MessageChannel();c.port1.onmessage=done;c.port2.postMessage(0);}})";
 
 /// How long the history-settle poll sleeps between probes.
 const HISTORY_POLL: Duration = Duration::from_millis(30);
@@ -52,10 +56,35 @@ pub(crate) const STALE_RETRY: Duration = Duration::from_millis(60);
 pub(crate) fn stale_node(error: &Error) -> bool {
     match error {
         Error::Protocol(message) => {
-            message.contains("node with given id") || message.contains("NodeNotFound")
+            // "Could not find node with given id", "Node with given id does
+            // not belong to the document".
+            message.contains("ode with given id")
+                || message.contains("NodeNotFound")
+                || message.contains("UnknownNode")
         }
         _ => false,
     }
+}
+
+/// How often a read a navigation interrupted is asked again.
+const REREADS: usize = 5;
+
+/// Whether a navigation took the document away under a script: the script
+/// answers nothing, whatever it did.
+fn left_behind(error: &PageError) -> bool {
+    let PageError::Backend(error) = error else {
+        return false;
+    };
+    let gone = |message: &str| {
+        [
+            "Inspected target navigated or closed",
+            "Execution context was destroyed",
+            "Cannot find context with specified id",
+        ]
+        .iter()
+        .any(|gone| message.contains(gone))
+    };
+    stale_node(error) || matches!(error, Error::Protocol(message) if gone(message))
 }
 
 /// The `text` read's definition: one element's whitespace-normalised
@@ -116,7 +145,7 @@ pub enum PageError {
     LocatorAmbiguous(String, usize),
     #[error(
         "the page answered nothing though the browser did ({0}); a script of it may be running \
-         without end"
+         without end, or the page it was sent to has not answered"
     )]
     Silent(String),
     #[error("the page was busy and answered too late ({0}): a script of it runs that long")]
@@ -148,6 +177,8 @@ pub enum PageError {
     ScreenshotFailed(String),
     #[error("the eval script threw: {0}")]
     EvalFailed(String),
+    #[error("a script of the page threw as it was read: {0}")]
+    PageThrew(String),
     #[error("the eval read layout through {0}, which class light has not")]
     EvalLayoutRead(String),
     #[error(
@@ -705,17 +736,68 @@ macro_rules! hit_point {
          const all=e.getBoundingClientRect(),whole=mid(all),seen=mid(all,1);\
          const own=p=>{const h=at(p),l=h&&h.closest('label');\
          return h&&(h===e||e.contains(h)||l&&l.control===e);};\
-         const parts=[...e.getClientRects()].filter(r=>r.width&&r.height).map(r=>mid(r,1));\
-         const found=[whole,seen,...parts].find(own);if(found)return found;\
+         const parts=e=>[...e.getClientRects()].filter(r=>r.width&&r.height).map(r=>mid(r,1));\
+         const found=[whole,seen,...parts(e)].find(own)||\
+         [...e.querySelectorAll('*')].slice(0,100).flatMap(parts).find(own);if(found)return found;\
          return at(whole)?whole:seen;};"
     };
 }
 
-/// The events of a page's own frame that tell when an action left it.
+/// What tells of a page an action opens, in the order it happened: the
+/// page being left may still be loading, and its own late events say
+/// nothing of the next one.
+const OPENING_EVENTS: &[&str] = &[
+    "Page.frameStartedNavigating",
+    "Page.frameNavigated",
+    "Page.domContentEventFired",
+    "Page.frameStoppedLoading",
+    "Network.loadingFailed",
+];
+
+/// How far the page an action opens has come.
+#[derive(Default)]
 struct Opening {
-    started: Receiver<Event>,
-    ready: Receiver<Event>,
-    stopped: Receiver<Event>,
+    /// The document on its way, by its loader.
+    coming: Option<String>,
+    /// It stands, and is still being read.
+    stands: bool,
+    /// It is there, or came to nothing.
+    settled: bool,
+}
+
+impl Opening {
+    fn note(&mut self, event: &Event, page: &crate::session::Session) {
+        if event.session_id.as_deref() != Some(&page.session_id) {
+            return;
+        }
+        let named = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+        let own = named("/frameId") == Some(&page.target_id);
+        let coming = self.coming.as_deref();
+        match event.method.as_str() {
+            "Page.frameStartedNavigating"
+                if own
+                    && !named("/navigationType").is_some_and(|kind| kind.starts_with("same")) =>
+            {
+                *self = Self {
+                    coming: named("/loaderId").map(str::to_owned),
+                    ..Self::default()
+                };
+            }
+            "Page.frameNavigated" if coming.is_some() => {
+                self.stands |= named("/frame/loaderId") == coming;
+            }
+            "Page.domContentEventFired" => self.settled |= self.stands,
+            // A page the server answered nothing for, none or a file for
+            // is not opened; another failure brings an error page.
+            "Page.frameStoppedLoading" => self.settled |= own && coming.is_some(),
+            "Network.loadingFailed" => {
+                self.settled |= coming.is_some()
+                    && named("/requestId") == coming
+                    && named("/errorText") == Some("net::ERR_ABORTED");
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The CDP page: the browser contexts the run or session holds — the
@@ -729,7 +811,7 @@ pub struct CdpPage {
     /// The current page's name; an anonymous page has none.
     pub(crate) current_name: Option<String>,
     /// What tells of a page the action in hand opens.
-    opening: Option<Opening>,
+    opening: Option<Receiver<Event>>,
     /// The browser contexts, in the order they opened; `current` picks
     /// the one whose settings and parked pages the page operations
     /// address. The unnamed entry is the session's (or run's) default.
@@ -769,6 +851,8 @@ pub struct CdpPage {
     pub(crate) request_watch: Option<crate::context::RequestWatch>,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
+    /// The earlier downloads, while one is awaited.
+    pub(crate) aside: Option<crate::context::Aside>,
     /// The run-wide popup log, where the backend announces popups.
     pub(crate) popup_log: Option<crate::popup::PopupLog>,
     /// The `popup` block armed on the current page, if any.
@@ -911,6 +995,7 @@ impl CdpPage {
             responses: None,
             request_watch: None,
             download: None,
+            aside: None,
             popup_log: None,
             popup: None,
             frames: Vec::new(),
@@ -991,18 +1076,38 @@ impl CdpPage {
         }
     }
 
+    /// A script that only reads, asked again of the next page where a
+    /// navigation took the last one away under it. Never for a script
+    /// that acts: it may have.
+    pub(crate) fn read_json(&mut self, script: &str) -> Result<Json, PageError> {
+        self.reread(|page| page.evaluate_json(script))
+    }
+
+    pub(crate) fn reread<T>(
+        &mut self,
+        mut read: impl FnMut(&mut Self) -> Result<T, PageError>,
+    ) -> Result<T, PageError> {
+        for _ in 0..REREADS {
+            match read(self) {
+                Err(error) if left_behind(&error) => std::thread::sleep(STALE_RETRY),
+                other => return other,
+            }
+        }
+        read(self)
+    }
+
     /// One evaluate whose expression returns a JSON string; decoded.
     pub(crate) fn evaluate_json(&mut self, script: &str) -> Result<Json, PageError> {
-        let answer = self.page_mut()?.evaluate(script)?;
-        let text = answer.as_str().ok_or_else(|| {
-            PageError::Backend(Error::Protocol("the page read answered no string".into()))
-        })?;
-        crate::transport::parse_json(text)
+        let text = self.text(script)?;
+        crate::transport::parse_json(&text)
             .map_err(|error| PageError::Backend(Error::Protocol(format!("the page read: {error}"))))
     }
 
     pub(crate) fn text(&mut self, script: &str) -> Result<String, PageError> {
-        let answer = self.page_mut()?.evaluate(script)?;
+        let answer = self
+            .page_mut()?
+            .outcome(script)?
+            .map_err(PageError::PageThrew)?;
         answer.as_str().map(str::to_owned).ok_or_else(|| {
             PageError::Backend(Error::Protocol("the page read answered no string".into()))
         })
@@ -1079,7 +1184,7 @@ impl CdpPage {
     /// status the entry does not name is the failure, never a pass;
     /// a document of another scheme has no status to read.
     fn fail_on_document_status(&mut self) -> Result<(), PageError> {
-        let read = self.evaluate_json(
+        let read = self.read_json(
             "(function(){const n=performance.getEntriesByType('navigation')[0];\
              return JSON.stringify({s:n&&typeof n.responseStatus==='number'?n.responseStatus:0,\
              p:location.protocol});})()",
@@ -1208,16 +1313,8 @@ impl CdpPage {
                 }),
             )
             .map_err(PageError::Backend)?;
-        if let Some(details) = out.get("exceptionDetails") {
-            let text = details
-                .get("exception")
-                .and_then(|exception| exception.get("description"))
-                .or_else(|| details.get("text"))
-                .and_then(Json::as_str)
-                .unwrap_or("an unnamed exception");
-            return Err(PageError::Backend(Error::Protocol(format!(
-                "the read over the matched element threw: {text}"
-            ))));
+        if let Some(threw) = crate::session::threw(&out) {
+            return Err(PageError::PageThrew(threw));
         }
         match out.pointer("/result/value") {
             Some(Json::String(text)) => crate::transport::parse_json(text)
@@ -1403,13 +1500,17 @@ impl CdpPage {
                 "{",
                 hit_point!(),
                 "const h=at(hit(e));\
-             if(!h||h===e||e.contains(h)||h.contains(e))return JSON.stringify({done:1});\
+             if(!h||h===e||e.contains(h))return JSON.stringify({done:1});\
              const l=h.closest('label');if(l&&l.control===e)return JSON.stringify({done:1});\
-             return JSON.stringify({o:h.tagName.toLowerCase()+(h.id?'#'+h.id:\
+             return JSON.stringify({i:h.contains(e),o:h.tagName.toLowerCase()+(h.id?'#'+h.id:\
              h.classList.length?'.'+h.classList[0]:'')});}"
             ),
         )?;
+        let around = read.get("i").and_then(Json::as_bool) == Some(true);
         Ok(match read.get("o").and_then(Json::as_str) {
+            Some(name) if around => {
+                format!("; {target} takes no click there: {name} around it got the click")
+            }
             Some(name) => format!("; {name} lies over {target} there and got the click"),
             None => String::new(),
         })
@@ -1424,7 +1525,8 @@ impl CdpPage {
         let read = self.act_eval(
             target,
             concat!(
-                "if(!e.getClientRects().length)return JSON.stringify({b:0});",
+                "if(![e,...e.querySelectorAll('*')].some(e=>e.getClientRects().length))\
+                 return JSON.stringify({b:0});",
                 hit_point!(),
                 "let [x,y]=hit(e),w=e.ownerDocument.defaultView;\
              while(w&&w!==w.parent&&w.frameElement){\
@@ -1754,13 +1856,18 @@ impl CdpPage {
             let left = timeout.saturating_sub(started.elapsed());
             await_load(loads, until, left, what).map_err(|_| late())?;
             let left = timeout.saturating_sub(started.elapsed());
-            let ready = page
+            let ready = match page
                 .call_within(
                     "Runtime.evaluate",
                     json!({ "expression": "document.readyState", "returnByValue": true }),
                     left,
                 )
-                .map_err(|error| deadline(error, what, timeout))?;
+                .map_err(|error| deadline(error, what, timeout))
+            {
+                // It has gone on to another page already, which loads too.
+                Err(error) if left_behind(&error) => continue,
+                other => other?,
+            };
             if ready.pointer("/result/value").and_then(Json::as_str) == Some("complete") {
                 return Ok(());
             }
@@ -1886,7 +1993,7 @@ impl CdpPage {
         if !self.is_ax(target) {
             let script = self.act_on(target, body)?;
             return Ok(self
-                .evaluate_json(&script)?
+                .read_json(&script)?
                 .get("v")
                 .and_then(Json::as_bool)
                 .unwrap_or(false));
@@ -2257,7 +2364,7 @@ impl BrowserDriver for CdpPage {
             LoadState::Domcontentloaded => page.subscribe("Page.domContentEventFired"),
             _ => return Err(PageError::WaitUnsupported("wait-until=commit".to_owned())),
         };
-        let ready = self.text("document.readyState")?;
+        let ready = self.reread(|page| page.text("document.readyState"))?;
         if ready == "complete" || (state == LoadState::Domcontentloaded && ready != "loading") {
             return Ok(());
         }
@@ -2265,11 +2372,11 @@ impl BrowserDriver for CdpPage {
     }
 
     fn page_url(&mut self) -> Result<String, PageError> {
-        self.text("location.href")
+        self.reread(|page| page.text("location.href"))
     }
 
     fn page_title(&mut self) -> Result<String, PageError> {
-        self.text("document.title")
+        self.reread(|page| page.text("document.title"))
     }
 
     fn count(&mut self, locator: &str) -> Result<u64, PageError> {
@@ -2286,7 +2393,7 @@ impl BrowserDriver for CdpPage {
              return JSON.stringify({{n:l.length}});}})()",
             doc = self.doc_expr(),
         );
-        let counted = self.evaluate_json(&script)?;
+        let counted = self.read_json(&script)?;
         counted.get("n").and_then(Json::as_u64).ok_or_else(|| {
             PageError::Backend(Error::Protocol("the count answered no number".into()))
         })
@@ -2306,7 +2413,7 @@ impl BrowserDriver for CdpPage {
             "const v=({read})(e);\
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
-        let read = self.act_eval(locator, &script)?;
+        let read = self.reread(|page| page.act_eval(locator, &script))?;
         self.resolved(locator, &read)?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
@@ -2343,7 +2450,7 @@ impl BrowserDriver for CdpPage {
             "const v=e.getAttribute({attribute});\
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
-        let read = self.act_checked(locator, &script)?;
+        let read = self.reread(|page| page.act_checked(locator, &script))?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
             _ => Err(PageError::AttrAbsent(locator.to_owned(), name.to_owned())),
@@ -2421,7 +2528,7 @@ impl BrowserDriver for CdpPage {
              return JSON.stringify(out);}})()",
             doc = self.doc_expr(),
         );
-        let read = self.evaluate_json(&script)?;
+        let read = self.read_json(&script)?;
         let Some(rows) = read.as_array() else {
             return Err(PageError::Backend(Error::Protocol(
                 "the list read answered no rows".into(),
@@ -2552,54 +2659,51 @@ impl BrowserDriver for CdpPage {
 
     fn watch_opening(&mut self) -> Result<(), PageError> {
         let page = self.session()?.clone();
-        let own = |method: &str| {
-            page.transport()
-                .subscribe_matching(method, "frameId", &page.target_id)
-        };
-        self.opening = Some(Opening {
-            started: own("Page.frameStartedNavigating"),
-            ready: page.subscribe("Page.domContentEventFired"),
-            stopped: own("Page.frameStoppedLoading"),
-        });
+        self.opening = Some(page.transport().subscribe_all(OPENING_EVENTS));
         Ok(())
     }
 
     fn await_opening(&mut self, timeout: Duration) -> Result<bool, PageError> {
-        let Some(opening) = self.opening.take() else {
+        let Some(events) = self.opening.take() else {
             return Ok(true);
         };
         let until = Instant::now() + timeout;
+        let page = self.session()?.clone();
+        let mut opening = Opening::default();
         // A form is sent, and a link followed, in a task of its own after
         // the action's: one more round behind it, and the browser has said
         // whether the page is being left. A page that is gone by then
         // answers with an error, which says the same.
-        let round = EvaluateParams {
-            expression: "new Promise(done=>setTimeout(done,0))".to_owned(),
-            await_promise: Some(true),
-            ..EvaluateParams::default()
+        let round = || {
+            let _ = page.call_within(
+                "Runtime.evaluate",
+                json!({ "expression": ROUND, "awaitPromise": true }),
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(OPENING_ROUND),
+            );
         };
-        let round = serde_json::to_value(&round)
-            .map_err(|error| PageError::Backend(Error::Protocol(error.to_string())))?;
-        let page = self.session()?.clone();
-        let _ = page.call_within("Runtime.evaluate", round, timeout.min(OPENING_ROUND));
-        if opening.started.try_recv().is_err() {
-            return Ok(true);
-        }
-        // Whatever opens has its document, or came to nothing: a
-        // download, an empty answer, a refused request.
+        round();
         loop {
-            if opening
-                .ready
-                .try_iter()
-                .any(|event| event.session_id.as_deref() == Some(&page.session_id))
-                || opening.stopped.try_recv().is_ok()
-            {
+            for event in events.try_iter() {
+                opening.note(&event, &page);
+            }
+            if opening.settled && !opening.stands {
+                // One navigation came to nothing: the action may have
+                // started another behind it.
+                round();
+                for event in events.try_iter() {
+                    opening.note(&event, &page);
+                }
+            }
+            if opening.coming.is_none() || opening.settled {
                 return Ok(true);
             }
-            if Instant::now() >= until {
-                return Ok(false);
+            let left = until.saturating_duration_since(Instant::now());
+            match events.recv_timeout(left) {
+                Ok(event) => opening.note(&event, &page),
+                Err(_) => return Ok(false),
             }
-            std::thread::sleep(OPENING_POLL);
         }
     }
 
@@ -2627,7 +2731,11 @@ impl BrowserDriver for CdpPage {
                 })?;
             // A field may take none of it, as one of a color does a name.
             let holds = self.act_checked(target, FIELD_HOLDS)?;
-            if holds.get("t").is_some() && holds.get("v").and_then(Json::as_str) != Some(value) {
+            let same = holds
+                .get("v")
+                .and_then(Json::as_str)
+                .is_some_and(|held| held.eq_ignore_ascii_case(value));
+            if holds.get("t").is_some() && !same {
                 not_refused(target, &holds)?;
             }
             let longer = longer(&read, value);

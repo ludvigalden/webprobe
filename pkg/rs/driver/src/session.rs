@@ -77,25 +77,42 @@ impl Session {
     /// Evaluate an expression in the session, its value returned
     /// by-value when there is one.
     pub fn evaluate(&self, expression: &str) -> Result<Value, Error> {
+        Ok(self.outcome(expression)?.unwrap_or(Value::Null))
+    }
+
+    /// The same, with what the expression threw where it threw.
+    pub(crate) fn outcome(&self, expression: &str) -> Result<Result<Value, String>, Error> {
         let params = EvaluateParams {
             expression: expression.to_owned(),
             return_by_value: Some(true),
             ..EvaluateParams::default()
         };
         let returned = self.command(&params)?;
+        // The page's own scripts throw a SyntaxError too, from a getter a
+        // read calls: only the browser's words for a selector count.
         let thrown = returned
-            .pointer("/exceptionDetails/exception/description")
-            .and_then(Value::as_str)
-            .and_then(|thrown| thrown.strip_prefix("SyntaxError: "));
+            .pointer("/exceptionDetails/exception")
+            .filter(|thrown| {
+                thrown.get("className").and_then(Value::as_str) == Some("DOMException")
+            })
+            .and_then(|thrown| thrown.get("description").and_then(Value::as_str))
+            .and_then(|thrown| thrown.strip_prefix("SyntaxError: "))
+            .filter(|thrown| {
+                thrown.contains("is not a valid selector")
+                    || thrown.starts_with("The string did not match the expected pattern")
+            });
         if let Some(thrown) = thrown {
             let first = thrown.lines().next().unwrap_or_default();
             return Err(Error::Selector(first.to_owned()));
         }
-        Ok(returned
+        if let Some(threw) = threw(&returned) {
+            return Ok(Err(threw));
+        }
+        Ok(Ok(returned
             .get("result")
             .and_then(|result| result.get("value"))
             .cloned()
-            .unwrap_or(Value::Null))
+            .unwrap_or(Value::Null)))
     }
 
     /// Send a typed command and return its decoded result object.
@@ -147,6 +164,18 @@ impl Session {
     pub fn subscribe(&self, method: &str) -> std::sync::mpsc::Receiver<crate::transport::Event> {
         self.transport.subscribe(method)
     }
+}
+
+/// What a script threw, in the engine's words, from an evaluation's answer.
+pub(crate) fn threw(answer: &Value) -> Option<String> {
+    let details = answer.get("exceptionDetails")?;
+    let said = details
+        .pointer("/exception/description")
+        .or_else(|| details.pointer("/exception/value"))
+        .or_else(|| details.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or("an unnamed exception");
+    Some(said.lines().next().unwrap_or_default().to_owned())
 }
 
 /// Create a target at `url` inside `context` (a browser context id) and

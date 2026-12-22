@@ -318,6 +318,21 @@ impl Transport {
         self.subscribe_with(method, Some((key.to_owned(), value.to_owned())))
     }
 
+    /// Subscribe to several methods over one channel, which keeps the
+    /// order their events came in.
+    pub(crate) fn subscribe_all(&self, methods: &[&str]) -> Receiver<Event> {
+        let (events, inbox) = channel();
+        let mut subscribers = self.shared.subscribers.lock().unwrap();
+        for method in methods {
+            subscribers.push(Subscriber {
+                method: (*method).to_owned(),
+                param: None,
+                events: events.clone(),
+            });
+        }
+        inbox
+    }
+
     fn subscribe_with(&self, method: &str, param: Option<(String, String)>) -> Receiver<Event> {
         let (events, inbox) = channel();
         self.shared.subscribers.lock().unwrap().push(Subscriber {
