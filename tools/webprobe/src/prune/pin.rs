@@ -122,22 +122,15 @@ fn removed(runid: &str, shared: &Shared) -> Result<VerdictRecord, Failure> {
                 "its grant is held; it is still being written".to_owned(),
             ));
         }
-        // A vet holds no grant: only a free `run.lock` plus a final
-        // record proves it dead, as prune judges it.
+        // A vet holds no grant, and a restart clears the ledger: the
+        // run holds `run.lock` while it lives, so a free one proves it
+        // dead. A killed run has no verdict, and goes when it is named.
         Some(Probed::Unknown { why }) => match tier::run_lock(&planned) {
             tier::RunLock::Live => return Err(live("its run lock is held".to_owned())),
             tier::RunLock::Unknown(lock) => {
                 return Err(live(format!("liveness unknown: {why}; run.lock: {lock}")));
             }
-            tier::RunLock::Dead => {
-                let start = tier::ulid_name(runid).map_or(0, webprobe_lease::Ulid::unix_ms);
-                if let Err(no_verdict) = tier::ended(&planned, runid, start) {
-                    return Err(live(format!(
-                        "liveness unknown: the run lock is free but run.json holds no \
-                         verdict: {no_verdict}"
-                    )));
-                }
-            }
+            tier::RunLock::Dead => {}
         },
         _ => return Err(live("the ledger gave no provable answer".to_owned())),
     }
@@ -197,19 +190,28 @@ fn pinned(runid: &str, shared: &Shared) -> Result<VerdictRecord, Failure> {
         .fence("runs pin", |_| Ok(()))
         .map_err(crate::lease::lease_failure)?;
     let probed = ledger.probe(RecordKind::Grant, &[runid]);
+    // A run gives its grant back before it writes its last record.
+    let writing = matches!(tier::run_lock(&source), tier::RunLock::Live);
     match probed.first() {
-        Some(Probed::Dead) => {}
-        Some(Probed::Live) => {
+        Some(Probed::Dead) if !writing => {}
+        Some(Probed::Live | Probed::Dead) => {
             return Err(Failure::coded(
                 Code::RunLive,
-                format!("run {runid}: its grant is held; it is still being written"),
+                format!("run {runid}: it is still being written"),
             ));
         }
+        // The ledger may be gone; the run's own lock and its verdict are
+        // not, as prune judges it.
         Some(Probed::Unknown { why }) => {
-            return Err(Failure::coded(
-                Code::RunLive,
-                format!("run {runid}: liveness unknown: {why}"),
-            ));
+            let start = tier::ulid_name(runid).map_or(0, webprobe_lease::Ulid::unix_ms);
+            let over = matches!(tier::run_lock(&source), tier::RunLock::Dead)
+                && tier::ended(&source, runid, start).is_ok();
+            if !over {
+                return Err(Failure::coded(
+                    Code::RunLive,
+                    format!("run {runid}: liveness unknown: {why}"),
+                ));
+            }
         }
         // No answer, or one this build does not know, never proves free.
         _ => {

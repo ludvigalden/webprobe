@@ -2855,7 +2855,12 @@ impl Interp<'_, '_> {
             detail.path = format!("guard/{}", observed.kind());
             detail.node = "guard".to_owned();
             detail.label = Some(observed.kind().to_owned());
-            detail.observed = Some(format!("{}: {}", observed.kind(), observed.message()));
+            // A guard's path names no step, so the cell is said here.
+            let cell = match (self.cell, self.groups.first()) {
+                (Some(_), Some(cell)) => format!(" (in {cell})"),
+                _ => String::new(),
+            };
+            detail.observed = Some(format!("{}: {}{cell}", observed.kind(), observed.message()));
             detail.class = Some(self.class.clone());
             detail.started_ms = started_ms();
             detail.duration_ms = Some(1);
@@ -3007,7 +3012,18 @@ impl Interp<'_, '_> {
                     .driver
                     .read_cookies(name.as_deref(), resolved.as_deref());
                 if let (Ok(cookies), Some(save)) = (&read, save) {
-                    let artifact = self.save_jar(save, cookies)?;
+                    // The jar's published format gives every cookie a name.
+                    let (named, bare): (Vec<_>, Vec<_>) = cookies
+                        .iter()
+                        .cloned()
+                        .partition(|cookie| !cookie.name.is_empty());
+                    let artifact = self.save_jar(save, &named)?;
+                    if !bare.is_empty() {
+                        self.flow_note(format!(
+                            "{} cookie(s) without a name left out of {save}",
+                            bare.len()
+                        ));
+                    }
                     detail.artifacts.push(artifact);
                 }
                 read.map(|cookies| {
@@ -4269,9 +4285,9 @@ impl Interp<'_, '_> {
         let info = info(step);
         let detail = self.detail(&info);
         self.ensure_open()?;
-        let pattern = match self.interp(pattern) {
+        let pattern = match self.url_pattern(pattern, false) {
             Ok(pattern) => pattern,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let strict = Info {
             optional: false,
@@ -4368,9 +4384,9 @@ impl Interp<'_, '_> {
         let info = info(step);
         let detail = self.detail(&info);
         self.ensure_open()?;
-        let pattern = match self.interp(pattern) {
+        let pattern = match self.url_pattern(pattern, true) {
             Ok(pattern) => pattern,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let strict = Info {
             optional: false,
@@ -4431,6 +4447,17 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// A URL pattern as the step uses it, or why it can match nothing.
+    fn url_pattern(&self, pattern: &str, handed: bool) -> Result<String, (Code, String)> {
+        let pattern = self
+            .interp(pattern)
+            .map_err(|why| (Code::UnsetVariable, why))?;
+        match webprobe_plan::urls::unmatchable(&pattern, handed) {
+            Some(why) => Err((Code::PatternInvalid, why)),
+            None => Ok(pattern),
+        }
+    }
+
     /// `expect-no-request`: arm a request watch, run the children,
     /// then keep watching for the window. One counted check: it holds
     /// where no request matching the pattern (and method and type)
@@ -4452,9 +4479,9 @@ impl Interp<'_, '_> {
         let info = info(step);
         let mut detail = self.detail(&info);
         self.ensure_open()?;
-        let pattern = match self.interp(pattern) {
+        let pattern = match self.url_pattern(pattern, false) {
             Ok(pattern) => pattern,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         if let Err(error) = self.driver.arm_requests() {
             return self.failed(error, &info, detail, started);
@@ -4499,6 +4526,12 @@ impl Interp<'_, '_> {
             ),
             None if frames > 0 => {
                 format!("none; light loads no frame, and the page has {frames}: run it on full")
+            }
+            // No light page asks for these, so none is no news.
+            None if self.class == "light" && unasked_on_light(kind.as_deref()) => {
+                "none; light asks for no image, stylesheet or font and sends no beacon: run it on \
+                 full if one is meant"
+                    .to_owned()
             }
             None => "none".to_owned(),
         });
@@ -5689,9 +5722,9 @@ impl Interp<'_, '_> {
                 method,
                 ..
             } => {
-                let resolved = match self.interp(pattern) {
+                let resolved = match self.url_pattern(pattern, false) {
                     Ok(resolved) => resolved,
-                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                    Err((code, why)) => return self.error_flow(detail, &info, code, why),
                 };
                 let body = match (body_file, inline) {
                     (Some(file), _) => self.delivered(site_of(step), &info, file)?,
@@ -6154,6 +6187,7 @@ impl Interp<'_, '_> {
                 let started = Instant::now();
                 let mut detail = self.detail(&info);
                 detail.observed = Some(total.to_string());
+                detail.expected = Some(Expected::new("at-most", format!("limit={limit}"), None));
                 detail.duration_ms = Some(elapsed_ms(started));
                 self.record(
                     Record::new(Status::Fail, Some(Check::EachOverflow))
@@ -7804,6 +7838,16 @@ pub(crate) fn provider_calls(steps: &[Step]) -> Vec<(String, Site)> {
 /// checks a provider's name against its claims.
 pub(crate) fn secret_sources(steps: &[Step]) -> Vec<(String, String, Site)> {
     webprobe_vet::secret_sources(steps)
+}
+
+/// Whether requests of this `type=` are, or may be, of the kinds the light
+/// engine never sends.
+fn unasked_on_light(kind: Option<&str>) -> bool {
+    kind.is_none_or(|kind| {
+        !["document", "xhr", "fetch", "script", "websocket"]
+            .iter()
+            .any(|sent| kind.eq_ignore_ascii_case(sent))
+    })
 }
 
 /// Every `lighthouse` step of the program, by site: each runs its own

@@ -1,0 +1,11 @@
+// Light asks for no image, so a check that none was sent says so.
+probe "pixel-light" {
+    class light
+    serve "tests/fixtures/drive/site" as=site
+    page {
+        goto "${site}/sends.html"
+        expect-no-request "**/marker.svg*" {
+            click "css=body > button"
+        }
+    }
+}

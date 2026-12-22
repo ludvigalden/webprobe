@@ -1,0 +1,12 @@
+// A loop over more items than its limit says both numbers.
+probe "each-over" {
+    class light
+    serve "tests/fixtures/drive/site" as=site
+    page {
+        goto "${site}/sends.html"
+        list "css=input" as=inputs { field id attr id }
+        each "${inputs}" as=input limit=1 {
+            expect "${input.id}" ne ""
+        }
+    }
+}

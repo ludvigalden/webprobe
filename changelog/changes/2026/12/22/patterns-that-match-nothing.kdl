@@ -1,0 +1,18 @@
+change patterns-that-match-nothing {
+    summary "Patterns no address can match are refused; routes hold past workers"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" "pkg/rs/vet" \
+            "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "af9af1b00982884d60259e37c3e8387a9931c0b1"
+    detail """
+        `route`, `response`, `navigation` and `expect-no-request` refuse `/api/save` \
+        and its like with `pattern-invalid`: `expect-no-request` always passed on \
+        them. A `route` holds on a page with a service worker too, which the context \
+        now bypasses unless it says `service-workers allow`. What a closed `details` \
+        holds is not visible, several files for an input that takes one is `action-no- \
+        effect`, and a cookie without a name is left out of a saved jar, with a note. \
+        With `--attach`, pages open as tabs behind the person's own and leave them the \
+        keyboard, and pasting is refused.
+        """
+}

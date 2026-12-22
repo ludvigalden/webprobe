@@ -1,0 +1,12 @@
+// A pattern filled in when the step runs, to one that can match nothing.
+probe "route-relative" {
+    class light
+    base "{{BASE}}"
+    param path "/api/save"
+    page {
+        goto "/exec.html"
+        url as=at
+        route "${path}" abort
+        expect "${at}" contains "exec"
+    }
+}

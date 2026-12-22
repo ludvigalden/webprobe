@@ -52,7 +52,10 @@ exec-serve-occupied              mode=exec doc=serve-occupied exit=4 codes=serve
 # mid-run, where the steps pass and the teardown names the crash.
 exec-serve-command-full          mode=exec doc=serve-command class=full exit=0 serves=1 serve-healthy=1
 exec-serve-command-light         mode=exec doc=serve-command class=light exit=0 serves=1 serve-healthy=1
-exec-serve-unhealthy             mode=exec doc=serve-unhealthy exit=4 codes=serve-unhealthy
+exec-serve-logs                  mode=exec doc=serve-logs exit=0 serves=1 serve-healthy=1
+# What a killed run left of its browser goes with the next run.
+exec-left-trees                  mode=exec doc=serve-pass class=light exit=0 serves=1 left=1
+exec-serve-unhealthy             mode=exec doc=serve-unhealthy exit=4 codes=serve-unhealthy stdout=database
 exec-serve-crash                 mode=exec doc=serve-crash exit=4 codes=serve-exited
 exec-serve-crash-mid-run         mode=exec doc=serve-crash-mid-run exit=4 codes=serve-crashed
 # Hostname mapping: a hostname no resolver knows (app.example.test)
@@ -1443,3 +1446,16 @@ exec-idle-short-full mode=exec doc=idle-short page=click-heard.html class=full e
 exec-click-heard-full mode=exec doc=click-heard page=click-heard.html class=full exit=0 stdout-lacks=got
 exec-response-secret-light mode=exec doc=response-secret page=response-secret.html exit=0 secret=lanternglow-answer
 exec-response-secret-full mode=exec doc=response-secret page=response-secret.html class=full exit=0 secret=lanternglow-answer
+exec-route-worker-full mode=exec doc=route-worker class=full exit=0 serves=1
+exec-pixel-light mode=exec doc=pixel-light exit=0 stdout=beacon
+exec-details-closed-light mode=exec doc=details-closed exit=3 codes=step-timeout stdout=ship
+exec-details-closed-full mode=exec doc=details-closed class=full exit=3 codes=step-timeout stdout=ship
+exec-upload-many-light mode=exec doc=upload-many exit=3 codes=action-no-effect stdout=multiple
+exec-upload-many-full mode=exec doc=upload-many class=full exit=3 codes=action-no-effect stdout=multiple
+exec-route-relative mode=exec doc=route-relative exit=3 codes=pattern-invalid stdout=**/api/save
+exec-cell-said mode=exec doc=cell-said exit=1 stdout={kind=loud})
+exec-each-over mode=exec doc=each-over exit=1 stdout=limit=1
+exec-serve-streams mode=exec doc=serve-streams exit=0 serves=1 serve-healthy=1
+exec-navigation-mailto mode=exec doc=navigation-mailto class=full exit=0
+exec-visible-boxless-light mode=exec doc=visible-boxless exit=0
+exec-visible-boxless-full mode=exec doc=visible-boxless class=full exit=0

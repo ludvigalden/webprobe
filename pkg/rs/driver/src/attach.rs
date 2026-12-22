@@ -83,6 +83,9 @@ pub struct Owned {
     files: Files,
     /// The contexts the run made.
     contexts: Arc<Mutex<Vec<String>>>,
+    /// The profile in use as the run began, by its context: left to the
+    /// browser, each page would open in the one whose window was used last.
+    profile: Option<Arc<str>>,
 }
 
 struct Targets {
@@ -126,6 +129,14 @@ impl Owned {
             None,
             RELEASE_CAP,
         )?;
+        // A browser that does not say which profile that is has one.
+        let profile = transport
+            .call("Target.getBrowserContexts", json!({}), None, RELEASE_CAP)
+            .ok()
+            .and_then(|known| {
+                let id = known.get("defaultBrowserContextId")?.as_str()?;
+                Some(Arc::from(id))
+            });
         let files = Files::default();
         Files::follow(&transport)?;
         let owned = Self {
@@ -140,9 +151,33 @@ impl Owned {
             ended: Arc::default(),
             files: files.clone(),
             contexts: Arc::default(),
+            profile,
         };
         files.serve(owned.clone(), transport);
         Ok(owned)
+    }
+
+    /// The context of the profile the run's unnamed pages open in.
+    pub(crate) fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
+    /// chromium opens a page in the profile in use alone: say so of one it
+    /// did not open since the person went over to another.
+    pub(crate) fn elsewhere(&self, error: Error) -> Error {
+        match (&error, self.profile()) {
+            (Error::Protocol(said), Some(profile))
+                if said.contains("Failed to find browser context") && said.contains(profile) =>
+            {
+                Error::Protocol(
+                    "a window of another profile of the attached browser has been used since the \
+                     run began, and a page opens in the profile in use alone: go back to a window \
+                     of the first one and run again"
+                        .to_owned(),
+                )
+            }
+            _ => error,
+        }
     }
 
     pub(crate) fn transport(&self) -> &Transport {

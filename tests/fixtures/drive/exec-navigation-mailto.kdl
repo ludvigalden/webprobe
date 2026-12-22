@@ -1,0 +1,10 @@
+// An address the browser hands to another program has no `/` in it.
+probe "navigation-mailto" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    page {
+        goto "${site}/sends.html"
+        navigation "mailto*" as=mail { click "css=a[href^=mailto]" }
+        expect "${mail}" eq "mailto:hello@example.test"
+    }
+}

@@ -177,10 +177,11 @@ fn step_line(step: &crate::outcome::Step) -> String {
         segments.push(code.spelling().to_owned());
     }
     match (step.observed_shown(), &detail.expected) {
-        (Some(observed), Some(expected)) => {
+        // A step that ended in error says itself what it waited for.
+        (Some(observed), Some(expected)) if status != Status::Error => {
             segments.push(format!("{observed} {} {}", expected.op, expected.shown()));
         }
-        (Some(observed), None) => segments.push(observed.into_owned()),
+        (Some(observed), _) => segments.push(observed.into_owned()),
         (None, _) => {}
     }
     let elisions = step.elisions();

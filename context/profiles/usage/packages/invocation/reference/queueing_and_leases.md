@@ -128,7 +128,9 @@ one grant; repeat it for several.
 `webprobe doctor` adds a lease reconciliation section, all of it
 report-only: managed-install browser processes running outside every
 live grant or scope (nothing is stopped — they are named, with pid,
-executable and cgroup), every `webprobe.slice` instance under the
+executable and cgroup; a run that was killed is named with the
+processes it left, which the next run that asks for a lease ends, along
+with that run's browser profile), every `webprobe.slice` instance under the
 cgroup hierarchy, where more than one means kernel enforcement is
 split per user while admission stays host-wide, and learn files a run
 would ignore, with the reason. A finding never fails a check; an

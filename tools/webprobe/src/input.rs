@@ -136,15 +136,15 @@ fn verify(path: &Path, digest: &str) -> Result<(), Failure> {
     }
 }
 
-/// The liveness lock a vet holds for its whole lifetime: an exclusive
-/// flock on `run.lock` in the run tree, so prune can tell a live vet
-/// from a finished one without any ledger. The file is created once and
-/// never renamed or rewritten, so the flock always pins the inode a
-/// prober opens. A concurrent probe holds the lock only for an instant;
+/// The liveness lock a run holds for its whole lifetime: an exclusive
+/// flock on `run.lock` in the run tree, so prune can tell a live run
+/// from a finished one without any ledger. The file takes its name once
+/// it is locked, so no prober finds a starting run's lock free, and keeps
+/// it, so the flock always pins the inode a prober opens. A concurrent probe holds the lock only for an instant;
 /// anything longer is a holder this run cannot displace, so it fails
 /// closed and names the file.
 pub(crate) fn hold_run_lock(tree: &RunTree) -> Result<File, Failure> {
-    let path = tree.path().join("run.lock");
+    let path = tree.path().join(".run.lock");
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -158,6 +158,9 @@ pub(crate) fn hold_run_lock(tree: &RunTree) -> Result<File, Failure> {
         // SAFETY: the descriptor is open for the duration of the call.
         let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc == 0 {
+            let name = tree.path().join("run.lock");
+            std::fs::rename(&path, &name)
+                .map_err(|error| persisted(&format!("{}: {error}", name.display())))?;
             return Ok(file);
         }
         let error = io::Error::last_os_error();

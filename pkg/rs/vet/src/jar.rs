@@ -62,8 +62,9 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<JarCookie>, String> {
         else {
             return Err(format!("cookie {index} lacks a name, value or domain"));
         };
-        if name.is_empty() || domain.trim_start_matches('.').is_empty() {
-            return Err(format!("cookie {index} has an empty name or domain"));
+        // A cookie may lack a name: `Set-Cookie: token` is a value alone.
+        if domain.trim_start_matches('.').is_empty() {
+            return Err(format!("cookie {index} has an empty domain"));
         }
         let path = text("path").filter(|path| path.starts_with('/'));
         let secure = flag("secure");

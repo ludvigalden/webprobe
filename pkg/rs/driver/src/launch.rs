@@ -20,7 +20,7 @@ use crate::declare::Identity;
 use crate::hostmap::HostRule;
 use crate::protocol::Command;
 use crate::protocol::target::CloseTargetParams;
-use crate::session::{CALL_TIMEOUT, Session};
+use crate::session::{CALL_TIMEOUT, Place, Session};
 use crate::tlsfront::TlsFront;
 use crate::transport::{CLOSE_BOUND, CloseReport, Transport};
 
@@ -457,16 +457,24 @@ impl Driver {
     /// enable its domains.
     pub fn attach(&mut self, url: &str, context: Option<&str>) -> Result<Session, Error> {
         // In a browser somebody is using, a new tab opens behind the one
-        // they look at. The target is owned before it is set up, so a
-        // set-up that fails still leaves nothing open.
-        let create = |apart| crate::session::create(&self.transport, url, context, apart);
+        // they look at, in the profile the run began in. The target is
+        // owned before it is set up, so a set-up that fails still leaves
+        // nothing open.
+        let create = |context, place| crate::session::create(&self.transport, url, context, place);
         let target = match &self.owned {
-            Some(owned) => owned.open(|| create(true))?,
-            None => create(false)?,
+            Some(owned) => {
+                let context = context.or(owned.profile());
+                owned
+                    .open(|| create(context, Place::Behind))
+                    .map_err(|error| owned.elsewhere(error))?
+            }
+            None => create(context, Place::Any)?,
         };
         self.own(&target);
         let session = crate::session::attach_existing(&self.transport, &target, self.class)?;
         if self.owned.is_some() {
+            let (awake, on) = crate::session::AWAKE;
+            session.call(awake, json!({ on: true }))?;
             crate::files::Files::listen(&session)?;
         }
         Ok(session)
@@ -530,6 +538,12 @@ impl Driver {
         self.contexts.push(context.clone());
         if let Some(owned) = &self.owned {
             owned.add_context(&context)?;
+            // Its window opens with a blank tab in front, which the pages
+            // stand behind.
+            owned.open(|| {
+                let front = "about:blank";
+                crate::session::create(&self.transport, front, Some(&context), Place::Window)
+            })?;
         }
         Ok(context)
     }

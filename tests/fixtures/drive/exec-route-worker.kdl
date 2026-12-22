@@ -1,0 +1,41 @@
+// A page whose service worker sends its requests on: a `route` answers
+// them all the same, given before the page and after.
+probe "route-worker" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context "before" {
+        route "**/marker.txt" fulfill body="mocked"
+        page {
+            goto "sends.html"
+            wait-at-least 1000 reason="the worker takes the page over"
+            click "css=body > button"
+            wait-text "testid=answer" eq "mocked"
+            text "testid=answer" as=before
+            expect "${before}" eq "mocked"
+        }
+    }
+    context "after" {
+        page {
+            goto "sends.html"
+            wait-text "testid=state" eq "controlled"
+            route "**/marker.txt" fulfill body="mocked"
+            click "css=body > button"
+            wait-text "testid=answer" eq "mocked"
+            text "testid=answer" as=after
+            expect "${after}" eq "mocked"
+        }
+    }
+    context "allowed" {
+        service-workers allow
+        route "**/marker.txt" fulfill body="mocked"
+        page {
+            goto "sends.html"
+            wait-text "testid=state" eq "controlled"
+            click "css=body > button"
+            wait-text "testid=answer" eq "the server itself"
+            text "testid=answer" as=allowed
+            expect "${allowed}" eq "the server itself"
+        }
+    }
+}

@@ -1,0 +1,13 @@
+// Two files go to an input that takes several, and to no other.
+probe "upload-many" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    page {
+        goto "${site}/sends.html"
+        upload "css=#many" "tests/fixtures/drive/exec.html" "tests/fixtures/drive/site/marker.txt"
+        wait-text "testid=picked" eq "many 2"
+        text "testid=picked" as=picked
+        expect "${picked}" eq "many 2"
+        upload "css=#one" "tests/fixtures/drive/exec.html" "tests/fixtures/drive/site/marker.txt"
+    }
+}

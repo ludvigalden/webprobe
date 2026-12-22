@@ -352,9 +352,12 @@ impl CdpPage {
     const STATE_BODY: &'static str = "const w=P(e,'ownerDocument').defaultView,on=P(e,'isConnected'),cs=w.getComputedStyle(e);\
              let v=on&&cs.display!=='none'\
              &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
-             for(let p=P(e,'parentElement');v&&p;p=P(p,'parentElement')){\
+             for(let c=e,p=P(e,'parentElement');v&&p;c=p,p=P(p,'parentElement')){\
              const s=w.getComputedStyle(p);\
-             if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){v=false;break;}}\
+             if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'\
+             ||s.contentVisibility==='hidden'\
+             ||(P(p,'localName')==='details'&&!M(p,'hasAttribute','open')\
+             &&c!==[...P(p,'children')].find(k=>P(k,'localName')==='summary'))){v=false;break;}}\
              return JSON.stringify({a:on?1:0,v:v?1:0,\
              en:M(e,'matches',':disabled')||e.disabled===true?0:1,\
              cu:C(e)&&!M(e,'matches',':disabled')?1:0,\

@@ -122,6 +122,9 @@ fn refusal(step: &Step) -> Option<&'static str> {
             "with a modifier or the middle button can open a tab that webprobe cannot tell from \
              the person's own, and so could not close",
         ),
+        Step::Press { keys, .. } if keys.iter().any(|key| webprobe_driver::pastes(key)) => {
+            Some("of a paste brings what the person copied into the page and the run's records")
+        }
         Step::Press { keys, .. }
             if keys
                 .iter()

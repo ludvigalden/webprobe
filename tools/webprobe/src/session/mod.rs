@@ -449,6 +449,10 @@ fn run_session(
         Ok(tree) => tree,
         Err(failure) => return infra(shared, &failure),
     };
+    match input::hold_run_lock(&tree) {
+        Ok(held) => interrupt::lock(shared).run_lock = Some(held),
+        Err(failure) => return infra(shared, &failure),
+    }
     // The wire's transcript starts with the lines already written.
     if let Err(error) = wire.attach(tree.path().join("session").join("wire.ndjson")) {
         return infra(

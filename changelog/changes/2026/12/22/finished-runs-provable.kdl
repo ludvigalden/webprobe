@@ -1,0 +1,14 @@
+change finished-runs-provable {
+    summary "Runs a restart or a kill left behind can be cleaned up"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/ext" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "277702dc9a137e2a4bda01ac4bb4015e429b8225"
+    detail """
+        Every run and session holds its own lock, so `prune`, `runs rm` and `runs pin` \
+        can tell it is over when the ledger is gone. The next run removes the browser \
+        profile of a killed one, and `doctor` names the processes it left and fails \
+        when the runs folder cannot be written to. A served command that logs a lot no \
+        longer hangs, and its last words are in the message when it fails.
+        """
+}

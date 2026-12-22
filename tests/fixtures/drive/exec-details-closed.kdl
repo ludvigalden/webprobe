@@ -1,0 +1,12 @@
+// What a closed `details` holds is laid out and shown to nobody.
+probe "details-closed" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    page {
+        goto "${site}/sends.html"
+        click "css=summary"
+        wait "css=summary" visible
+        wait "text=\"We ship in 2 days\"" visible timeout-ms=600
+        expect "1" eq 1
+    }
+}
