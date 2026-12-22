@@ -74,6 +74,7 @@ pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
             "Network.requestWillBeSent",
             "Network.loadingFinished",
             "Network.loadingFailed",
+            "Page.frameDetached",
         ]),
         inflight: BTreeMap::new(),
         ended: BTreeSet::new(),
@@ -107,7 +108,7 @@ impl Watches {
 pub(crate) struct NetWatch {
     events: Receiver<Event>,
     /// Each request's address by its id.
-    inflight: BTreeMap<String, String>,
+    inflight: BTreeMap<String, InFlight>,
     /// Requests whose end came before their start.
     ended: BTreeSet<String>,
     /// The address asked for last.
@@ -600,10 +601,27 @@ fn state_spelling(state: ElementState) -> &'static str {
     }
 }
 
+/// A request that is not answered yet.
+struct InFlight {
+    url: String,
+    /// The frame it is the document of.
+    document_of: Option<String>,
+}
+
 impl NetWatch {
     /// One event's effect, answered as how many requests were in flight
     /// with it.
     fn track(&mut self, event: &Event) -> usize {
+        let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+        // A frame that turned out to be of another site loads on in a
+        // process of its own, where the page's session hears no end.
+        if event.method == "Page.frameDetached" {
+            let frame = said("/frameId");
+            self.inflight.retain(|_, asked| {
+                asked.document_of.is_none() || asked.document_of.as_deref() != frame
+            });
+            return self.inflight.len();
+        }
         let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
             return self.inflight.len();
         };
@@ -613,10 +631,12 @@ impl NetWatch {
             }
             return self.inflight.len();
         }
-        let url = event.params.pointer("/request/url").and_then(Json::as_str);
-        let url = url.unwrap_or_default();
-        // The page holds what such an address names: nothing is asked for.
-        if url.starts_with("data:") {
+        let url = said("/request/url").unwrap_or_default();
+        // The page holds what a `data:` address names: nothing is asked
+        // for. A worker's script, which belongs to no document, ends in the
+        // worker's session alone.
+        let worker = said("/type") == Some("Script") && said("/loaderId") == Some("");
+        if url.starts_with("data:") || worker {
             self.ended.remove(id);
             return self.inflight.len();
         }
@@ -624,14 +644,19 @@ impl NetWatch {
         if self.ended.remove(id) {
             return self.inflight.len() + 1;
         }
-        self.inflight.insert(id.to_owned(), self.last.clone());
+        let document = said("/type") == Some("Document");
+        let asked = InFlight {
+            url: self.last.clone(),
+            document_of: said("/frameId").filter(|_| document).map(str::to_owned),
+        };
+        self.inflight.insert(id.to_owned(), asked);
         self.inflight.len()
     }
 
     /// What kept the page from going idle, as a clause.
     fn busy(&self, brief: impl Fn(&str) -> String) -> String {
         match self.inflight.values().next() {
-            Some(url) => {
+            Some(InFlight { url, .. }) => {
                 let open = self.inflight.len();
                 format!(" ({open} still open, {} among them)", brief(url))
             }
