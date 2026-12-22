@@ -30,6 +30,7 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
     let tree = |name: &str| base.join(name);
     report.check("queue-outcome-space", outcome_space(&tree("outcomes")));
     report.check("queue-events-on-change", events_on_change(&tree("events")));
+    report.check("queue-idle-whole-budget", idle_whole_budget(&tree("idle")));
     report.check("queue-cadence", cadence());
     report.check("queue-grant-release", grant_release(&tree("release")));
     match manifest(Path::new(BACKFILL)) {
@@ -449,6 +450,26 @@ fn events_on_change(dir: &Path) -> Result<(), String> {
         return Err("the status does not show position 1".into());
     }
     Ok(())
+}
+
+/// On an idle host whose last reading was busy, a request for the whole
+/// CPU budget is granted: the rate its own rounds sample reaches 0.
+fn idle_whole_budget(dir: &Path) -> Result<(), String> {
+    let (ledger, probes) = setup(dir, NOW_MS, 3200)?;
+    let id = mint(&ledger, NOW_MS, 1)?;
+    let mut ticket =
+        match ledger.request(lease(id, "whole", 200, 3200)?, probes, NOW_MS, &mut |_| {}) {
+            Outcome::Queued(ticket) => ticket,
+            other => return Err(format!("first round: {}", other.kind())),
+        };
+    for n in 1..=30 {
+        ticket = match ticket.round(NOW_MS + n * (BACKOFF_POLL_MS + 1), &mut |_| {}) {
+            Outcome::Queued(ticket) => ticket,
+            Outcome::Granted(_) => return Ok(()),
+            other => return Err(format!("round {n}: {}", other.kind())),
+        };
+    }
+    Err("still queued after 30 rounds of an idle counter".into())
 }
 
 /// 250 ms while anything changes, 2 s after 8 unchanged rounds, back

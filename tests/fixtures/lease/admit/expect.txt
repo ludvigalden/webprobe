@@ -69,12 +69,20 @@ settle-over                  admit                    grant=768,1000,age=3001 re
 settle-newest                wait                     grant=768,1000,age=50000 grant=768,1000,age=1000 req=768,1000 causes=settle settle=2000 paused-after=no
 settle-keeps-pause           wait                     paused=yes grant=768,1000,age=10 req=768,1000 causes=settle settle=2990 paused-after=yes
 
-# CPU smoothing: a usable entry is used as is; past 30000 ms it is
-# stale and the round samples the parent's cpu.stat itself.
+# CPU smoothing: a usable entry is used as is; past 2000 ms, two holder
+# rounds, it is stale and the round samples the parent's cpu.stat
+# itself, folding the old rate in. A busy last reading of a holder that
+# ended therefore starts to fade then on an idle host (burst-*). An
+# entry at most 2000 ms ahead is a peer's sample and is used as is.
 warmup-empty-history         wait                     history=empty req=768,1000 causes=cpu-warmup cpu=appended:- paused-after=no
-stale-under                  admit                    history=29999,1000000,500 req=768,1000 cpu=fresh:500
-stale-equal                  admit                    history=30000,1000000,500 req=768,1000 cpu=fresh:500
+stale-under                  admit                    history=1999,1000000,500 req=768,1000 cpu=fresh:500
+stale-equal                  admit                    history=2000,1000000,500 req=768,1000 cpu=fresh:500
 stale-over                   admit                    history=30001,1000000,500 cpustat=22000700 req=768,1000 cpu=appended:700
+burst-stands                 wait                     history=2000,1000000,3200 req=768,1000 causes=budget-cpu,hysteresis cpu=fresh:3200
+burst-just-over              wait                     history=2001,1000000,3200 req=768,3200 causes=budget-cpu cpu=appended:1919
+burst-over                   admit                    history=3000,1000000,3200 req=768,1000 cpu=appended:1454
+peer-ahead                   admit                    history=-2000,1000000,500 req=768,1000 cpu=fresh:500
+peer-too-far-ahead           wait                     history=-2001,1000000,500 req=768,1000 causes=cpu-warmup cpu=appended:- paused-after=no
 history-in-future            wait                     history=-5000,1000000,500 req=768,1000 causes=cpu-warmup cpu=appended:- paused-after=no
 counter-went-back            wait                     history=40000,99000000,500 cpustat=1000000 req=768,1000 causes=cpu-warmup cpu=appended:-
 # The parent's smoothed rate covers unreserved work and raises the CPU

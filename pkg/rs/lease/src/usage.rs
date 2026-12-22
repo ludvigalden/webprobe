@@ -19,8 +19,12 @@ use crate::record::{self, Fields};
 pub const WINDOW_MS: u64 = 8_000;
 
 /// A latest entry older than this is stale and the reader samples
-/// itself.
-pub const STALE_MS: u64 = 30_000;
+/// itself. A live holder appends once a round, so an entry two rounds
+/// old has no holder left to refresh it: used any longer, the last busy
+/// moment of a run that ended would hold the queue shut on an idle
+/// host. The reader's sample folds the old rate in, so it fades over
+/// the window rather than ending at once.
+pub const STALE_MS: u64 = 2 * crate::HOLDER_POLL_MS;
 
 /// Past this size the history is rewritten down to its newest line.
 const COMPACT_AT: u64 = 64 * 1024;
@@ -54,8 +58,10 @@ impl UsageEntry {
 
     /// The entry a new sample yields. α = 2 / (N + 1) with
     /// N = window / interval, capped at 1 once the interval spans the
-    /// window; values round up so smoothing never understates use. A
-    /// clock or counter that went backwards restarts the series.
+    /// window. A rising rate rounds up and a falling one down, never
+    /// below the sample, so smoothing never understates use and an idle
+    /// host's rate reaches 0: rounded up, it would stop at 2 and a
+    /// request for the whole budget would never fit. A clock or counter that went backwards restarts the series.
     pub fn next(&self, at_ms: u64, usage_usec: u64) -> Self {
         if at_ms <= self.at_ms || usage_usec < self.usage_usec {
             return Self::first(at_ms, usage_usec);
@@ -68,7 +74,13 @@ impl UsageEntry {
             Some(old) => {
                 let w = u128::from(WINDOW_MS);
                 let d = dt.min(w);
-                (u128::from(old) * (w - d) + sample * 2 * d).div_ceil(w + d)
+                let old = u128::from(old);
+                let sum = old * (w - d) + sample * 2 * d;
+                if sample < old {
+                    sum / (w + d)
+                } else {
+                    sum.div_ceil(w + d)
+                }
             }
         };
         Self {
@@ -79,10 +91,11 @@ impl UsageEntry {
     }
 
     /// Whether a reader at `now_ms` may use this entry's rate as is:
-    /// it has one, is not from the future, and is at most
-    /// [`STALE_MS`] old.
+    /// it has one and is at most [`STALE_MS`] from `now_ms`. An entry
+    /// that little ahead is a peer's, taken while this reader waited
+    /// for the fence; one further ahead is a clock that went back.
     pub fn usable(&self, now_ms: u64) -> bool {
-        self.ewma_millicores.is_some() && self.at_ms <= now_ms && now_ms - self.at_ms <= STALE_MS
+        self.ewma_millicores.is_some() && self.at_ms.abs_diff(now_ms) <= STALE_MS
     }
 
     fn to_line(self) -> String {

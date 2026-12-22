@@ -876,7 +876,7 @@ unreadable input; a wait row lists its causes and the budget line. The
 RAM share, CPU share, `MemAvailable` guard and memory-pressure guard
 are each witnessed just under, at and just over their threshold, as
 are the 90% and 80% hysteresis marks, the 3 s settle window and the
-30 s history staleness; the census fails unless every outcome and
+2 s history staleness; the census fails unless every outcome and
 every wait cause has a row. A fresh history must be left
 byte-identical and a sampled one must gain exactly the round's entry.
 `ewma.txt` checks the smoothing step against hand-computed values.

@@ -5,8 +5,9 @@
 #
 # sample = ceil(delta_usec / delta_ms); d = min(delta_ms, 8000);
 # ewma = ceil((old x (8000 - d) + sample x 2 x d) / (8000 + d)), which is
-# alpha = 2 / (N + 1) with N = 8000 / delta_ms. Rounding is upward so
-# smoothing never understates use. Values computed by hand.
+# alpha = 2 / (N + 1) with N = 8000 / delta_ms. The last division
+# rounds down when the sample is below old, so an idle rate reaches 0,
+# and up otherwise. Values computed by hand.
 #
 # case                   ewma   pairs
 first-rate-is-sample     500    prev=1000,0,- next=2000,500000
@@ -16,7 +17,10 @@ full-window-replaces     900    prev=0,0,100 next=8000,7200000
 past-window-replaces     900    prev=0,0,100 next=20000,18000000
 rounds-up                1      prev=0,0,0 next=3000,1
 steady-stays             1000   prev=0,0,1000 next=1000,1000000
-decays-to-idle           778    prev=0,5,1000 next=1000,5
+decays-to-idle           777    prev=0,5,1000 next=1000,5
+idle-two                 1      prev=0,5,2 next=2000,5
+idle-one                 0      prev=0,5,1 next=2000,5
+falls-not-below-sample   1      prev=0,0,2 next=2000,2000
 same-instant-restarts    -      prev=5000,10,700 next=5000,20
 clock-back-restarts      -      prev=5000,10,700 next=4000,20
 counter-back-restarts    -      prev=0,1000,700 next=1000,999
