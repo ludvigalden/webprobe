@@ -846,6 +846,11 @@ since each match is a scalar, and `tol=` beside any other operator than
 `approx` is `tol-without-approx`. `text` and `pattern` are scalars: a
 list-typed reference is an error.
 
+A check compares values and reads nothing itself: `expect "css=#total"
+eq "3"` would compare the locator's own text, so a literal locator as
+the first operand is refused (`operand-locator`). Read first (`text
+"css=#total" as=total`), then compare `"${total}"`.
+
 A check that fails records what it saw and what it wanted, `observed` and
 `expected`; one past 1024 bytes shows its first 512 and its length. An
 operand read through a secret name (a `let`, a loop item, an `include`

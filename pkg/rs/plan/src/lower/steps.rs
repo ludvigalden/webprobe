@@ -253,7 +253,7 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
                 lowering.refuse(
                     Code::ScreenshotOneOf,
                     at,
-                    format!("a screenshot takes exactly one of scope=, target= and rect; this one gives {given}"),
+                    format!("a screenshot takes exactly one of scope= (viewport or full), target=<locator> and rect; this one gives {given}"),
                 );
             }
         }
@@ -757,11 +757,38 @@ fn whole_reference(scalar: Option<&Scalar>) -> bool {
         .is_some_and(|refs| matches!(refs.as_slice(), [only] if only.whole))
 }
 
+/// A check compares values, so a locator written as one is only its own
+/// spelling: the check would hold or fail whatever the page shows.
+fn locator_operand(lowering: &mut Lowering<'_, '_>, at: At) {
+    use locator::Locator as L;
+    let node = lowering.forest.node(at);
+    let Some(text) = literal(node.arg(0)) else {
+        return;
+    };
+    if matches!(
+        locator::parse(&text),
+        Ok(L::Css { .. } | L::TestId { .. } | L::Role { .. } | L::Label { .. } | L::Text { .. })
+    ) {
+        let name = node.name.to_owned();
+        lowering.refuse(
+            Code::OperandLocator,
+            at,
+            format!(
+                "`{name}` compares values, and {text:?} is a locator: read the element first, \
+                 as in `text {text:?} as=seen`, and compare \"${{seen}}\""
+            ),
+        );
+    }
+}
+
 /// `tol=` belongs to `approx`; the list modes keep their operand
 /// shapes, and `in` is refused outright.
 fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
     let node = lowering.forest.node(at);
     let op = node.arg(1).and_then(Scalar::text).unwrap_or("").to_owned();
+    if node.name != "is" {
+        locator_operand(lowering, at);
+    }
     if node.prop("tol").is_some() && op != "approx" {
         lowering.refuse(
             Code::TolWithoutApprox,
@@ -797,6 +824,7 @@ fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
 fn all_matches(lowering: &mut Lowering<'_, '_>, at: At) {
     let node = lowering.forest.node(at);
     let op = node.arg(2).and_then(Scalar::text).unwrap_or("").to_owned();
+    locator_operand(lowering, at);
     if node.prop("tol").is_some() && op != "approx" {
         lowering.refuse(
             Code::TolWithoutApprox,

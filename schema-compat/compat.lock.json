@@ -109,7 +109,8 @@
       "fetch-max-bytes-range",
       "secret-timeout-zero",
       "pattern-invalid",
-      "allow-hosts-pattern"
+      "allow-hosts-pattern",
+      "operand-locator"
     ],
     "report-codes": [
       "locator-zero 3 final",

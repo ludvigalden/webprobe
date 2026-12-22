@@ -1,0 +1,10 @@
+probe "operand-locator" {
+    page {
+        goto "https://a.test/"
+        expect "css=#status" ne "Loading"
+        expect "Status: css=#status" ne "Loading"
+        if "role=alert[name=\"Error\"]" contains "Error" {
+            expect-all-matches "text=Total" "[0-9]+" gt 0
+        }
+    }
+}
