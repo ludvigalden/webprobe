@@ -292,6 +292,7 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("captures="))
                 .and_then(|count| count.parse::<i64>().ok()),
+            runs_dir_first: row.options.iter().any(|o| o == "runs-dir-first"),
             args: row
                 .options
                 .iter()
@@ -688,6 +689,8 @@ struct Case {
     result_max: Option<usize>,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
+    /// `--runs-dir` stands before the verb.
+    runs_dir_first: bool,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
     envs: Vec<(String, String)>,
     /// How many matrix cells the summary must record.
@@ -2638,6 +2641,10 @@ fn exec_case(
     }
     let invoke = |doc: &str| -> Result<(std::process::Output, String), String> {
         let mut command = Command::new(binary);
+        if case.runs_dir_first {
+            // Where the records land anyway: only the flag's place differs.
+            command.arg("--runs-dir").arg(state.join("webprobe/runs"));
+        }
         command.arg("run");
         command.arg("--format").arg(&case.format);
         for arg in &extra_args {
@@ -4727,6 +4734,22 @@ fn session_case(
         return Err(format!("step events {step_nodes:?}, want {want:?}"));
     }
     stdout_tokens(case, &stdout)?;
+    // What the launch could not vouch for is in the session's summary as
+    // in a run's: root starts the full class without its sandbox.
+    // SAFETY: geteuid only reads.
+    if case.class && grant_id.is_some() && unsafe { libc::geteuid() } == 0 {
+        let declared = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line.get("type").and_then(Value::as_str) == Some("summary"))
+            .all(|line| {
+                line.get("limits")
+                    .is_some_and(|limits| limits.to_string().contains("sandbox-disabled-at-root"))
+            });
+        if !declared {
+            return Err("the summary's limits leave out the disabled sandbox".to_owned());
+        }
+    }
     if let Some(mode @ ("partition" | "reset")) = case.meters.as_deref() {
         // The session's own `run.json` carries the whole, not null.
         let runs = state.join("webprobe").join("runs");

@@ -1,0 +1,58 @@
+// A failed check says what it saw and wanted. A value read from a
+// secret, or a piece of one, is withheld, whatever name it was given.
+fragment judge {
+    let inner "${rows}"
+    expect "${pin}" eq "0000"
+    expect "${mix}" eq "0000"
+    each "${rows}" as=item limit=2 {
+        expect "id/${item.who}" eq "0000"
+    }
+}
+
+probe "exec-check-operands" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    param "token" secret=#true
+    page {
+        goto "exec.html"
+        eval "['b', 'c', 'a']" as=words reason="a list"
+        eval "['b', 'd', 'a']" as=others reason="another"
+        eval "[{pin: 'p7', who: 'ann-of-green'}]" as=people secret=#true reason="secret records"
+        eval "'x'.repeat(1100)" as=long reason="past a preview"
+        expect "3" eq "4"
+        expect "${words}" count-eq 2
+        expect "${words}" contains-any "q"
+        expect-ordered "${words}" asc
+        expect-same-set "${words}" "${others}"
+        expect "${long}" eq "short"
+        expect "${token}" eq "other"
+        expect "oper-tok" eq "other" label="a piece of the secret"
+        each "${people}" as=person limit=2 {
+            expect "${person.pin}" eq "0000"
+            expect "0000" eq "${person.who}"
+        }
+        include judge as=judged {
+            input pin "${people[0].pin}"
+            input mix "id-${people[0].who}"
+            input rows "${people}"
+        }
+        expect "id:${judged.inner[0].who}" eq "0000"
+        each "${judged.inner}" as=row limit=2 {
+            expect "id/${row.who}" eq "0000"
+        }
+        let named "${people[0].who}"
+        expect "${named}" eq "0000"
+        expect "${people[0].who}:${token}:${words[0]}" eq "0000"
+        expect-all-matches "${token}" "[a-z]+" eq "0000"
+        expect-fields "${people}" {
+            is who eq "0000"
+        }
+        each "${words}" as=person limit=3 {
+            expect "${person}" eq "b"
+        }
+        eval "'x'.repeat(508) + 'later-tok-5c' + 'x'.repeat(600)" as=around reason="a secret at the cut"
+        expect "${around}" eq "0000"
+        eval "'later-tok-5c'" as=later secret=#true reason="a secret bound after it was shown"
+        expect "1" eq "1" label="one that holds"
+    }
+}

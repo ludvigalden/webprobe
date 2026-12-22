@@ -1,0 +1,13 @@
+change session-client-cancellation {
+    summary "A cancelled command leaves the JavaScript session open"
+    category fixed
+    impact public
+    touches "pkg/es/core"
+    commit "18c3f478e4de847397e98259d24566b283703700"
+    commit "514e7affa2569d37f742bcc7fb9d7fdf474a7cae"
+    commit "85a4db88fdcf007e9c834eec43fb1cdfa913f065"
+    detail """
+        A timeout or a `signal` cancels its own command, a queued one too, and no \
+        longer ends the session. An op's `as` reaches the document.
+        """
+}

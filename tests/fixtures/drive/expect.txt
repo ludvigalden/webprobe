@@ -196,6 +196,8 @@ exec-host-digest                 mode=exec doc=flow class=light exit=0 run-json=
 exec-set-var-light             mode=exec doc=set-var class=light exit=0
 exec-set-var-full              mode=exec doc=set-var class=full exit=0
 exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
+# The one global flag may stand before the verb, and the run is a run.
+exec-runs-dir-first              mode=exec doc=set-param class=light exit=0 runs-dir-first args=--set,scale=large
 exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
 exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
 # A matrix axis from a host read: the cells are the file's values, three.
@@ -975,7 +977,7 @@ session-serve-light        mode=session doc=session-serve exit=0 events=hello,qu
 session-serve-outside     mode=session doc=session-serve-outside exit=2 skip-record statuses=invalid stdout=does not resolve to a directory under the document root
 session-provider-callback       mode=session doc=provider-callback exit=0 events=hello,ready,provider_call,step,result,summary statuses=pass provide={"word":"text=hi"}
 session-provider-timeout        mode=session doc=provider-callback-timeout exit=4 events=hello,ready,provider_call,result,summary statuses=infra
-session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol-error statuses=pass
+session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol-error statuses=pass stdout="line":3
 session-eof-release        mode=session doc=eof-release exit=130 events=hello,ready,summary stdout="end":"end-of-input" status-after=released
 session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 events=hello,ready,protocol-error
 # The init-declared wall-clock budget runs out under a running command:
@@ -1189,6 +1191,24 @@ exec-history-reload-abort-light  mode=exec doc=history-reload-abort exit=3 codes
 exec-history-reload-abort-full   mode=exec doc=history-reload-abort class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
 exec-history-after-refused-light mode=exec doc=history-after-refused exit=1 hops=1 stdout=guard/allow-hosts
 exec-history-after-refused-full  mode=exec doc=history-after-refused class=full exit=1 hops=1 stdout=guard/allow-hosts
+exec-press-enter-light           mode=exec doc=press-enter page=press-enter.html exit=0
+exec-press-enter-full            mode=exec doc=press-enter page=press-enter.html class=full exit=0
+exec-act-unlaid-full             mode=exec doc=act-unlaid page=act-place.html class=full exit=3 codes=hit-test-empty
+exec-act-unlaid-firefox          mode=exec doc=act-unlaid page=act-place.html class=full exit=3 codes=hit-test-empty args=--engine,firefox
+exec-act-unlaid-webkit           mode=exec doc=act-unlaid page=act-place.html class=full exit=3 codes=hit-test-empty args=--engine,webkit
+exec-check-below-light           mode=exec doc=check-below page=act-place.html exit=0
+exec-check-below-full            mode=exec doc=check-below page=act-place.html class=full exit=0
+exec-matrix-values-light         mode=exec doc=matrix-values exit=0 stdout={q="?a=b"}
+exec-check-operands-light        mode=exec doc=check-operands class=light exit=1 stdout=xx… stdout-lacks=xlate secret=oper-tok-81a2 args=--set,token=oper-tok-81a2 records=expect:22|FAIL|3,expect:23|FAIL|3,expect-ordered:25|FAIL|c~before~a~(items~2~and~3~of~3),expect-same-set:26|FAIL|only~in~the~first:~c;~only~in~the~second:~d,expect:28|FAIL|«secret:token»,expect:29|FAIL|(part~of~a~secret),expect:31|FAIL|(part~of~a~secret),expect:5|FAIL|«secret:people»,expect:6|FAIL|«secret:people»,expect:8|FAIL|(part~of~a~secret),expect:39|FAIL|(part~of~a~secret),expect:41|FAIL|(part~of~a~secret),expect:44|FAIL|«secret:people»,expect:45|FAIL|(part~of~a~secret),expect-all-matches:46|FAIL|(part~of~a~secret)~(match~1~of~3),expect-fields:47|FAIL|«secret:people»,each[1]/expect:51|FAIL|c,expect:56|ok
+exec-check-operands-full         mode=exec doc=check-operands class=full exit=1 stdout=xx… stdout-lacks=xlate secret=oper-tok-81a2 args=--set,token=oper-tok-81a2 records=expect:22|FAIL|3,expect:23|FAIL|3,expect-ordered:25|FAIL|c~before~a~(items~2~and~3~of~3),expect-same-set:26|FAIL|only~in~the~first:~c;~only~in~the~second:~d,expect:28|FAIL|«secret:token»,expect:29|FAIL|(part~of~a~secret),expect:31|FAIL|(part~of~a~secret),expect:5|FAIL|«secret:people»,expect:6|FAIL|«secret:people»,expect:8|FAIL|(part~of~a~secret),expect:39|FAIL|(part~of~a~secret),expect:41|FAIL|(part~of~a~secret),expect:44|FAIL|«secret:people»,expect:45|FAIL|(part~of~a~secret),expect-all-matches:46|FAIL|(part~of~a~secret)~(match~1~of~3),expect-fields:47|FAIL|«secret:people»,each[1]/expect:51|FAIL|c,expect:56|ok
+exec-secret-pattern              mode=exec doc=secret-pattern exit=3 codes=pattern-invalid stdout=(part secret=pin(4471
+exec-secret-pattern-if           mode=exec doc=secret-pattern-if exit=3 codes=pattern-invalid stdout=(part secret=pin(4471
+exec-secret-pattern-all          mode=exec doc=secret-pattern-all exit=3 codes=pattern-invalid stdout=(part secret=pin(4471
+exec-secret-pieces-light              mode=exec doc=secret-pieces class=light exit=3 codes=pattern-invalid stdout=(part secret=pin-4471,pin-5582,pin-7750,pin-8861,(ote-6693 stdout-lacks=redaction
+exec-secret-pieces-full               mode=exec doc=secret-pieces class=full exit=3 codes=pattern-invalid stdout=(part secret=pin-4471,pin-5582,pin-7750,pin-8861,(ote-6693 stdout-lacks=redaction
+exec-goto-blank-light            mode=exec doc=goto-blank class=light exit=0
+exec-goto-blank-full             mode=exec doc=goto-blank class=full exit=0
+exec-compare-whole-light         mode=exec doc=compare-whole exit=0
 exec-history-quick-light         mode=exec doc=history-quick exit=0 hops=1
 exec-history-quick-full          mode=exec doc=history-quick class=full exit=0 hops=1
 exec-history-reload-drop-light   mode=exec doc=history-reload-drop exit=3 codes=navigation-failed hops=1

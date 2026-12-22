@@ -11,7 +11,7 @@ use webprobe_lease::Class;
 use webprobe_plan::Capability;
 use webprobe_plan::{ElementKind, History, Locator, parse_locator};
 
-use crate::interact::{key_of, modifier_bits, quote, set_key_fields};
+use crate::interact::{SHIFT_BIT, key_of, modifier_bits, quote, set_key_fields};
 
 use crate::Error;
 use crate::launch::Driver;
@@ -111,6 +111,10 @@ pub enum PageError {
     StylePropUnknown(String, String),
     #[error("the point {0:.0},{1:.0} hits no element")]
     HitTestEmpty(f64, f64),
+    #[error(
+        "the element {0:?} matched is not laid out (display: none), so it has no point to act on"
+    )]
+    NotLaidOut(String),
     #[error("the screenshot failed: {0}")]
     ScreenshotFailed(String),
     #[error("the eval script threw: {0}")]
@@ -1288,13 +1292,15 @@ impl CdpPage {
     pub(crate) fn center(&mut self, target: &str) -> Result<(f64, f64), PageError> {
         let read = self.act_eval(
             target,
-            "const r=e.getBoundingClientRect();let x=r.x+r.width/2,y=r.y+r.height/2;\
+            "if(!e.getClientRects().length)return JSON.stringify({b:0});\
+             const r=e.getBoundingClientRect();let x=r.x+r.width/2,y=r.y+r.height/2;\
              let w=e.ownerDocument.defaultView;\
              while(w&&w!==w.parent&&w.frameElement){\
              const f=w.frameElement.getBoundingClientRect();x+=f.left;y+=f.top;w=w.parent;}\
              return JSON.stringify({x:x,y:y});",
         )?;
         self.resolved(target, &read)?;
+        laid_out(target, &read)?;
         let at = |key: &str| {
             read.get(key).and_then(Json::as_f64).ok_or_else(|| {
                 PageError::Backend(Error::Protocol(format!("the element box named no {key}")))
@@ -1302,6 +1308,16 @@ impl CdpPage {
         };
         Ok((at("x")?, at("y")?))
     }
+}
+
+/// Refuse an element the center script answered `b` for: it has no box,
+/// and the zeros its rectangle reads as are the page's own corner, where
+/// a pointer would act on whatever is there.
+pub(crate) fn laid_out(target: &str, read: &Json) -> Result<(), PageError> {
+    if read.get("b").is_some() {
+        return Err(PageError::NotLaidOut(target.to_owned()));
+    }
+    Ok(())
 }
 
 /// The per-item cell extractors of a list read, as one script
@@ -1714,7 +1730,12 @@ impl BrowserDriver for CdpPage {
         // renders as content, as lightpanda renders every one. Each
         // class therefore observes the landed document's status itself.
         if self.driver.class() == Class::Light {
-            self.fail_on_error_status()?;
+            // The blank page is no response and has no status. By the
+            // address asked for, never the one landed on: a navigation
+            // that failed may leave a blank page too.
+            if url != "about:blank" {
+                self.fail_on_error_status()?;
+            }
         } else {
             self.fail_on_document_status()?;
         }
@@ -2127,7 +2148,9 @@ impl BrowserDriver for CdpPage {
                 "modifiers": bits,
             });
             set_key_fields(&mut down, &key);
-            if let Some(text) = &key.text {
+            // Control, Alt and Meta make a shortcut of a key: it types
+            // nothing, as Shift alone still does.
+            if let Some(text) = key.text.as_ref().filter(|_| bits & !SHIFT_BIT == 0) {
                 down["text"] = json!(text);
             }
             page.call("Input.dispatchKeyEvent", down).map_err(backend)?;
@@ -2180,6 +2203,7 @@ impl BrowserDriver for CdpPage {
         if self.light() {
             self.click_node(target)?;
         } else {
+            self.scroll_into_view(target)?;
             let (x, y) = self.center(target)?;
             self.dispatch_click(x, y, Button::Left, 1, &[])?;
         }

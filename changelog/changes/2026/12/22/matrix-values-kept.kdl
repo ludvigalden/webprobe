@@ -1,0 +1,11 @@
+change matrix-values-kept {
+    summary "Keep a matrix run whose axis value holds `=` or repeats"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/report"
+    commit "d2d301c08219d09073e0e4acceb6ac2f4a2ab66e"
+    detail """
+        Such a run ended without a verdict. A value with special characters is quoted \
+        in a cell's id, and a repeated cell carries `#2`.
+        """
+}

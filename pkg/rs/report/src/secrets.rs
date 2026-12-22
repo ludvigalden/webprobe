@@ -338,7 +338,10 @@ impl Secrets {
     }
 
     fn push_forms(&mut self, name: &str, value: &str) {
-        for text in [value.to_owned(), url_encode(value), base64(value)] {
+        // A message that quotes a value escapes it.
+        let quoted = format!("{value:?}");
+        let escaped = quoted[1..quoted.len() - 1].to_owned();
+        for text in [value.to_owned(), url_encode(value), base64(value), escaped] {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
                     name: name.to_owned(),

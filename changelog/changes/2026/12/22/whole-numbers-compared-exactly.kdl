@@ -1,0 +1,12 @@
+change whole-numbers-compared-exactly {
+    summary "Compare whole numbers of any length exactly"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/vet" "tools/webprobe"
+    commit "dcbb2155a2a62c9810dba7186957d8c0f7a32094"
+    commit "4754c0d5f363e73caee0e8b7ed9acc24bed0df17"
+    detail """
+        Two ids past 2^53 no longer compare as equal, in checks and in the filter of a \
+        `json-path`.
+        """
+}

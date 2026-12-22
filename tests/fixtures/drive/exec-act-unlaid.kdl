@@ -1,0 +1,11 @@
+// An element that is not laid out has no point: a click on it is
+// refused, not dispatched at the page's corner.
+probe "exec-act-unlaid" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-place.html"
+        click "css=#hidden"
+        expect "1" eq 2 label="unreachable after the step's error"
+    }
+}

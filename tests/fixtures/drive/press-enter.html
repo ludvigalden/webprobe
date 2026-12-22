@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>press enter</title>
+<form action="press-enter.html"><input id="q" name="q" /></form>
+<textarea id="note"></textarea>
+<div id="log"></div>
+<script>
+    document.addEventListener("keydown", (event) => {
+        if (event.ctrlKey || event.altKey || event.metaKey) {
+            document.querySelector("#log").textContent += event.key;
+        }
+    });
+</script>

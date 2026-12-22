@@ -773,9 +773,10 @@ the shared browser cache, reports the override state for both classes,
 reports the per-install policy state — including the shipped
 client-certificate line, reported as `limited`:
 
-> `client-cert on class full refuses with policy-write-refused; policy
-realization awaits the ladder decision on how a per-run policy
-becomes visible to the browser`
+> `client-cert on class full realizes a per-run policy as root: the
+browser enters a private mount namespace and reads the per-run policy
+over the install's recorded path; a caller that is not root refuses
+with policy-write-refused`
 
 — and names the ledger `run` would use (without creating it) and the
 runs-root size against its soft ceiling. `--launch` adds a leased

@@ -1,0 +1,12 @@
+// The blank page is no response: it has no status to read, and going
+// there is no failure.
+probe "exec-goto-blank" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        goto "about:blank"
+        eval "location.href" as=at reason="where the page is"
+        expect "${at}" eq "about:blank"
+    }
+}

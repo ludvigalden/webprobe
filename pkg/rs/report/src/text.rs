@@ -85,11 +85,11 @@ fn step_line(step: &crate::outcome::Step) -> String {
     if let Some(code) = step.code() {
         segments.push(code.spelling().to_owned());
     }
-    match (&detail.observed, &detail.expected) {
+    match (step.observed_shown(), &detail.expected) {
         (Some(observed), Some(expected)) => {
-            segments.push(format!("{observed} {} {}", expected.op, expected.value));
+            segments.push(format!("{observed} {} {}", expected.op, expected.shown()));
         }
-        (Some(observed), None) => segments.push(observed.clone()),
+        (Some(observed), None) => segments.push(observed.into_owned()),
         (None, _) => {}
     }
     let elisions = step.elisions();

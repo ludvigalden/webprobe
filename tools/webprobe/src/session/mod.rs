@@ -796,7 +796,7 @@ fn run_session(
                 }
                 let status = match *command {
                     In::Init { .. } => {
-                        abort = Abort::Protocol("init arrives twice".to_owned());
+                        abort = Abort::Protocol("init arrives twice".to_owned(), 0);
                         end = "protocol-error";
                         break;
                     }
@@ -837,13 +837,13 @@ fn run_session(
                 end = "idle-timeout";
                 break;
             }
-            Ok(Msg::Violation { reason, .. }) => {
-                abort = Abort::Protocol(reason);
+            Ok(Msg::Violation { reason, line }) => {
+                abort = Abort::Protocol(reason, line);
                 end = "protocol-error";
                 break;
             }
-            Ok(Msg::Overflow { .. }) => {
-                abort = Abort::InputTooLarge;
+            Ok(Msg::Overflow { line }) => {
+                abort = Abort::InputTooLarge(line);
                 end = "input-too-large";
                 break;
             }
@@ -875,21 +875,21 @@ fn finish(
     let shared = runner.shared;
     let class_word = runner.class_word;
     let vault = interrupt::lock(shared).secrets.clone();
-    if let Abort::Protocol(reason) = &abort {
+    if let Abort::Protocol(reason, line) = &abort {
         let _ = runner.wire.event(
             "protocol-error",
             None,
-            json!({ "reason": reason, "line": 0 }),
+            json!({ "reason": reason, "line": line }),
             &vault,
         );
     }
-    if matches!(abort, Abort::InputTooLarge) {
+    if let Abort::InputTooLarge(line) = &abort {
         let _ = runner.wire.event(
             "protocol-error",
             None,
             json!({
                 "reason": "input-too-large: a line exceeded the cap",
-                "line": 0,
+                "line": line,
                 "code": "input-too-large"
             }),
             &vault,
@@ -1146,9 +1146,7 @@ fn attach(
     let (driver, sampler) = crate::launch::attached(endpoint, shared)?;
     let observed = crate::launch::launch_observed(&driver, Class::Full);
     crate::run::record_launch(shared, observed)?;
-    interrupt::lock(shared)
-        .limits
-        .push(webprobe_report::Limitation::AttachedBrowser);
+    crate::launch::declare_limits(shared, &driver);
     let mut page = CdpPage::new(driver);
     page.enable_shared_profile();
     Ok((page, sampler))
@@ -1170,6 +1168,7 @@ fn launch_within(
     let (driver, sampler) = crate::launch::started(resolved, shared, cfg)?;
     let observed = crate::launch::launch_observed(&driver, resolved.class);
     crate::run::record_launch(shared, observed)?;
+    crate::launch::declare_limits(shared, &driver);
     Ok((CdpPage::new(driver), sampler))
 }
 

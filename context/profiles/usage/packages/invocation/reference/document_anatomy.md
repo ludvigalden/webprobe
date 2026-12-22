@@ -327,9 +327,9 @@ the bypass as above).
 
 ```kdl
 probe "through-proxy" {
-    param proxy_login secret=#true
+    param proxy-login secret=#true
     context {
-        proxy "http://egress.example:3128" bypass="*.internal.example" credentials="${proxy_login}"
+        proxy "http://egress.example:3128" bypass="*.internal.example" credentials="${proxy-login}"
         page { goto "https://target.example/" }
     }
 }
@@ -547,9 +547,19 @@ another is not the party it named — a document that means the `https`
 address names it. A step down is another origin for the same reason and
 the further one that it would put what follows in the open.
 
+On the full class `click`, `check`, `uncheck`, `hover` and `tap` act at
+the middle of the element, scrolled into view first. An element that is
+not laid out (`display: none`) has no such point, and the step ends as
+`hit-test-empty`. What lies there receives the pointer: where another
+element covers the target, the cover does, and the step does not say so.
+
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
-focuses the target once, before the first key. A multi-key `press`
+focuses the target once, before the first key. `Enter` breaks a line in
+a textarea and submits a form from its field, as a keyboard's does. A key
+under `Control`, `Alt` or `Meta` types nothing: the page hears the
+shortcut, and the full class also performs the editing ones it knows
+(`Control+a`), which light does not. A multi-key `press`
 reports one record per key, addressed `…/key[i]` under the step and
 observing `pressed <key> (i/n)`, so a failure names the exact
 keystroke: the keys before it stay `ok` and the keys after it record
@@ -664,7 +674,12 @@ One comparison form serves `expect`, `if`, `until` and `retry-until`:
 `<actual> <op> <expected>`, with the scalar operators `eq`, `ne`, `lt`,
 `le`, `gt`, `ge`, `approx` (with `tol=`), `contains`, `not-contains`,
 `starts-with`, `ends-with`, `matches` and `not-matches`, and the two
-list modes `count-eq` and `contains-any`. A list-typed actual — a
+list modes `count-eq` and `contains-any`. `eq` and `ne` compare two
+numbers as numbers (`1.0` is `1`, `007` is `7`), whole ones digit by
+digit whatever their length (a number in a JSON read past 64 bits is
+rounded before that: carry such an id as a string), and any other pair as text; `matches
+"^007$"` tells the spelling. `lt`, `le`, `gt`, `ge` and `approx` take
+numbers alone. A list-typed actual — a
 captured or file-sourced list — compares only under the list modes:
 `count-eq` holds when the list's length equals its expected operand,
 one nonnegative integer, and `contains-any` holds when at least one
@@ -810,6 +825,18 @@ since each match is a scalar, and `tol=` beside any other operator than
 `approx` is `tol-without-approx`. `text` and `pattern` are scalars: a
 list-typed reference is an error.
 
+A check that fails records what it saw and what it wanted, `observed` and
+`expected`; one past 1024 bytes shows its first 512 and its length. An
+operand read through a secret name (a `let`, a loop item, an `include`
+input or export bound from one counts) shows as `«secret:<name>»`, or as
+`(part of a secret)` where only some of it is.
+
+A field read by its path (`${login.pin}`) is redacted from there on
+wherever it appears, as the secret is. A list or record read out of a
+secret, a loop item and a copy under another name are withheld where a
+check, a `let` or a `set` would show them, and not elsewhere: do not put
+one in a label or an address, or bind it with `secret=#true` first.
+
 ## Locators
 
 | Form                                   | Matches                                                    |
@@ -953,7 +980,11 @@ whose fields address (`each "${m.json.icons}" as=icon` reads
 each a record of `key` and `value` (a nested value is its JSON text).
 
 A `matrix` is a cross product of axes (`axis width 320 768 1280`), each
-binding its name in every cell. The cells are fanned out and counted
+binding its name in every cell. A cell is named by its values,
+`matrix{width=320}`; a value that is empty or holds a space, a quote or
+one of `,={}` is quoted there (`matrix{q="?a=b"}`), and the same values
+again, in another matrix or the next round of a loop, count on
+(`matrix{width=320}#2`), in the step paths too. The cells are fanned out and counted
 before the lease, so an axis writes literal values; a `${…}` among them
 is refused (`axis-not-literal`). An axis may instead take its values
 from a host read vet performs: `axis id from="${routes.ids}"`, where

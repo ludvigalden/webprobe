@@ -197,11 +197,13 @@ fn filter(after: &str) -> Result<(Step, &str), String> {
     ))
 }
 
-/// Whether two json values are equal, numbers by value.
+/// Whether two json values are equal, numbers by value: two whole ones
+/// exactly, since past 2^53 a float would hold two ids as one.
 fn same(left: &serde_json::Value, right: &serde_json::Value) -> bool {
     match (left, right) {
         (serde_json::Value::Number(a), serde_json::Value::Number(b)) => {
-            a == b || a.as_f64().is_some_and(|a| Some(a) == b.as_f64())
+            a == b
+                || ((a.is_f64() || b.is_f64()) && a.as_f64().is_some_and(|a| Some(a) == b.as_f64()))
         }
         _ => left == right,
     }

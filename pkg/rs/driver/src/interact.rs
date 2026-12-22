@@ -120,7 +120,12 @@ pub(crate) fn key_of(chord: &str) -> Result<Key, PageError> {
         text: None,
     };
     let key = match word {
-        "Enter" => Some(named("Enter", "Enter", 13)),
+        // The text a keyboard's Enter carries: without it no line breaks
+        // and no form is submitted.
+        "Enter" => Some(Key {
+            text: Some("\r".to_owned()),
+            ..named("Enter", "Enter", 13)
+        }),
         "Tab" => Some(named("Tab", "Tab", 9)),
         "Escape" => Some(named("Escape", "Escape", 27)),
         "Backspace" => Some(named("Backspace", "Backspace", 8)),
@@ -196,6 +201,9 @@ pub(crate) fn set_key_fields(event: &mut Json, key: &Key) {
     }
 }
 
+/// The bit of Shift, the one modifier under which a key still types.
+pub(crate) const SHIFT_BIT: i64 = 8;
+
 /// The CDP modifier bits the chord prefixes name.
 fn chord_bits(chord: &str) -> Result<i64, PageError> {
     let parts: Vec<&str> = chord.split('+').collect();
@@ -205,7 +213,7 @@ fn chord_bits(chord: &str) -> Result<i64, PageError> {
             "Alt" => 1,
             "Control" => 2,
             "Meta" => 4,
-            "Shift" => 8,
+            "Shift" => SHIFT_BIT,
             other => return Err(PageError::KeyUnknown(other.to_owned())),
         };
     }

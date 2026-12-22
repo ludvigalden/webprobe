@@ -145,7 +145,7 @@ fn summary_value(record: &VerdictRecord, retained: &[Event]) -> crate::event::Va
                     ),
                     (
                         "observed".to_owned(),
-                        Value::opt_str(detail.observed.as_deref()),
+                        Value::opt_str(step.observed_shown().as_deref()),
                     ),
                     (
                         "expected".to_owned(),
@@ -185,7 +185,7 @@ fn expected_value(expected: &Expected) -> crate::event::Value {
 
     Value::Map(vec![
         ("op".to_owned(), Value::str(expected.op.clone())),
-        ("value".to_owned(), Value::str(expected.value.clone())),
+        ("value".to_owned(), Value::str(expected.shown())),
         ("tol".to_owned(), Value::opt_str(expected.tol.as_deref())),
     ])
 }
@@ -232,11 +232,11 @@ fn step_line(step: &crate::outcome::Step) -> String {
     if let Some(code) = step.code() {
         segments.push(code.spelling().to_owned());
     }
-    match (&detail.observed, &detail.expected) {
+    match (step.observed_shown(), &detail.expected) {
         (Some(observed), Some(expected)) => {
-            segments.push(format!("{observed} {} {}", expected.op, expected.value));
+            segments.push(format!("{observed} {} {}", expected.op, expected.shown()));
         }
-        (Some(observed), None) => segments.push(observed.clone()),
+        (Some(observed), None) => segments.push(observed.into_owned()),
         (None, _) => {}
     }
     for artifact in &detail.artifacts {

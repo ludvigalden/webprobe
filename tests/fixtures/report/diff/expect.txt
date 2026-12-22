@@ -15,6 +15,10 @@ operand-deltas          1    -     a=same.outcome b=changed.outcome stdout="delt
 exit-and-count-deltas   1    -     a=same.outcome b=changed.outcome stdout="exit 0 pass → 1 fail"
 missing-step            1    -     a=same.outcome b=apart.outcome stdout="missing page:main/3"
 extra-step              1    -     a=same.outcome b=apart.outcome stdout="extra page:main/4"
+# A path one run records more often than the other: what is over is
+# extra or missing.
+repeated-path-extra     1    -     a=same.outcome b=repeated-path.outcome stdout="extra page:main/3"
+repeated-path-missing   1    -     a=repeated-path.outcome b=same.outcome stdout="missing page:main/3"
 elision-delta           1    -     a=same.outcome b=elided.outcome stdout="elisions duration-waits 0 → 1"
 malformed-result        2    -     a=same.outcome b=changed.outcome corrupt=result stdout="malformed JSON"
 absent-run-record       2    -     a=same.outcome b=changed.outcome absent=run.json stdout="run.json"

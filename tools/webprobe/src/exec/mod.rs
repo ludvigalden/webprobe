@@ -591,7 +591,8 @@ impl Scalar {
 
     fn numeric(&self) -> Option<f64> {
         match self {
-            Scalar::Str(text) => text.parse().ok(),
+            // `nan` and `infinity` are words of a page, not its numbers.
+            Scalar::Str(text) => number_of(text),
             Scalar::Bool(flag) => Some(f64::from(*flag as u8)),
             Scalar::Null => None,
         }
@@ -841,6 +842,7 @@ pub(crate) fn execute(
         events: Vec::new(),
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
+        pieces: BTreeSet::new(),
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1024,6 +1026,7 @@ pub(crate) fn execute_segment(
         events: Vec::new(),
         scopes: vec![seeded],
         secret_names,
+        pieces: BTreeSet::new(),
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1148,6 +1151,11 @@ struct Interp<'a, 'p> {
     scopes: Vec<BTreeMap<String, Val>>,
     /// The names bound secret, whatever marked them so.
     secret_names: BTreeSet<String>,
+    /// The names bound from a secret, a field or an item of it or a copy
+    /// under another name; a fragment's export by its `export.name`. What
+    /// a step shows of one is withheld. A piece is no form of its own:
+    /// `admin` out of a secret record is an ordinary word elsewhere.
+    pieces: BTreeSet<String>,
     /// The accumulations `list … append-to=` builds, by name.
     appends: BTreeMap<String, Appending>,
     vault: SecretVault,
@@ -5644,7 +5652,13 @@ impl Interp<'_, '_> {
                 default,
                 ..
             } => match self.operand_or_default(value, default.as_ref()) {
-                Ok(value) => {
+                Ok(read) => {
+                    let piece = self.names_secret(value)
+                        || default
+                            .as_ref()
+                            .is_some_and(|value| self.names_secret(value));
+                    self.mark_piece(name, piece);
+                    let value = read;
                     if *persist {
                         // A `set` binds at the walk's top level, past any
                         // context frame, and is the one binding a
@@ -5662,7 +5676,7 @@ impl Interp<'_, '_> {
                             frame.insert(name.clone(), value);
                         }
                         self.persisted.insert(name.clone());
-                        detail.observed = Some(rendered);
+                        detail.observed = Some(self.shown_bound(name, rendered));
                         detail.capture =
                             Some(Capture::new(name.clone(), info.name.clone(), *secret));
                         detail.duration_ms = Some(elapsed_ms(started));
@@ -5758,7 +5772,7 @@ impl Interp<'_, '_> {
                     return self.short_secret(detail, &info, started, why);
                 }
                 let rendered = value.render();
-                detail.observed = Some(rendered.clone());
+                detail.observed = Some(self.shown_bound(&name, rendered));
                 detail.capture = Some(Capture::new(
                     name.clone(),
                     info.name.clone(),
@@ -5936,6 +5950,8 @@ impl Interp<'_, '_> {
         let mut flow = Flow::Next;
         let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
+        // An item of a secret list is as secret as the list.
+        let marked = self.names_secret(list) && self.pieces.insert(item.clone());
         for (at, row) in rows.into_iter().take(taken).enumerate() {
             self.bind_loop(item, index, at, Val::Row(row));
             self.flow_note(format!(
@@ -5953,12 +5969,18 @@ impl Interp<'_, '_> {
                 }
                 Err(failure) => {
                     self.scopes.pop();
+                    if marked {
+                        self.pieces.remove(item);
+                    }
                     self.drop_appends(&appending);
                     return Err(failure);
                 }
             }
         }
         self.scopes.pop();
+        if marked {
+            self.pieces.remove(item);
+        }
         self.settle_appends(&appending, &flow)?;
         Ok(flow)
     }
@@ -6077,8 +6099,9 @@ impl Interp<'_, '_> {
                     .add_cell(Cell::new(coords).skipped(SkipReason::Bail));
                 continue;
             }
-            let id = Cell::new(coords.clone()).id();
             let index = self.report.add_cell(Cell::new(coords.clone()));
+            // As the summary names it, so a repeated cell's steps are its own.
+            let id = self.report.cells()[index].id();
             self.cell = Some(index);
             self.scopes.push(BTreeMap::new());
             for (name, value) in &coords {
@@ -6182,10 +6205,16 @@ impl Interp<'_, '_> {
         // A fragment is a scope of its own: the accumulations of the
         // caller are not its, and a name it accumulates is its own.
         let caller_appends = std::mem::take(&mut self.appends);
+        let caller_secrets = self.secret_names.clone();
+        let caller_pieces = self.pieces.clone();
         let mut seeded = true;
         for (name, value) in inputs {
             match self.operand(value) {
-                Ok(value) => self.bind(name, value, None),
+                Ok(read) => {
+                    let piece = self.names_secret(value);
+                    self.mark_piece(name, piece);
+                    self.bind(name, read, None);
+                }
                 Err(why) => {
                     let detail = self.detail(&info);
                     if let Err(failure) = self.error_flow(detail, &info, Code::UnsetVariable, why) {
@@ -6206,7 +6235,26 @@ impl Interp<'_, '_> {
         };
         let frame = self.scopes.pop().unwrap_or_default();
         self.appends = caller_appends;
+        // The fragment's names end with it, but one a `set` bound.
+        let exported: Vec<String> = frame
+            .keys()
+            .filter(|name| self.secret_names.contains(*name))
+            .chain(self.pieces.iter().filter(|piece| {
+                // A piece may be an export of a fragment included there.
+                let name = piece
+                    .split_once('.')
+                    .map_or(piece.as_str(), |(name, _)| name);
+                frame.contains_key(name)
+            }))
+            .cloned()
+            .collect();
+        self.secret_names
+            .retain(|name| caller_secrets.contains(name) || self.persisted.contains(name));
+        self.pieces.retain(|name| self.persisted.contains(name));
+        self.pieces.extend(caller_pieces);
         if let Some(export) = export {
+            self.pieces
+                .extend(exported.iter().map(|name| format!("{export}.{name}")));
             self.bind(export, Val::Namespace(frame), None);
         }
         self.flow_note(format!("include exit: {fragment} (line {})", site.line));
@@ -6225,12 +6273,30 @@ impl Interp<'_, '_> {
                 ..
             } => {
                 let started = Instant::now();
-                let operands = self.operands(actual, expected);
-                let held = match operands {
-                    Err(why) => Err((Code::UnsetVariable, why)),
-                    Ok((left, right)) => compare_vals(&left, *op, &right, tol.as_deref()),
-                };
-                self.check_record(&info, started, Check::Expect, held)
+                let mut detail = self.detail(&info);
+                let held = self
+                    .operands(actual, expected)
+                    .map_err(|why| (Code::UnsetVariable, why))
+                    .and_then(|(left, right)| {
+                        let held = compare_vals(&left, *op, &right, tol.as_deref())
+                            .map_err(|error| self.told(expected, error))?;
+                        if !held {
+                            // `count-eq` judges the length, so that is
+                            // what it saw.
+                            let seen = match (&left, op) {
+                                (Val::List(rows), Op::CountEq) => rows.len().to_string(),
+                                _ => left.render(),
+                            };
+                            detail.observed = Some(self.shown(&[actual], seen));
+                        }
+                        detail.expected = Some(Expected::new(
+                            op_spelling(*op),
+                            self.shown(&[expected], right.render()),
+                            tol.clone(),
+                        ));
+                        Ok(held)
+                    });
+                self.check_record(&info, detail, started, Check::Expect, held)
             }
             Step::ExpectAllMatches {
                 text,
@@ -6254,6 +6320,7 @@ impl Interp<'_, '_> {
                         };
                         detail.observed = match (&found.violating, found.total) {
                             (Some((value, at)), total) => {
+                                let value = self.shown(&[text], value.clone());
                                 Some(format!("{value} (match {} of {total})", at + 1))
                             }
                             (None, 0) if !*allow_empty => {
@@ -6264,7 +6331,7 @@ impl Interp<'_, '_> {
                         if let Ok(Val::Scalar(want)) = self.operand(expected) {
                             detail.expected = Some(Expected::new(
                                 op_spelling(*op),
-                                want.render(),
+                                self.shown(&[expected], want.render()),
                                 tol.as_deref().map(str::to_owned),
                             ));
                         }
@@ -6352,11 +6419,11 @@ impl Interp<'_, '_> {
                                 Status::Fail
                             };
                             let mut detail = detail;
-                            detail.observed = violating;
+                            detail.observed = violating.map(|value| self.shown(&[actual], value));
                             if let Ok(expected) = self.scalar(&row.expected) {
                                 detail.expected = Some(Expected::new(
                                     op_spelling(row.op),
-                                    expected.render(),
+                                    self.shown(&[&row.expected], expected.render()),
                                     row.tol.as_deref().map(str::to_owned),
                                 ));
                             }
@@ -6378,7 +6445,7 @@ impl Interp<'_, '_> {
                 ..
             } => {
                 let started = Instant::now();
-                let detail = self.detail(&info);
+                let mut detail = self.detail(&info);
                 let held = match self.operand(list) {
                     Err(why) => Err(why),
                     Ok(Val::Scalar(_)) => {
@@ -6394,7 +6461,20 @@ impl Interp<'_, '_> {
                                 None => Ok(row.render()),
                             })
                             .collect();
-                        items.map(|items| ordering(&items, *asc, *strict))
+                        items.map(|items| {
+                            let broken = disorder(&items, *asc, *strict);
+                            if let Some(at) = broken {
+                                detail.observed = Some(format!(
+                                    "{} before {} (items {} and {} of {})",
+                                    self.shown(&[list], items[at].clone()),
+                                    self.shown(&[list], items[at + 1].clone()),
+                                    at + 1,
+                                    at + 2,
+                                    items.len()
+                                ));
+                            }
+                            broken.is_none()
+                        })
                     }
                     Ok(_) => Err("the list operand of `expect-ordered` is not a list".to_owned()),
                 };
@@ -6415,15 +6495,32 @@ impl Interp<'_, '_> {
                 actual, expected, ..
             } => {
                 let started = Instant::now();
-                let detail = self.detail(&info);
+                let mut detail = self.detail(&info);
                 let sets = (self.operand(actual), self.operand(expected));
                 let held = match sets {
-                    (Ok(Val::List(actual)), Ok(Val::List(expected))) => {
-                        let mut actual: Vec<String> = actual.iter().map(Row::render).collect();
-                        let mut expected: Vec<String> = expected.iter().map(Row::render).collect();
-                        actual.sort();
-                        expected.sort();
-                        Ok(actual == expected)
+                    (Ok(Val::List(left)), Ok(Val::List(right))) => {
+                        let left: Vec<String> = left.iter().map(Row::render).collect();
+                        let right: Vec<String> = right.iter().map(Row::render).collect();
+                        let (extra, missing) = (unmatched(&left, &right), unmatched(&right, &left));
+                        let held = extra.is_empty() && missing.is_empty();
+                        if !held {
+                            let of = |operand: &KdlValue, items: &[&String]| match items {
+                                [] => "nothing".to_owned(),
+                                items => {
+                                    let items: Vec<String> = items
+                                        .iter()
+                                        .map(|item| self.shown(&[operand], (*item).clone()))
+                                        .collect();
+                                    self.shown(&[], items.join(", "))
+                                }
+                            };
+                            detail.observed = Some(format!(
+                                "only in the first: {}; only in the second: {}",
+                                of(actual, &extra),
+                                of(expected, &missing)
+                            ));
+                        }
+                        Ok(held)
                     }
                     _ => Err("`expect-same-set` compares two captured lists".to_owned()),
                 };
@@ -6466,16 +6563,16 @@ impl Interp<'_, '_> {
             Err(why) => Err((Code::UnsetVariable, why)),
         };
         let text = scalar(text, "text")?.render();
+        let (pattern_operand, expected_operand) = (pattern, expected);
         let pattern = scalar(pattern, "pattern")?.render();
         let expected = scalar(expected, "expected operand")?;
         let regex = regex::Regex::new(&pattern)
-            .map_err(|error| (Code::PatternInvalid, pattern_failure(&pattern, &error)))?;
+            .map_err(|error| (Code::PatternInvalid, pattern_failure(&pattern, &error)))
+            .map_err(|error| self.told(pattern_operand, error))?;
         let group = group.unwrap_or(0) as usize;
         if group >= regex.captures_len() {
-            return Err((
-                Code::PatternInvalid,
-                format!("the pattern {pattern:?} has no capture group {group}"),
-            ));
+            let why = format!("the pattern {pattern:?} has no capture group {group}");
+            return Err(self.told(pattern_operand, (Code::PatternInvalid, why)));
         }
         let mut total = 0;
         let mut violating = None;
@@ -6483,7 +6580,7 @@ impl Interp<'_, '_> {
             let value = captures.get(group).map(|found| found.as_str());
             let held = match value {
                 Some(value) => compare(&Scalar::Str(value.to_owned()), op, &expected, tol)
-                    .map_err(|why| (comparison_code(&why), why))?,
+                    .map_err(|why| self.told(expected_operand, (comparison_code(&why), why)))?,
                 None => false,
             };
             if !held && violating.is_none() {
@@ -6501,20 +6598,18 @@ impl Interp<'_, '_> {
     fn check_record(
         &mut self,
         info: &Info,
+        detail: Detail,
         started: Instant,
         check: Check,
         held: Result<bool, (Code, String)>,
     ) -> Result<Flow, Failure> {
         match held {
-            Err((code, why)) => {
-                let detail = self.detail(info);
-                self.error_flow(detail, info, code, why)
-            }
+            Err((code, why)) => self.error_flow(detail, info, code, why),
             Ok(held) => {
                 let status = if held { Status::Ok } else { Status::Fail };
                 self.record(
                     Record::new(status, Some(check))
-                        .with_detail(self.detail(info))
+                        .with_detail(detail)
                         .with_duration(elapsed_ms(started)),
                 );
                 Ok(Flow::Next)
@@ -6522,11 +6617,105 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// What a check's record shows of `text`, a value read from
+    /// `operands`, redacted. A piece of a secret, a field of its record
+    /// or an item of its list, is no form redaction knows: a text read
+    /// through a secret name is withheld unless it is a form whole. The
+    /// record keeps the text uncut, so a secret bound later is still
+    /// found in it; the encodings cut it.
+    fn shown(&self, operands: &[&KdlValue], text: String) -> String {
+        const WITHHELD: &str = "(part of a secret)";
+        /// Below this a match inside a secret is chance: a count of 3
+        /// is no part of a token that holds a 3.
+        const PIECE_MIN: usize = 4;
+        let named = operands.iter().any(|operand| self.names_secret(operand));
+        let mut text = text;
+        let piece = if named {
+            !self.vault.is_form(&text)
+        } else {
+            text.len() >= PIECE_MIN
+                && !self.vault.found_in_text(&text)
+                && self.vault.overlaps(&text)
+        };
+        if piece {
+            return WITHHELD.to_owned();
+        }
+        if self.vault.redact(&mut text).is_err() {
+            return WITHHELD.to_owned();
+        }
+        text
+    }
+
+    /// What a check that could not judge says: its message can quote the
+    /// `expected` operand, which is withheld where that is a secret's.
+    fn told(&self, expected: &KdlValue, (code, why): (Code, String)) -> (Code, String) {
+        let withheld = match code {
+            _ if !self.names_secret(expected) => return (code, why),
+            Code::PatternInvalid => {
+                "the pattern (part of a secret) does not compile, or lacks the capture group"
+            }
+            Code::CountExpectedInvalid => {
+                "`count-eq` counts against one nonnegative integer, not (part of a secret)"
+            }
+            _ => return (code, why),
+        };
+        (code, withheld.to_owned())
+    }
+
+    /// Whether `name.path` reads an export of a fragment that holds a
+    /// piece of a secret, or all of its exports with one among them.
+    fn exports_piece(&self, name: &str, path: &str) -> bool {
+        let path = named_segments(path);
+        self.pieces.iter().any(|piece| {
+            piece
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|export| export.split('.').zip(&path).all(|(a, b)| a == *b))
+        })
+    }
+
+    /// What the step that binds `name` shows of its value.
+    fn shown_bound(&self, name: &str, text: String) -> String {
+        if self.pieces.contains(name) && !self.vault.is_form(&text) {
+            return "(part of a secret)".to_owned();
+        }
+        text
+    }
+
+    /// Mark or unmark `name` as bound from a secret: it is what it was
+    /// last bound from.
+    fn mark_piece(&mut self, name: &str, piece: bool) {
+        if piece {
+            self.pieces.insert(name.to_owned());
+        } else {
+            self.pieces.remove(name);
+        }
+    }
+
+    /// Whether `operand` references a name bound secret.
+    fn names_secret(&self, operand: &KdlValue) -> bool {
+        let KdlValue::String(text) = operand else {
+            return false;
+        };
+        let mut at = 0;
+        while let Some(reference) = next_reference(text, at) {
+            if self.secret_names.contains(reference.name)
+                || self.pieces.contains(reference.name)
+                || self.exports_piece(reference.name, reference.path)
+            {
+                return true;
+            }
+            at = reference.close;
+        }
+        false
+    }
+
     /// One `if` or `until` comparison, over the same operand and
     /// operator semantics a check uses.
     fn judge(&self, cond: &Cond) -> Result<bool, (Code, String)> {
         match (self.operand(&cond.actual), self.operand(&cond.expected)) {
-            (Ok(left), Ok(right)) => compare_vals(&left, cond.op, &right, cond.tol.as_deref()),
+            (Ok(left), Ok(right)) => compare_vals(&left, cond.op, &right, cond.tol.as_deref())
+                .map_err(|error| self.told(&cond.expected, error)),
             (Err(why), _) | (_, Err(why)) => Err((Code::UnsetVariable, why)),
         }
     }
@@ -6810,7 +6999,8 @@ impl Interp<'_, '_> {
         // `set` bound outlives it.
         for name in &self.persisted {
             if let Some(value) = frame.get(name) {
-                let secret = self.secret_names.contains(name);
+                // A piece is as secret to the commands that follow.
+                let secret = self.secret_names.contains(name) || self.pieces.contains(name);
                 scope.bindings.insert(name.clone(), (value.clone(), secret));
             }
         }
@@ -7932,7 +8122,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::FieldAbsent(_, _) => Code::FieldAbsent,
         PageError::ValueAbsent(_) => Code::ValueAbsent,
         PageError::StylePropUnknown(_, _) => Code::StylePropUnknown,
-        PageError::HitTestEmpty(_, _) => Code::HitTestEmpty,
+        PageError::HitTestEmpty(_, _) | PageError::NotLaidOut(_) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
         PageError::EvalFailed(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {
@@ -8011,6 +8201,28 @@ fn whole_reference(text: &str) -> Option<&str> {
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
     };
     valid(body).then_some(body)
+}
+
+/// The field names a path spells, `.name` and `["name"]` alike, up to
+/// the first index or the first name only the run knows.
+fn named_segments(path: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = path;
+    while !rest.is_empty() {
+        let (name, next) = if let Some(after) = rest.strip_prefix('.') {
+            after.split_at(after.find(['.', '[']).unwrap_or(after.len()))
+        } else if let Some(quoted) = rest.strip_prefix('[').and_then(webprobe_plan::quoted_field) {
+            quoted
+        } else {
+            break;
+        };
+        if name.contains("${") {
+            break;
+        }
+        names.push(name);
+        rest = next;
+    }
+    names
 }
 
 /// The path after a reference's head name: empty for a whole one.
@@ -8159,8 +8371,29 @@ fn compare_vals(
 
 /// One comparison, numeric when both operands parse as numbers.
 fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Result<bool, String> {
+    // Two whole numbers are compared digit by digit: past 2^53 a float
+    // holds several of them as one, and an id is often that long.
+    let whole = match (actual, expected) {
+        (Scalar::Str(left), Scalar::Str(right)) => whole_order(left, right),
+        _ => None,
+    };
+    if let Some(order) = whole {
+        match op {
+            Op::Eq => return Ok(order.is_eq()),
+            Op::Ne => return Ok(order.is_ne()),
+            Op::Lt => return Ok(order.is_lt()),
+            Op::Le => return Ok(order.is_le()),
+            Op::Gt => return Ok(order.is_gt()),
+            Op::Ge => return Ok(order.is_ge()),
+            _ => {}
+        }
+    }
     let numeric = |spelling: &str| -> Result<(f64, f64), String> {
         match (actual.numeric(), expected.numeric()) {
+            // Past what a float holds two exponents are one infinity.
+            (Some(left), Some(right)) if left.is_infinite() && left == right => Err(format!(
+                "`{spelling}` cannot tell two numbers this large apart"
+            )),
             (Some(left), Some(right)) => Ok((left, right)),
             _ => Err(format!("`{spelling}` compares two numbers")),
         }
@@ -8210,6 +8443,38 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
         Op::ContainsAny => {
             return Err("`contains-any` judges a list-typed actual operand".to_owned());
         }
+    })
+}
+
+/// The number `text` spells; `inf` and `nan` are words. One past what a
+/// float holds is infinite, which orders it right beside any other.
+fn number_of(text: &str) -> Option<f64> {
+    text.parse()
+        .ok()
+        .filter(|_| text.bytes().any(|byte| byte.is_ascii_digit()))
+}
+
+/// The order of two whole numbers of any length, or `None` when either
+/// text is another thing.
+fn whole_order(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    let digits = |text: &str| -> Option<(bool, String)> {
+        let (minus, digits) = match text.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, text.strip_prefix('+').unwrap_or(text)),
+        };
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let digits = digits.trim_start_matches('0').to_owned();
+        Some((minus && !digits.is_empty(), digits))
+    };
+    let ((left_minus, left), (right_minus, right)) = (digits(left)?, digits(right)?);
+    let size = left.len().cmp(&right.len()).then_with(|| left.cmp(&right));
+    Some(match (left_minus, right_minus) {
+        (false, false) => size,
+        (true, true) => size.reverse(),
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
     })
 }
 
@@ -8306,36 +8571,56 @@ fn literal(value: &KdlValue) -> String {
     }
 }
 
-/// Whether the items hold their order, numeric when every item is one.
-fn ordering(items: &[String], asc: bool, strict: bool) -> bool {
+/// The items of `of` that `other` has no counterpart for, each item
+/// counted as often as it is there.
+fn unmatched<'a>(of: &'a [String], other: &[String]) -> Vec<&'a String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in other {
+        *counts.entry(item).or_default() += 1;
+    }
+    of.iter()
+        .filter(|item| match counts.get_mut(item.as_str()) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect()
+}
+
+/// Where the items first break their order, numeric when every item is a
+/// number: the index of the pair's first.
+fn disorder(items: &[String], asc: bool, strict: bool) -> Option<usize> {
     enum Key<'a> {
-        Num(f64),
+        Num(f64, &'a str),
         Text(&'a str),
     }
     let keys: Vec<Key> = items
         .iter()
-        .map(|item| match item.parse::<f64>() {
-            Ok(number) => Key::Num(number),
-            Err(_) => Key::Text(item),
+        .map(|item| match number_of(item) {
+            Some(number) => Key::Num(number, item),
+            None => Key::Text(item),
         })
         .collect();
-    keys.windows(2).all(|pair| match (&pair[0], &pair[1]) {
-        (Key::Num(left), Key::Num(right)) => {
-            if asc {
-                left < right || (!strict && left == right)
-            } else {
-                left > right || (!strict && left == right)
+    keys.windows(2)
+        .position(|pair| !match (&pair[0], &pair[1]) {
+            (Key::Num(left, left_text), Key::Num(right, right_text)) => {
+                let order = whole_order(left_text, right_text).or_else(|| left.partial_cmp(right));
+                order.is_some_and(|order| {
+                    let wanted = if asc { order.is_lt() } else { order.is_gt() };
+                    wanted || (!strict && order.is_eq())
+                })
             }
-        }
-        (Key::Text(left), Key::Text(right)) => {
-            if asc {
-                left < right || (!strict && left == right)
-            } else {
-                left > right || (!strict && left == right)
+            (Key::Text(left), Key::Text(right)) => {
+                if asc {
+                    left < right || (!strict && left == right)
+                } else {
+                    left > right || (!strict && left == right)
+                }
             }
-        }
-        _ => false,
-    })
+            _ => false,
+        })
 }
 
 fn op_spelling(op: Op) -> &'static str {

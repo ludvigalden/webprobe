@@ -189,6 +189,11 @@ export interface Session {
 			 */
 			reset?: boolean;
 			timeoutMs?: number;
+			/**
+			 * Cancels the command when it aborts: its result comes back
+			 * interrupted, and the session goes on. One that is aborted
+			 * already sends nothing, and the call rejects with its reason.
+			 */
 			signal?: AbortSignal;
 		},
 	): Promise<CommandResult>;
@@ -516,6 +521,8 @@ class LiveSession implements Session {
 			timer: NodeJS.Timeout;
 		}
 	>();
+	/** Cancels sent, whose own `result` lines answer no command. */
+	private readonly cancels = new Set<string>();
 	private summary: SessionSummary | null = null;
 
 	constructor(
@@ -563,6 +570,7 @@ class LiveSession implements Session {
 		}
 		if (type === "result" && id !== null) {
 			const entry = this.pending.get(id);
+			if (!entry && this.cancels.has(id)) return;
 			if (!entry) {
 				void this.wire.teardown();
 				return;
@@ -655,6 +663,7 @@ class LiveSession implements Session {
 	private async command(
 		message: Record<string, unknown>,
 		timeoutMs: number | undefined,
+		signal?: AbortSignal,
 	): Promise<CommandResult> {
 		if (this.fatal !== null) {
 			const name =
@@ -665,28 +674,49 @@ class LiveSession implements Session {
 		const id = `c${this.ordinal}`;
 		const budget =
 			timeoutMs ?? this.options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-		const result = await new Promise<CommandResult>((resolve, reject) => {
-			const timer = setTimeout(() => {
-				// Cancel at the next step boundary, then escalate: a session
-				// that answers no cancel is torn down.
-				this.wire.send({
-					v: 1,
-					id: `t${this.ordinal}`,
-					type: "cancel",
-					target: id,
-				});
-				setTimeout(() => {
-					const entry = this.pending.get(id);
-					if (entry) {
-						this.pending.delete(id);
-						void this.wire.teardown();
-						entry.reject(new WebprobeTimeoutError(budget));
-					}
-				}, KILL_GRACE_MS).unref();
-			}, budget);
-			this.pending.set(id, { resolve, reject, steps: [], timer });
-			this.wire.send({ v: 1, id, ...message });
-		});
+		signal?.throwIfAborted();
+		// Cancel at the next step boundary, then escalate: a session that
+		// answers no cancel is torn down.
+		const cancel = (unanswered: () => Error) => {
+			// The signal and the timeout may both come: one cancel is enough.
+			if (this.cancels.has(`t${id}`)) return;
+			this.cancels.add(`t${id}`);
+			this.wire.send({ v: 1, id: `t${id}`, type: "cancel", target: id });
+			// Commands are answered in order, so the grace runs only while
+			// no earlier one is still at work.
+			const next = () => this.pending.keys().next().value === id;
+			let waited = next();
+			const check = () => {
+				const entry = this.pending.get(id);
+				if (!entry) return;
+				if (!waited) {
+					waited = next();
+					setTimeout(check, KILL_GRACE_MS).unref();
+					return;
+				}
+				clearTimeout(entry.timer);
+				this.pending.delete(id);
+				void this.wire.teardown();
+				entry.reject(unanswered());
+			};
+			setTimeout(check, KILL_GRACE_MS).unref();
+		};
+		const onAbort = () =>
+			cancel(() => new WebprobeError("the aborted command answered no cancel"));
+		let result: CommandResult;
+		try {
+			result = await new Promise<CommandResult>((resolve, reject) => {
+				const timer = setTimeout(
+					() => cancel(() => new WebprobeTimeoutError(budget)),
+					budget,
+				);
+				this.pending.set(id, { resolve, reject, steps: [], timer });
+				this.wire.send({ v: 1, id, ...message });
+				signal?.addEventListener("abort", onAbort, { once: true });
+			});
+		} finally {
+			signal?.removeEventListener("abort", onAbort);
+		}
 		if (result.outcome.kind === "infra") {
 			this.fatal = result.outcome;
 		}
@@ -729,7 +759,7 @@ class LiveSession implements Session {
 			message["headers"] = enveloped(options.headers);
 		}
 		if (options?.reset !== undefined) message["reset"] = options.reset;
-		return this.command(message, options?.timeoutMs);
+		return this.command(message, options?.timeoutMs, options?.signal);
 	}
 
 	op(
@@ -737,8 +767,12 @@ class LiveSession implements Session {
 		args: Record<string, unknown>,
 		options?: { as?: string; timeoutMs?: number },
 	): Promise<CommandResult> {
-		const message: Record<string, unknown> = { type: "op", op: name, args };
-		if (options?.as !== undefined) message["as"] = options.as;
+		// The capture's name is a field of the step, as in a document.
+		const message: Record<string, unknown> = {
+			type: "op",
+			op: name,
+			args: options?.as === undefined ? args : { ...args, as: options.as },
+		};
 		return this.command(message, options?.timeoutMs);
 	}
 

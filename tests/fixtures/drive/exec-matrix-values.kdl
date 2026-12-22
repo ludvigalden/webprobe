@@ -1,0 +1,24 @@
+// Axis values of any text, two matrices over the same values and a
+// matrix inside a loop: every cell has an address of its own, and the
+// run keeps its verdict.
+probe "exec-matrix-values" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        matrix label="first" {
+            axis q "?a=b" "two words" "" "{x},y" "å\"" "plain"
+            expect "[${q}]" ne "[none]" label="any text"
+        }
+        matrix label="second" {
+            axis q "plain"
+            expect "${q}" eq "plain" label="the same coordinates again"
+        }
+        repeat 2 {
+            matrix {
+                axis width "320" "768"
+                expect "${width}" ge 320 label="in a loop"
+            }
+        }
+    }
+}

@@ -11,6 +11,8 @@ probe "json-path-filter" {
     const-from "data/site.json" json-path=#"$.items[?(@.type == "none")]"# as=none
     const-from "data/site.json" json-path=#"$.items[?(@.type==null)]"# as=null-typed
     const-from "data/site.json" json-path=#"$.items[?(@["type"]=="page")][0].url"# as=page-url
+    const-from "data/ids.json" json-path="$[?(@.id==9007199254740992)]" as=one-id
+    const-from "data/ids.json" json-path="$[?(@.id==2)]" as=whole-float
     context site {
         http GET "${origin}/site.json" as=ping
         expect "${contacts.count}" eq "2"
@@ -21,5 +23,7 @@ probe "json-path-filter" {
         expect "${none.count}" eq "0" label="no match is an empty list, a value"
         expect "${null-typed.count}" eq "1"
         expect "${page-url}" eq "/p1"
+        expect "${one-id.count}" eq "1" label="two long ids are two"
+        expect "${whole-float[0].of}" eq "two"
     }
 }

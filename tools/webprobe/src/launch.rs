@@ -430,26 +430,7 @@ fn browser(
     };
     // What the proof observed, recorded before the first step runs.
     let observed = launch_observed(&driver, resolved.class);
-    let mut limits = Vec::new();
-    {
-        let mut run = interrupt::lock(shared);
-        if driver.sandbox == Some("no-sandbox-euid0") {
-            run.limits.push(Limitation::SandboxDisabledAtRoot);
-            limits.push(Limitation::SandboxDisabledAtRoot);
-        }
-        if !driver.identity().verified {
-            run.limits.push(Limitation::UnverifiedBrowserIdentity);
-            limits.push(Limitation::UnverifiedBrowserIdentity);
-        }
-        if policy.attach.is_some() {
-            run.limits.push(Limitation::AttachedBrowser);
-            limits.push(Limitation::AttachedBrowser);
-        }
-        if legacy_cgroups() {
-            run.limits.push(Limitation::CgroupV1Enforcement);
-            limits.push(Limitation::CgroupV1Enforcement);
-        }
-    }
+    let limits = declare_limits(shared, &driver);
     crate::run::record_launch(shared, observed)?;
     let queued_ms = interrupt::lock(shared).queued_ms;
     let secrets = interrupt::lock(shared).secrets.clone();
@@ -567,6 +548,39 @@ pub(crate) fn engine_launch_observed(
     })
 }
 
+/// Declare what the launch proof found the run cannot vouch for, on the
+/// process's record, and answer the same list for the report.
+pub(crate) fn declare_limits(shared: &Shared, driver: &webprobe_driver::Driver) -> Vec<Limitation> {
+    launch_limits(
+        shared,
+        driver.sandbox,
+        driver.identity().verified,
+        driver.is_attached(),
+    )
+}
+
+fn launch_limits(
+    shared: &Shared,
+    sandbox: Option<&str>,
+    verified: bool,
+    attached: bool,
+) -> Vec<Limitation> {
+    let limits: Vec<Limitation> = [
+        (
+            sandbox == Some("no-sandbox-euid0"),
+            Limitation::SandboxDisabledAtRoot,
+        ),
+        (!verified, Limitation::UnverifiedBrowserIdentity),
+        (attached, Limitation::AttachedBrowser),
+        (legacy_cgroups(), Limitation::CgroupV1Enforcement),
+    ]
+    .into_iter()
+    .filter_map(|(holds, limit)| holds.then_some(limit))
+    .collect();
+    interrupt::lock(shared).limits.extend(limits.clone());
+    limits
+}
+
 /// The engine run's browser: the same grant, scope and cgroup witness,
 /// the engine's own protocol proof, and the engine page over the one
 /// program. An engine resolves only the managed install, so no version
@@ -591,18 +605,7 @@ fn engine_browser(
     };
     let sampler = Sampler::start(shared);
     let observed = engine_launch_observed(&spawned, engine);
-    let mut limits = Vec::new();
-    {
-        let mut run = interrupt::lock(shared);
-        if !spawned.identity().verified {
-            run.limits.push(Limitation::UnverifiedBrowserIdentity);
-            limits.push(Limitation::UnverifiedBrowserIdentity);
-        }
-        if legacy_cgroups() {
-            run.limits.push(Limitation::CgroupV1Enforcement);
-            limits.push(Limitation::CgroupV1Enforcement);
-        }
-    }
+    let limits = launch_limits(shared, None, spawned.identity().verified, false);
     crate::run::record_launch(shared, observed)?;
     let queued_ms = interrupt::lock(shared).queued_ms;
     let secrets = interrupt::lock(shared).secrets.clone();

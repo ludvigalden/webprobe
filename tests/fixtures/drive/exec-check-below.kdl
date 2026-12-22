@@ -1,0 +1,12 @@
+// A checkbox past the viewport's edge is brought into view before the
+// click that checks it.
+probe "exec-check-below" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-place.html"
+        check "css=#below"
+        eval "String(document.querySelector('#below').checked)" as=checked reason="the property has no read of its own"
+        expect "${checked}" eq "true"
+    }
+}
