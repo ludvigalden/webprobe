@@ -1592,6 +1592,7 @@ impl Interp<'_, '_> {
                 let secret = info.secret || answer_secret;
                 let value = json_value(&value);
                 detail.observed = Some(value.render());
+                self.conceal(&info, secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), secret));
                     let source = secret.then_some(SecretSource::Provider);
@@ -2495,7 +2496,8 @@ impl Interp<'_, '_> {
                     if let Ok(url) = self.driver.page_url() {
                         detail.observed = Some(url.clone());
                         detail.capture = Some(Capture::new(into.clone(), "url", info.secret));
-                        self.bind(into, Val::Scalar(Scalar::Str(url)), None);
+                        let source = info.secret.then_some(SecretSource::Capture);
+                        self.bind(into, Val::Scalar(Scalar::Str(url)), source);
                     }
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -3350,6 +3352,7 @@ impl Interp<'_, '_> {
                     }
                     _ => rendered,
                 });
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -3874,6 +3877,7 @@ impl Interp<'_, '_> {
                 .collect(),
         );
         detail.observed = Some(observed);
+        self.conceal(&info, info.secret, &value, &mut detail);
         if let Some(into) = info.capture.as_deref() {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
@@ -4313,6 +4317,7 @@ impl Interp<'_, '_> {
                         ])
                         .collect(),
                 );
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -4381,6 +4386,8 @@ impl Interp<'_, '_> {
             Ok(Some(request)) => {
                 let mut detail = detail;
                 detail.observed = Some(request.url.clone());
+                let url = Val::Scalar(Scalar::Str(request.url.clone()));
+                self.conceal(&info, info.secret, &url, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -5138,6 +5145,7 @@ impl Interp<'_, '_> {
                 };
                 let value = json_value(&parsed);
                 detail.observed = Some(value.render());
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -5327,6 +5335,7 @@ impl Interp<'_, '_> {
                         .collect(),
                 );
                 detail.observed = Some(observed);
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -5454,6 +5463,7 @@ impl Interp<'_, '_> {
             .join(" | ");
         let value = Val::List(rows);
         detail.observed = Some(observed);
+        self.conceal(&info, info.secret, &value, &mut detail);
         if let Some(into) = info.capture.as_deref() {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
@@ -7195,6 +7205,21 @@ impl Interp<'_, '_> {
 
     /// Bind one name in the innermost scope, registering a secret with
     /// the funnel when the binding is one.
+    /// A `secret=#true` read that binds no name is as secret as one that
+    /// does: its value joins the vault under the step's own name, and one
+    /// too short for the vault is not shown.
+    fn conceal(&self, info: &Info, secret: bool, value: &Val, detail: &mut Detail) {
+        if !secret || info.capture.is_some() {
+            return;
+        }
+        let shown = value.render();
+        if shown.len() >= SECRET_FLOOR {
+            self.vault.bind(&info.name, SecretSource::Capture, &shown);
+        } else if detail.observed.as_deref() == Some(shown.as_str()) {
+            detail.observed = Some(format!("«secret:{}»", info.name));
+        }
+    }
+
     fn bind(&mut self, name: &str, value: Val, source: Option<SecretSource>) {
         if let Some(source) = source {
             self.vault.bind(name, source, &value.render());

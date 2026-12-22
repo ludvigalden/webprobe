@@ -1360,3 +1360,5 @@ exec-download-asks-first-full mode=exec doc=download-asks-first page=save-paused
 # A page that is only slow keeps its script when a goto runs out: the next
 # command finds it finished.
 session-page-only-slow mode=session doc=page-only-slow page=only-slow.html class=full exit=3 statuses=error,pass
+exec-secret-unnamed-light mode=exec doc=secret-unnamed page=secret-unnamed.html exit=0 secret=title-lanternglow,long-lanternglow,row-lanternglow,q7Z
+exec-secret-unnamed-full mode=exec doc=secret-unnamed page=secret-unnamed.html class=full exit=0 secret=title-lanternglow,long-lanternglow,row-lanternglow,q7Z
