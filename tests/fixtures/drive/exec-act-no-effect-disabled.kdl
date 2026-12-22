@@ -1,0 +1,10 @@
+// A step the element does not take is an error, never `ok`.
+probe "act-no-effect-disabled" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-state.html"
+        check "css=#off"
+        expect "1" eq 1
+    }
+}

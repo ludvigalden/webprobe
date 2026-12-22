@@ -1,0 +1,7 @@
+change list-without-field-says-so {
+    summary "A `list` without a `field` says that it only counts"
+    category fixed
+    impact public
+    touches "context" "tools/webprobe"
+    commit "bcab1c0633e64ae4e8f5b7f9f63a42c1e63cff10"
+}

@@ -1,0 +1,12 @@
+change actions-without-effect-fail {
+    summary "End a `check` or `fill` that changed nothing as `action-no-effect`"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "372ae61b1aef240a36d29bd1592e35a677c22a8f"
+    detail """
+        A box that did not change, an element that is no box or field, and text the \
+        field's type refuses end the step with exit 3. A `click` that landed on a \
+        covering element names it.
+        """
+}

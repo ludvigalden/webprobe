@@ -811,6 +811,11 @@ impl BrowserDriver for EnginePage {
 
     fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        let read = self.act_checked(target, crate::page::FIELD_STATE)?;
+        crate::page::fillable(target, &read, true)?;
+        let refuses = crate::page::FIELD_REFUSES.replace("VALUE", &crate::interact::quote(value)?);
+        let asked = self.act_checked(target, &refuses)?;
+        crate::page::not_refused(target, &asked)?;
         self.act_checked(
             target,
             "e.focus();e.select&&e.select();return JSON.stringify({v:1});",
@@ -853,12 +858,13 @@ impl BrowserDriver for EnginePage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        let read = self.act_eval(target, "return JSON.stringify({v:e.checked===true});")?;
-        self.resolved(target, &read)?;
-        let held = read.get("v").and_then(Json::as_bool).unwrap_or(false);
-        if held == uncheck {
+        let read = self.act_checked(target, crate::page::BOX_STATE)?;
+        if crate::page::box_checked(target, &read)? == uncheck {
             let (x, y) = self.center(target)?;
             self.click_at(x, y)?;
+            crate::page::box_took(target, &read, uncheck, "", || {
+                self.act_checked(crate::page::BOX_AFTER_ON, crate::page::BOX_AFTER)
+            })?;
         }
         Ok(format!(
             "{target} {}",

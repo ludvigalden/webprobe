@@ -1,0 +1,11 @@
+// A menu's current row says `aria-selected`, which is not its box's
+// state: the box inside stayed as it was.
+probe "act-no-effect-row" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-boxes.html"
+        check "css=#row"
+        expect "1" eq 1
+    }
+}

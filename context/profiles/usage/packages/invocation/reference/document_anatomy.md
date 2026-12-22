@@ -551,7 +551,20 @@ On the full class `click`, `check`, `uncheck`, `hover` and `tap` act at
 the middle of the element, scrolled into view first. An element that is
 not laid out (`display: none`) has no such point, and the step ends as
 `hit-test-empty`. What lies there receives the pointer: where another
-element covers the target, the cover does, and the step does not say so.
+element covers the target, the cover does, and a `click` that ends `ok`
+all the same names it (`div#banner lies over css=#save there and got the
+click`). On the light class the element itself gets the click.
+
+`check` and `uncheck` read the box before and after: a checkbox or radio
+button, its label, an element that keeps its state in `aria-checked`,
+`aria-pressed`, `aria-selected` or a `checked` property, or an element
+with one box inside. The box is given five seconds to show the click, and
+one the page replaces, or leaves, took it. A box that does not change, a disabled
+one say, and an element with no box end as `action-no-effect` (exit 3).
+So does a `fill` of an element that holds no value, or of text its type
+refuses (`abc` in a number field). A read-only or disabled field is
+`action-no-effect` on the light class, firefox and webkit; chromium sets
+its value by script and the step says that a person could not.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
@@ -679,7 +692,11 @@ numbers as numbers (`1.0` is `1`, `007` is `7`), whole ones digit by
 digit whatever their length (a number in a JSON read past 64 bits is
 rounded before that: carry such an id as a string), and any other pair as text; `matches
 "^007$"` tells the spelling. `lt`, `le`, `gt`, `ge` and `approx` take
-numbers alone. A list-typed actual — a
+numbers alone: over text they are the step error `operand-invalid` (exit
+3), and so is a value of the wrong shape under `expect-fields`,
+`expect-ordered` or `expect-same-set`, an `each` over what
+is no list, or a `hit-test` point or `viewport` that is no number. (Until the code existed these were reported as `unset-variable`;
+the exit code is unchanged.) A list-typed actual — a
 captured or file-sourced list — compares only under the list modes:
 `count-eq` holds when the list's length equals its expected operand,
 one nonnegative integer, and `contains-any` holds when at least one
@@ -700,6 +717,10 @@ refusal names the fields or the list's `${name.count}`; a list mode whose actual
 `list-operand-required` and `count-expected-invalid`. Every document
 needs at least one check, or a declared `purpose extract` with a required
 capture; reads alone never make a run pass (see `exit_codes.md`).
+A `list` reads what its `field` children name, `list "css=li" as=rows {
+field "label" text; }`, and each item is a record of them
+(`${rows[0].label}`). Without one it only counts the matches: its items
+hold nothing, so use it with `count-eq` or `${rows.count}`.
 `list` and `count` take `min=<n>`: a result below `n` is the step error
 `capture-below-min` (exit 3), and `min=0` is the same as unset. Put it on
 the `list` or `count` of every extraction (an empty list is otherwise a

@@ -1,0 +1,7 @@
+change screenshot-of-hidden-element {
+    summary "A `screenshot` of an element without an area is a failed step"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "c9cfdc63a992e31338217fdd6257be0a0ff5d15a"
+}

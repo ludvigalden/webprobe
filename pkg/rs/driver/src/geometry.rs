@@ -312,6 +312,13 @@ impl CdpPage {
             Shot::Viewport => {}
             Shot::Full => params["captureBeyondViewport"] = json!(true),
             Shot::Rect(x, y, width, height) => {
+                // The browser refuses it as a fault of its own.
+                if *width <= 0.0 || *height <= 0.0 {
+                    return Err(PageError::ScreenshotFailed(format!(
+                        "the area is {width}x{height}, so there is nothing to show; an element \
+                         that is not displayed has no size"
+                    )));
+                }
                 params["clip"] =
                     json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1.0 });
                 params["captureBeyondViewport"] = json!(true);

@@ -1,0 +1,10 @@
+// Text the field's type refuses is not filled, and what it held stays.
+probe "act-no-effect-amount" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-boxes.html"
+        fill "css=#amount" "1e"
+        expect "1" eq 1
+    }
+}

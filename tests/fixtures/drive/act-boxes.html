@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>act boxes</title>
+<button id="terms" role="checkbox" aria-checked="false"></button>
+<label for="terms">Terms</label>
+<md-box id="custom">custom</md-box>
+<button id="bold" aria-pressed="false">Bold</button>
+<input type="checkbox" id="saving" />
+<ul id="todo">
+    <li><input type="checkbox" class="first" /></li>
+    <li><input type="checkbox" /></li>
+</ul>
+<input type="checkbox" id="slow" />
+<input type="checkbox" id="leaves" />
+<div id="row" role="option" aria-selected="true"><input type="checkbox" class="pick" /></div>
+<label id="agree"><input type="checkbox" /> I accept the <a href="act-boxes.html?terms">terms of this service</a></label>
+<input id="amount" type="number" value="7" />
+<select id="country">
+    <option value="us">US</option>
+    <option value="se">SE</option>
+</select>
+<script>
+    const at = (query) => document.querySelector(query);
+    customElements.define(
+        "md-box",
+        class extends HTMLElement {
+            checked = false;
+            connectedCallback() {
+                this.addEventListener("click", () => {
+                    this.checked = !this.checked;
+                });
+            }
+        },
+    );
+    const flips = (query, name) =>
+        at(query).addEventListener("click", () => {
+            at(query).setAttribute(name, String(at(query).getAttribute(name) !== "true"));
+        });
+    flips("#terms", "aria-checked");
+    flips("#bold", "aria-pressed");
+    // Its state is the server's: off and locked until that answers.
+    at("#saving").addEventListener("change", () => {
+        at("#saving").checked = false;
+        at("#saving").disabled = true;
+        setTimeout(() => {
+            at("#saving").checked = true;
+            at("#saving").disabled = false;
+        }, 300);
+    });
+    at("#slow").addEventListener("change", () => {
+        at("#slow").checked = false;
+        setTimeout(() => {
+            at("#slow").checked = true;
+        }, 1800);
+    });
+    // A done item moves to the end, so its locator names the next one.
+    at(".first").addEventListener("change", (event) => {
+        at("#todo").append(event.target.closest("li"));
+    });
+    at("#leaves").addEventListener("change", () => {
+        location.href = "act-boxes.html?left";
+    });
+</script>

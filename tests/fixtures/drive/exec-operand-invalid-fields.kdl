@@ -1,0 +1,14 @@
+// A value a check cannot compare is `operand-invalid`: its name is bound,
+// so it is no `unset-variable`.
+probe "exec-operand-invalid-fields" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect-fields "${heading}" {
+            is a eq "1"
+        }
+        expect "1" eq 1
+    }
+}

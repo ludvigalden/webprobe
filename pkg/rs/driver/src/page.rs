@@ -115,6 +115,9 @@ pub enum PageError {
         "the element {0:?} matched is not laid out (display: none), so it has no point to act on"
     )]
     NotLaidOut(String),
+    /// An action the element did not take, and why.
+    #[error("{0}")]
+    NoEffect(String),
     #[error("the screenshot failed: {0}")]
     ScreenshotFailed(String),
     #[error("the eval script threw: {0}")]
@@ -465,6 +468,11 @@ pub trait BrowserDriver {
     ) -> Result<String, PageError>;
     /// Type into one field.
     fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError>;
+    /// Whether the last `click` or `fill` did what a person could not
+    /// have, which its words then say; asking clears it.
+    fn take_doubt(&mut self) -> bool {
+        false
+    }
     /// Dispatch key chords, to the focused element or `on`.
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError>;
     /// Hover, focus, check, uncheck and tap one element.
@@ -697,6 +705,8 @@ pub struct CdpPage {
     pub(crate) frames: Vec<String>,
     /// The pointer position the last dispatch left, viewport pixels.
     pub(crate) pointer: (f64, f64),
+    /// Whether the last action did what a person could not have.
+    doubtful: bool,
     /// The guard channels, subscribed when the target attached.
     pub(crate) watch: Vec<std::sync::mpsc::Receiver<crate::transport::Event>>,
     /// The console channels, subscribed when the target attached, and
@@ -830,6 +840,7 @@ impl CdpPage {
             popup: None,
             frames: Vec::new(),
             pointer: (0.0, 0.0),
+            doubtful: false,
             watch: Vec::new(),
             console: Vec::new(),
             console_lines: Vec::new(),
@@ -1285,6 +1296,24 @@ impl CdpPage {
         Ok(())
     }
 
+    /// What lies over the target's middle, where a click on it lands, as
+    /// a clause for the step's own words; empty when nothing does.
+    fn over(&mut self, target: &str) -> Result<String, PageError> {
+        let read = self.act_checked(
+            target,
+            "{const r=e.getBoundingClientRect(),t=e.getRootNode();\
+             const h=t.elementFromPoint?t.elementFromPoint(r.x+r.width/2,r.y+r.height/2):null;\
+             if(!h||h===e||e.contains(h)||h.contains(e))return JSON.stringify({done:1});\
+             const l=h.closest('label');if(l&&l.control===e)return JSON.stringify({done:1});\
+             return JSON.stringify({o:h.tagName.toLowerCase()+(h.id?'#'+h.id:\
+             h.classList.length?'.'+h.classList[0]:'')});}",
+        )?;
+        Ok(match read.get("o").and_then(Json::as_str) {
+            Some(name) => format!("; {name} lies over {target} there and got the click"),
+            None => String::new(),
+        })
+    }
+
     /// The centre of the one element a locator matches, in the page's
     /// viewport pixels: real geometry, so a full-class surface only. A
     /// rect inside a frame is frame-viewport relative, so the frame
@@ -1307,6 +1336,163 @@ impl CdpPage {
             })
         };
         Ok((at("x")?, at("y")?))
+    }
+}
+
+/// How a box's state reads: a checkbox or radio button's own, an element
+/// that names one (`aria-checked`), or a custom element's `checked`; with
+/// `loose`, a toggle's `aria-pressed` or an option's `aria-selected`,
+/// which a menu also marks its current row by.
+macro_rules! box_say {
+    () => {
+        "const say=(x,loose)=>{if(!x)return null;\
+         const n=x.tagName==='INPUT'&&(x.type==='checkbox'||x.type==='radio');\
+         const off=x.matches(':disabled')||x.getAttribute('aria-disabled')==='true'||x.disabled===true;\
+         if(n)return{c:x.checked,d:off};\
+         for(const k of loose?['aria-pressed','aria-selected']:['aria-checked']){\
+         const a=x.getAttribute(k);if(a!==null)return{c:a==='true',d:off};}\
+         return !loose&&x.tagName!=='INPUT'&&typeof x.checked==='boolean'?{c:x.checked,d:off}:null;};"
+    };
+}
+
+/// The state `check` works on: the element's own, that of the box its
+/// label names, or that of the one box inside it. The box found is kept
+/// on the window for [`BOX_AFTER`].
+pub(crate) const BOX_STATE: &str = concat!(
+    "{",
+    box_say!(),
+    "const l=e.closest('label');let b=say(e)?e:null;\
+     if(!b&&l){const c=l.control||(l.htmlFor?e.ownerDocument.getElementById(l.htmlFor):null);\
+     if(say(c))b=c;}\
+     for(const q of['input[type=checkbox],input[type=radio]',\
+     '[aria-checked]','self','[aria-pressed],[aria-selected]']){if(b)break;\
+     if(q==='self'){b=say(e,1)?e:null;continue;}\
+     for(const r of[e.shadowRoot,l,e]){if(b||!r)continue;\
+     const f=r.querySelectorAll(q);if(f.length===1)b=f[0];}}\
+     if(!b)return JSON.stringify({n:1});\
+     Object.defineProperty(e.ownerDocument.defaultView,'__webprobe_box',\
+     {value:b,configurable:true,enumerable:false});\
+     return JSON.stringify(say(b)||say(b,1));}"
+);
+
+/// The state of the box a [`BOX_STATE`] read found, whatever its locator
+/// names now; none when the page replaced it or itself.
+pub(crate) const BOX_AFTER: &str = concat!(
+    "{",
+    box_say!(),
+    "const b=e.ownerDocument.defaultView.__webprobe_box;\
+     return JSON.stringify(b&&b.isConnected&&(say(b)||say(b,1))||{n:1});}"
+);
+
+/// The link or button inside the element, other than its box, that a
+/// click on its middle would reach: a label often holds a link.
+const BOX_ASIDE: &str = "\
+     {const r=e.getBoundingClientRect(),t=e.getRootNode();\
+     const h=t.elementFromPoint?t.elementFromPoint(r.x+r.width/2,r.y+r.height/2):null;\
+     const a=h&&h.closest('a[href],button');\
+     const b=e.ownerDocument.defaultView.__webprobe_box;\
+     return JSON.stringify(a&&a!==e&&a!==b&&e.contains(a)&&!a.contains(b)?\
+     {o:a.tagName==='A'?'link':'button'}:{done:1});}";
+
+/// The element [`BOX_AFTER`] is read on: any document has it.
+pub(crate) const BOX_AFTER_ON: &str = "css=:root";
+
+/// Whether the box a [`BOX_STATE`] read found is checked.
+pub(crate) fn box_checked(target: &str, read: &Json) -> Result<bool, PageError> {
+    read.get("c").and_then(Json::as_bool).ok_or_else(|| {
+        PageError::NoEffect(format!(
+            "{target} is no checkbox or radio button, nor the label of one: there is nothing to check; \
+             an element that shows no state is one to `click`"
+        ))
+    })
+}
+
+/// How long a box may take to show its click: a page can ask its server
+/// before it draws the state. Only a check that fails waits it out.
+const BOX_SETTLE: Duration = Duration::from_secs(5);
+
+/// Judge the click on a box by the state it left, `before` being the
+/// one it had. A page that replaced the box, or itself, took the click.
+/// Only a box disabled before the click stays as it is for that: a page
+/// may disable one while it saves.
+pub(crate) fn box_took(
+    target: &str,
+    before: &Json,
+    uncheck: bool,
+    over: &str,
+    mut read: impl FnMut() -> Result<Json, PageError>,
+) -> Result<(), PageError> {
+    let until = Instant::now() + BOX_SETTLE;
+    let disabled = before.get("d").and_then(Json::as_bool) == Some(true);
+    loop {
+        let Ok(state) = read() else { return Ok(()) };
+        let Ok(checked) = box_checked(target, &state) else {
+            return Ok(());
+        };
+        if checked != uncheck {
+            return Ok(());
+        }
+        if disabled || Instant::now() >= until {
+            return Err(PageError::NoEffect(format!(
+                "{target} stayed {} after the click{}{over}",
+                if uncheck { "checked" } else { "unchecked" },
+                if disabled { ": it is disabled" } else { "" },
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What a `fill` asks of its element first.
+pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
+     v:'value' in e,h:!!e.isContentEditable,r:e.readOnly===true,\
+     d:e.matches(':disabled')});";
+
+/// Whether the field's type refuses the text, asked of a copy so that
+/// the field keeps what it holds.
+pub(crate) const FIELD_REFUSES: &str = "\
+     {if(VALUE!==''&&(e.tagName==='INPUT'||e.tagName==='SELECT')&&e.type!=='file'){\
+     const c=e.cloneNode(true);c.value=VALUE;\
+     if(c.value==='')return JSON.stringify({t:e.type||''});}\
+     return JSON.stringify({v:1});}";
+
+/// Turn a [`FIELD_REFUSES`] answer into its error.
+pub(crate) fn not_refused(target: &str, asked: &Json) -> Result<(), PageError> {
+    match asked.get("t").and_then(Json::as_str) {
+        Some(kind) => Err(PageError::NoEffect(format!(
+            "{target} takes no such text: it is a field of type {kind:?}, and keeps what it held"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a `fill` the element cannot take: one that holds no value,
+/// and, where the engine types as a person does, a locked one.
+pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), PageError> {
+    let is = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
+    if !is("v") && !(typed && is("h")) {
+        return Err(PageError::NoEffect(format!(
+            "{target} is no field: it holds no value to fill"
+        )));
+    }
+    match locked(read) {
+        Some(why) if typed => Err(PageError::NoEffect(format!(
+            "{target} takes no text: it is {why}"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Why a person could not type into the field a [`FIELD_STATE`] read
+/// found, if they could not.
+fn locked(read: &Json) -> Option<&'static str> {
+    let is = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
+    if is("d") {
+        Some("a disabled field")
+    } else if is("r") {
+        Some("a read-only field")
+    } else {
+        None
     }
 }
 
@@ -1372,6 +1558,17 @@ impl CdpPage {
         Ok(cells)
     }
 
+    /// What names the page's document: another one has another.
+    fn loader(&mut self, within: Duration) -> Result<String, PageError> {
+        let page = self.page_mut()?.clone();
+        let tree = call_settled(&page, "Page.getFrameTree", json!({}), within)?;
+        Ok(tree
+            .pointer("/frameTree/frame/loaderId")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
     /// A back/forward settle proof: Chromium restores a history entry
     /// without a single Page event, so completion is proven from the
     /// history index, the document's readiness and the target's url.
@@ -1379,6 +1576,7 @@ impl CdpPage {
         &mut self,
         answer: &Json,
         to: usize,
+        left_loader: &str,
         until: LoadState,
         timeout: Duration,
     ) -> Result<(), PageError> {
@@ -1406,6 +1604,10 @@ impl CdpPage {
                 && match url {
                     Some(url) => {
                         matches!(self.text("location.href").as_deref(), Ok(href) if href == url)
+                            // The light engine keeps the entry's old
+                            // address when its document now redirects:
+                            // there a new document is the landing.
+                            || (self.light() && self.loader(left)? != left_loader)
                     }
                     None => true,
                 };
@@ -1800,6 +2002,7 @@ impl BrowserDriver for CdpPage {
                 let id = entries[to].get("id").cloned().ok_or_else(|| {
                     PageError::Backend(Error::Protocol("a history entry named no id".into()))
                 })?;
+                let left = self.loader(timeout)?;
                 let answer = call_settled(
                     &page,
                     "Page.navigateToHistoryEntry",
@@ -1808,7 +2011,7 @@ impl BrowserDriver for CdpPage {
                 )?;
                 self.frames.clear();
                 self.inspector_sheet = None;
-                self.settle_history(&answer, to, until, timeout)?;
+                self.settle_history(&answer, to, &left, until, timeout)?;
                 // At `commit` the document has not loaded: there is
                 // nothing to judge yet.
                 if until == LoadState::Load {
@@ -2094,9 +2297,11 @@ impl BrowserDriver for CdpPage {
         } else {
             self.scroll_into_view(target)?;
             let (x, y) = self.center(target)?;
+            let over = self.over(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
+            self.doubtful = !over.is_empty();
             Ok(format!(
-                "{} click x{} at {x:.0},{y:.0}",
+                "{} click x{} at {x:.0},{y:.0}{over}",
                 match button {
                     Button::Left => "left",
                     Button::Middle => "middle",
@@ -2109,6 +2314,11 @@ impl BrowserDriver for CdpPage {
 
     fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        let read = self.act_checked(target, FIELD_STATE)?;
+        fillable(target, &read, self.light())?;
+        let quoted = quote(value)?;
+        let asked = self.act_checked(target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
+        not_refused(target, &asked)?;
         if self.light() {
             let node = self.node_id(target)?;
             self.session()?
@@ -2116,7 +2326,6 @@ impl BrowserDriver for CdpPage {
                 .map_err(backend)?;
             Ok(format!("fillNode {target}"))
         } else {
-            let value = quote(value)?;
             // The prototype's native setter, not a plain assignment:
             // React-style frameworks shadow `value` with a tracker and
             // drop an input whose value the tracker holds, so a plain
@@ -2128,9 +2337,17 @@ impl BrowserDriver for CdpPage {
                  e.dispatchEvent(new Event('input',{bubbles:true}));\
                  e.dispatchEvent(new Event('change',{bubbles:true}));\
                  return JSON.stringify({v:VALUE});";
-            self.act_checked(target, &body.replace("VALUE", &value))?;
-            Ok(format!("filled {target}"))
+            self.act_checked(target, &body.replace("VALUE", &quoted))?;
+            self.doubtful = locked(&read).is_some();
+            Ok(match locked(&read) {
+                Some(why) => format!("filled {target}, {why}: a person could not"),
+                None => format!("filled {target}"),
+            })
         }
+    }
+
+    fn take_doubt(&mut self) -> bool {
+        std::mem::take(&mut self.doubtful)
     }
 
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {
@@ -2190,23 +2407,34 @@ impl BrowserDriver for CdpPage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        let read = self.act_checked(target, "return JSON.stringify({c:!!e.checked});")?;
-        let checked = read.get("c").and_then(Json::as_bool).unwrap_or(false);
+        let read = self.act_checked(target, BOX_STATE)?;
         // The desired state is `!uncheck`; only a box not in it is
         // clicked.
-        if checked != uncheck {
+        if box_checked(target, &read)? != uncheck {
             return Ok(format!(
                 "{target} already {}",
                 if uncheck { "unchecked" } else { "checked" }
             ));
         }
-        if self.light() {
+        let over = if self.light() {
             self.click_node(target)?;
+            String::new()
         } else {
             self.scroll_into_view(target)?;
             let (x, y) = self.center(target)?;
+            let aside = self.act_checked(target, BOX_ASIDE)?;
+            if let Some(kind) = aside.get("o").and_then(Json::as_str) {
+                return Err(PageError::NoEffect(format!(
+                    "the middle of {target} is a {kind}, which would get the click: name the box itself"
+                )));
+            }
+            let over = self.over(target)?;
             self.dispatch_click(x, y, Button::Left, 1, &[])?;
-        }
+            over
+        };
+        box_took(target, &read, uncheck, &over, || {
+            self.act_checked(BOX_AFTER_ON, BOX_AFTER)
+        })?;
         Ok(format!(
             "{} {target}",
             if uncheck { "unchecked" } else { "checked" }
