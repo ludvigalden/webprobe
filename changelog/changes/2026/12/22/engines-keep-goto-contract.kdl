@@ -1,0 +1,13 @@
+change engines-keep-goto-contract {
+    summary "Firefox and webkit fail on the pages the classes fail on"
+    category changed
+    impact public
+    touches "pkg/rs/driver"
+    commit "a3c66846b83e3e7d54915736166c61b0d91f2044"
+    detail """
+        `goto`, `reload`, `back` and `forward` with `--engine` passed on HTTP 4xx and \
+        5xx, and webkit read the page it was leaving. They fail now, a stalled page is \
+        `step-timeout` (exit 3, was 4), the step's own timeout holds in place of a \
+        fixed 10 s, and webkit follows a page to another site.
+        """
+}

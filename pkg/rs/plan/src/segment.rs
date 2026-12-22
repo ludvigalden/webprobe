@@ -3,7 +3,7 @@
 /// The nodes a segment's top level may not hold: the probe header
 /// is fixed at `init`, and a segment-level `matrix` has no whole-run
 /// plan.
-pub const FORBIDDEN: [&str; 14] = [
+pub const FORBIDDEN: [&str; 15] = [
     "probe",
     "class",
     "purpose",
@@ -17,6 +17,7 @@ pub const FORBIDDEN: [&str; 14] = [
     "serve",
     "reserve",
     "forbid",
+    "har",
     "matrix",
 ];
 

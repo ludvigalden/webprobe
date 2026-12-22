@@ -1,0 +1,14 @@
+change har-as-sent {
+    summary "A HAR holds the headers sent and got, without what signs in"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "tests/tools/webprobe-drive" \
+            "tools/webprobe"
+    commit "53c60eb1c6fb56f97582df919b996a2112567c4f"
+    detail """
+        A redirect is an entry of its own, sizes are the body's, and the value of a \
+        cookie, authorization, token or key header reads `[withheld]`. `har` in a \
+        session's segment is refused by name, and a closed attached browser is named \
+        as such.
+        """
+}

@@ -1,0 +1,11 @@
+<!doctype html>
+<title>sites</title>
+<h1></h1>
+<a id="away" href="/">away</a>
+<iframe name="inner" srcdoc="one"></iframe>
+<p><a id="inner" target="inner" href="/next">inner</a></p>
+<script>
+  document.querySelector('h1').textContent = location.hostname;
+  document.querySelector('#away').href =
+    `//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}/`;
+</script>

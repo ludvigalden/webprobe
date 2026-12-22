@@ -110,11 +110,28 @@ pub(crate) fn drive(
     let outcome = match (driven, landed) {
         (Ok(outcome), Ok(_)) => outcome,
         (Ok(_), Err(failure)) => return Err(failure),
+        // The log of an attached browser is its own, not this run's.
+        (Err(failure), Ok(_)) if policy.attach.is_some() => return Err(gone(failure)),
         (Err(failure), Ok(landed)) => return Err(landed.explain(failure)),
         (Err(failure), Err(_)) => return Err(failure),
     };
     removed.map_err(|error| Failure::infra(format!("launch: {}: {error}", root.display())))?;
     Ok(outcome)
+}
+
+/// A lost connection to an attached browser, said as what it is most
+/// often: the person closed it.
+fn gone(failure: Failure) -> Failure {
+    if failure.code != Some(webprobe_report::Code::BackendCrashed) {
+        return failure;
+    }
+    Failure {
+        message: format!(
+            "{} (the attached browser was closed or ended by itself; webprobe did not end it)",
+            failure.message
+        ),
+        ..failure
+    }
 }
 
 /// Mint and start the run's TLS front for its `--tls-host` names, and

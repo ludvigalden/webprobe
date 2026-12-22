@@ -322,6 +322,8 @@ impl CdpPage {
                 let proxy = page.context_proxy()?;
                 Some(page.driver.create_context(proxy).map_err(backend)?)
             };
+            // The page in front stays its own context's.
+            page.park_current_into_context();
             page.contexts
                 .push(ContextState::new(name, id, policy.clone()));
             page.current = page.contexts.len() - 1;

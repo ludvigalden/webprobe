@@ -877,6 +877,43 @@ pub(super) fn interrupted(binary: &str, browser: &Browser, dir: &Path) -> Result
     Ok(())
 }
 
+/// The person closes their browser under a run: the run says so, and
+/// calls no log of the browser's its own.
+pub(super) fn gone(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let hold = "eval \"new Promise(r => setTimeout(() => r(1), 4500))\" reason=\"hold\" as=a";
+    let doc = document(
+        "",
+        &page(
+            &site,
+            &format!("click \"css=#open\"\n {hold}\n {SIGNED_IN}"),
+        ),
+    );
+    let endpoint = person.endpoint.clone();
+    let live = spawn_live(tool.command("run", &["--attach", &endpoint])?, &doc)?;
+    person.until(|person| {
+        Ok(person
+            .pages()?
+            .iter()
+            .any(|(_, url)| url.ends_with("/opened")))
+    })?;
+    end(&mut person.child);
+    let (exit, stdout, stderr) = live.finish()?;
+    let said = format!("{stdout}{stderr}");
+    let fits = said.contains("backend-crashed")
+        && said.contains("the attached browser was closed")
+        && !said.contains("browser.log");
+    if exit != Some(4) || !fits {
+        return Err(format!("the browser closed: exit {exit:?}: {said}"));
+    }
+    Ok(())
+}
+
 /// A session in the person's browser: it runs, and every command that
 /// would reach past its own tab is refused by name.
 pub(super) fn session(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {

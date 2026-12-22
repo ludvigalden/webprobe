@@ -459,6 +459,12 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("har="))
                 .and_then(|count| count.parse::<i64>().ok()),
             browser_log: row.options.iter().any(|o| o == "browser-log=1"),
+            har_has: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("har-has="))
+                .map(|values| values.split(',').map(|v| v.replace("%20", " ")).collect())
+                .unwrap_or_default(),
             browser_log_has: row
                 .options
                 .iter()
@@ -642,6 +648,10 @@ struct Case {
     /// The `har` header's capture: how many entries `net/har.har` must
     /// hold, every entry a request with a url and a response status.
     har: Option<i64>,
+    /// `har-has=TEXT,…` (`%20` for a space): an entry each, in this
+    /// order, as `STATUS PATH [HEADER=VALUE]…` over the answer's status,
+    /// the request's path and both messages' headers.
+    har_has: Vec<String>,
     /// `browser-log=1`: the run tree holds `logs/browser.log`, declared
     /// in `run.json` with the digest and length it holds.
     browser_log: bool,
@@ -862,6 +872,7 @@ fn drive(
                 "attach-signal" => attach::interrupted(binary, &browser, &dir),
                 "attach-session" => attach::session(binary, &browser, &dir),
                 "attach-left" => attach::left(binary, &browser, &dir),
+                "attach-gone" => attach::gone(binary, &browser, &dir),
                 "attach-refused" => attach::refused(binary, &browser, &dir),
                 other => Err(format!("unknown mode {other:?}")),
             }
@@ -2955,7 +2966,7 @@ fn exec_case(
         check_serve_health(&record)?;
     }
     if let Some(min) = case.har {
-        check_har(&runs, &record, min)?;
+        check_har(&runs, &record, min, &case.har_has)?;
     }
     if case.browser_log {
         check_browser_log(&runs, &record, &case.browser_log_has)?;
@@ -3436,7 +3447,7 @@ fn check_browser_log(runs: &Path, record: &Value, has: &[String]) -> Result<(), 
 /// The `har` header's declared artifact: one HAR in `net/`, its every
 /// entry a request with a url and a response status, and `run.json`
 /// declaring it.
-fn check_har(runs: &Path, record: &Value, min: i64) -> Result<(), String> {
+fn check_har(runs: &Path, record: &Value, min: i64, wants: &[String]) -> Result<(), String> {
     let har = run_file(runs, "har.har").map_err(|why| format!("net/har.har: {why}"))?;
     let entries = har
         .pointer("/log/entries")
@@ -3465,10 +3476,45 @@ fn check_har(runs: &Path, record: &Value, min: i64) -> Result<(), String> {
             }
         }
     }
+    let mut left = entries.iter();
+    for want in wants {
+        if !left.any(|entry| har_entry_is(entry, want)) {
+            return Err(format!(
+                "net/har.har has no entry {want:?} there: {entries:?}"
+            ));
+        }
+    }
     if record.pointer("/har/path").and_then(Value::as_str) != Some("net/har.har") {
         return Err(format!("run.json declares no har artifact: {record:?}"));
     }
     Ok(())
+}
+
+/// Whether a HAR entry is the one a `har-has=` value describes.
+fn har_entry_is(entry: &Value, want: &str) -> bool {
+    let mut words = want.split(' ');
+    let status = entry["response"]["status"].to_string();
+    let url = entry["request"]["url"].as_str().unwrap_or_default();
+    words.next() == Some(status.as_str())
+        && words.next().is_some_and(|path| url.ends_with(path))
+        && words.all(|word| {
+            let Some((name, value)) = word.split_once('=') else {
+                return false;
+            };
+            if name == "size" {
+                return entry["response"]["content"]["size"].as_i64() == value.parse().ok();
+            }
+            ["request", "response"].iter().any(|side| {
+                entry[side]["headers"].as_array().is_some_and(|headers| {
+                    headers.iter().any(|header| {
+                        header["name"]
+                            .as_str()
+                            .is_some_and(|held| held.eq_ignore_ascii_case(name))
+                            && header["value"] == value
+                    })
+                })
+            })
+        })
 }
 
 /// The run tree's saved `http` bodies match the `http-body` artifacts

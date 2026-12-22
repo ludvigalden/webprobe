@@ -20,7 +20,7 @@ use crate::session::{CALL_TIMEOUT, Session};
 use crate::transport::Event;
 
 /// Whether an answer of this status brings a page to stand on.
-fn holds_page(status: u64) -> Result<(), PageError> {
+pub(crate) fn holds_page(status: u64) -> Result<(), PageError> {
     match status {
         204 | 205 | 304 => Err(PageError::NavigationFailed(format!(
             "HTTP {status}, an answer without a page"
@@ -3751,12 +3751,14 @@ impl BrowserDriver for CdpPage {
 
     fn arm_har(&mut self) -> Result<(), PageError> {
         self.gate(Capability::NetworkEvents)?;
+        let counts_headers = !self.light();
         let transport = self.driver.transport();
         self.har = Some(crate::har::HarWatch::new(
             transport.subscribe("Network.requestWillBeSent"),
             transport.subscribe("Network.responseReceived"),
             transport.subscribe("Network.loadingFinished"),
             transport.subscribe("Network.loadingFailed"),
+            counts_headers,
         ));
         Ok(())
     }

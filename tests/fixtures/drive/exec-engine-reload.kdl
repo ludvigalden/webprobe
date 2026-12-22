@@ -1,0 +1,10 @@
+// A `reload` lands on what the server answers now: here an error.
+probe "exec-engine-reload" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/once"
+        reload
+        expect "1" eq 1
+    }
+}

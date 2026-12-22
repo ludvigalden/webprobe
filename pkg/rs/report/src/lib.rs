@@ -17,6 +17,7 @@ mod outcome;
 mod progress;
 mod record;
 mod secrets;
+mod spelling;
 mod summary;
 mod text;
 // The run tree is a native host's: private directory and file modes on

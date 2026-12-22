@@ -71,7 +71,7 @@ if "${status}" eq "open" {
 | `purpose extract reason="…"`                          | a document of captures, with a mandatory `reason=`: it needs at least one required capture site (a content read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none `optional`; `console`, `stability`, `cookies` and `storage` never count) instead of a check, or vet refuses it `extract-no-capture`; `check` is the explicit default and needs no reason (see `exit_codes.md`) |
 | `forbid eval\|duration-waits\|optional`               | turns those constructs into refusals for this document                                                                                                                                                                                                                                                                                                                                                       |
 | `guard console= page-error= csp-violation= external=` | background tripwires (`fail`, `warn`, `off`; `external` is `block`, `record` or `allow`)                                                                                                                                                                                                                                                                                                                     |
-| `har #true`                                           | opt-in capture of the run's browser network traffic as one HAR file in the run tree's `net/`; off unless written, refused at vet under an engine that cannot observe network events, and the captured bytes are redacted through the secret funnel like every text artifact                                                                                                                                  |
+| `har #true`                                           | opt-in capture of the run's browser network traffic as one HAR file in the run tree's `net/`; off unless written, refused at vet under an engine that cannot observe network events, and the captured bytes are redacted through the secret funnel like every text artifact. A redirect is an entry of its own. A header that signs in (a cookie, or any name with auth, token, key, secret, session, csrf, passw, credential, jwt or signature in it) keeps its name and reads `[withheld]`; addresses are kept whole, a token in one included                                                                                                                                  |
 | `allow-hosts "<host>"...`                            | the hosts every request of the run's pages may go to (see below); any other request is failed before it is sent |
 | `capture-storage inline\|artifacts [min-bytes=<n>]`   | where a capture's value goes: `inline` (the default) keeps it in the records; `artifacts` saves each saveable read of at least `min-bytes` bytes (default 4096, 0 to 1048576) as a file under `captures/`; an explicit `save=` on a read always wins; `min-bytes` outside its range is refused `capture-storage-min-bytes` |
 | `reserve memory-mib= cores=`                          | raises the lease reservation above the class default (never lowers it)                                                                                                                                                                                                                                                                                                                                       |
@@ -84,7 +84,10 @@ the page's: the guard passes it over, and a `console` read holds it with
 its address on the full class. The light engine writes no such line. On
 the full class the guards and a `console` read hear the page's frames, of
 another site too, and its workers; on light, firefox and webkit only the
-page itself. No guard hears a shared or a service worker. A named page
+page itself. No guard hears a shared or a service worker. `page-error`
+trips on what no script caught: an error the page handles itself, a
+`window.onerror` that returns true or a listener that calls
+`preventDefault()` included, is none to the browser. A named page
 the run has left is heard until its context closes.
 
 `allow-hosts` names the only hosts a page of the run may send a
@@ -464,7 +467,7 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 (1000 ms unless `wait-cap` raises it) and is counted as an elision.
 
 `goto` returns when the page's `load` event fires and fails on an error
-status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
+status (HTTP 4xx/5xx) under both classes and every engine — `navigation-failed`, exit 3 —
 so no later read ever answers an error page's content. `reload`, `back`
 and `forward` judge the document they land on the same way. A page that a
 `click`, a `press` or a sent form opens is not judged: check what it
@@ -1055,7 +1058,9 @@ defaults to substring, is covered in the testing profile's
 and `label=` do. Inside `in-frame` only `css=`, `testid=` and `text=`
 resolve. The two classes compute an accessible name each in its own way:
 where hidden parts, pictures or line breaks make up a name, `~=` or
-`testid=` holds on both.
+`testid=` holds on both. Which elements have a role differs at the edges
+too: a button marked `role="presentation"` counts as one on full alone, a
+control under `content-visibility: hidden` on light alone.
 A frame whose document is of another origin (a payment form, say) is not
 entered: `goto` its own address where that is enough.
 

@@ -1,0 +1,15 @@
+// `back` ends on the page it goes to, however late the server answers.
+probe "exec-engine-back" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/late"
+        goto "/next"
+        back
+        url as=stands
+        expect "${stands}" ends-with "/late"
+        forward
+        url as=again
+        expect "${again}" ends-with "/next"
+    }
+}
