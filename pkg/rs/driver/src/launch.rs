@@ -569,7 +569,8 @@ impl Driver {
 
     /// Close one target; the session ends with it.
     pub fn close_target(&mut self, session: &Session) -> Result<(), Error> {
-        close_target(&self.transport, &session.target_id)?;
+        let closed = close_target(&self.transport, &session.target_id);
+        closed.or_else(gone_is_closed)?;
         self.disown(&session.target_id);
         Ok(())
     }
@@ -646,6 +647,14 @@ impl Drop for Driver {
     }
 }
 
+/// A page that closed itself is closed.
+pub(crate) fn gone_is_closed(error: Error) -> Result<(), Error> {
+    match error {
+        Error::Protocol(why) if why.contains("No target with given id") => Ok(()),
+        other => Err(other),
+    }
+}
+
 fn close_target(transport: &Transport, target: &str) -> Result<(), Error> {
     close_target_within(transport, target, Duration::from_secs(5))
 }
@@ -660,11 +669,7 @@ pub(crate) fn close_target_within(
     };
     let params = serde_json::to_value(&params)
         .map_err(|error| Error::Protocol(format!("{}: {error}", CloseTargetParams::METHOD)))?;
-    match transport.call(CloseTargetParams::METHOD, params, None, within) {
-        // A page that closed itself is closed.
-        Err(Error::Protocol(why)) if why.contains("No target with given id") => {}
-        closed => drop(closed?),
-    }
+    transport.call(CloseTargetParams::METHOD, params, None, within)?;
     Ok(())
 }
 

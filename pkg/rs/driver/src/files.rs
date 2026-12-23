@@ -41,7 +41,7 @@ const FOLLOWED: usize = 256;
 /// Any other link is a navigation, which ends with its page. A control
 /// within the link that takes the click for itself leaves it unfollowed.
 pub(crate) const TELL: &str = "wpSaves";
-pub(crate) const LISTEN: &str = "globalThis.wpHears||(globalThis.wpHears=1,addEventListener('click',v=>{\
+pub(crate) const LISTEN: &str = "Object.hasOwn(globalThis,'wpHears')||(Object.defineProperty(globalThis,'wpHears',{value:1}),addEventListener('click',v=>{\
      if(!(v instanceof MouseEvent))return;\
      const p=v.composedPath(),i=p.findIndex(n=>n instanceof HTMLAnchorElement||n instanceof HTMLAreaElement),a=p[i];\
      if(!a||!a.hasAttribute('download')||a.origin!==location.origin||!/^https?:$/.test(a.protocol))return;\

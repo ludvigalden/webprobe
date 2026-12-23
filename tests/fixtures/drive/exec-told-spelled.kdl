@@ -1,0 +1,10 @@
+// An address the browser spells in escapes is the one asked for.
+probe "told-spelled" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/å{b}|c"
+        title as=title
+        expect "${title}" ne "nowhere"
+    }
+}

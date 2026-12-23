@@ -1,0 +1,23 @@
+<!doctype html>
+<title>told3</title>
+<iframe id="outer"></iframe>
+<iframe class="more" srcdoc="<p id=n>one</p>"></iframe>
+<iframe class="more" srcdoc="<p id=n>two</p><button id=drop onclick='frameElement.remove()'>Drop</button>"></iframe>
+<iframe class="more" srcdoc="<p id=n>three</p>"></iframe>
+<form action="/sent"><input name="email" required /><button id="own">Go on</button></form>
+<button id="menu">Right</button>
+<p id="got">nothing</p>
+<script>
+  // A new document in the outer frame holds a new inner one.
+  let turn = 0;
+  window.renew = () => {
+    turn += 1;
+    outer.srcdoc = `<iframe id=inner srcdoc="<p id=turn>${turn}</p><button id=go onclick='top.renew()'>Go</button>"></iframe>`;
+  };
+  renew();
+  own.onclick = (event) => {
+    event.preventDefault();
+    got.textContent = "went on";
+  };
+  menu.oncontextmenu = () => menu.remove();
+</script>

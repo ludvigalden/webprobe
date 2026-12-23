@@ -1,0 +1,16 @@
+// The inner frame is found again in the new document of the outer one.
+probe "told-frame-anew" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#outer" {
+            in-frame "css=#inner" {
+                click "css=#go"
+                wait-text "css=#turn" eq "2"
+                text "css=#turn" as=turn
+            }
+        }
+        expect "${turn}" eq "2"
+    }
+}

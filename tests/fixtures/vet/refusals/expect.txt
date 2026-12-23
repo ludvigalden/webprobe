@@ -107,6 +107,7 @@ extension-force-twice.kdl            2    process-option-repeated
 operand-locator.kdl                  2    operand-locator
 field-argument.kdl                   2    field-argument
 locator-scope.kdl                    2    locator-scope                        stderr="`css=` and `testid=` do"
+locator-scope-popup.kdl              0    -
 optional-na.kdl                      2    optional-not-applicable
 optional-na-list.kdl                 2    optional-not-applicable
 optional-secret-only.kdl             2    optional-not-applicable              stderr="its only absorbable miss is a short secret"

@@ -361,7 +361,8 @@ impl CdpPage {
             {
                 context.parked.remove(at);
             }
-            if let Err(error) = self.driver.close_target_id(&target) {
+            let closed = self.driver.close_target_id(&target);
+            if let Err(error) = closed.or_else(crate::launch::gone_is_closed) {
                 first.get_or_insert(PageError::Backend(error));
             }
         }
@@ -434,7 +435,7 @@ impl CdpPage {
         let mut events = Vec::new();
         for target in strays {
             let (url, closed) = match &owned {
-                Some(owned) => (owned.close_stray(&target), true),
+                Some(owned) => owned.close_stray(&target),
                 None => {
                     let url = self.target_url(&target);
                     (url, self.driver.close_target_id(&target).is_ok())

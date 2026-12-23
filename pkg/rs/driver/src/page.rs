@@ -83,13 +83,25 @@ pub(crate) fn left_behind(error: &PageError) -> bool {
 }
 
 /// How a script says that the frame an `in-frame` block entered is gone,
-/// before the locator of it.
-const FRAME_GONE: &str = "webprobe-frame-gone ";
+/// before the locator of it. A page can throw words of its own through a
+/// script, so the mark holds what no page can know.
+fn frame_mark() -> &'static str {
+    use std::hash::BuildHasher as _;
+    static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        let drawn = || std::hash::RandomState::new().hash_one(std::process::id());
+        format!("webprobe-frame-gone-{:016x}{:016x} ", drawn(), drawn())
+    })
+}
 
 /// The document of the frame `target` entered, as an expression of any
 /// later script: the element entered, kept in webprobe's own world, and
-/// where the page has replaced it, the one element the locator matches
-/// now. Never another that came to match beside it.
+/// where the page has put another in its place, that one: the locator
+/// then matches as many as it did. Never one beside it.
+///
+/// A page's named elements answer for `window`'s properties in every
+/// world, so what webprobe keeps there is read only where it is
+/// `window`'s own.
 pub(crate) fn frame_expr(
     doc: &str,
     target: &str,
@@ -98,11 +110,13 @@ pub(crate) fn frame_expr(
 ) -> Result<String, PageError> {
     static ENTERED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let entered = ENTERED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let gone = quote(&format!("{FRAME_GONE}{target}"))?;
+    let gone = quote(&format!("{}{target}", frame_mark()))?;
     Ok(format!(
-        "((w,k)=>{{const m=w.wpFrames||(w.wpFrames={{}});let e=m[k];\
-         if(!e||!e.isConnected){{const l={doc}.querySelectorAll({selector});\
-         e=m[k]={any}||l.length===1?l[{index}]:null;}}\
+        "((w,k)=>{{const m=Object.hasOwn(w,'wpFrames')?w.wpFrames:\
+         Object.defineProperty(w,'wpFrames',{{value:Object.create(null)}}).wpFrames,D={doc},f=m[k]||(m[k]=Object.create(null));let e=f.e;\
+         if(!e||!e.isConnected||e.ownerDocument!==D){{const l=D.querySelectorAll({selector});\
+         e=({any}?!f.n||f.n===l.length:l.length===1)?l[{index}]:null;\
+         if(e){{f.e=e;f.n=l.length;}}}}\
          if(!e||!e.contentDocument)throw new Error({gone});\
          return e.contentDocument;}})(globalThis,'f{entered}')",
         any = ordinal.is_some(),
@@ -112,7 +126,7 @@ pub(crate) fn frame_expr(
 
 /// The locator of the frame that is gone, where a script threw that.
 pub fn frame_gone(threw: &str) -> Option<&str> {
-    Some(threw.split_once(FRAME_GONE)?.1)
+    Some(threw.split_once(frame_mark())?.1)
 }
 
 /// Three JavaScript functions every script over an element has. A form
@@ -2088,18 +2102,21 @@ impl CdpPage {
                 hit_point!(),
                 "const own=h=>{if(h===e||M(e,'contains',h))return true;\
              const l=M(h,'closest','label');return !!l&&l.control===e;};\
+             const brief=(k,s)=>s.length>200?' (its '+(k==='#'?'id':'class')+' of '+s.length+' characters)':k+s;\
              const name=h=>{const c=P(h,'classList');return P(h,'tagName').toLowerCase()+\
-             (P(h,'id')?'#'+P(h,'id'):c.length?'.'+c[0]:'');};\
+             (P(h,'id')?brief('#',P(h,'id')):c.length?brief('.',c[0]):'');};\
              const w=P(e,'ownerDocument').defaultView,g=globalThis;\
-             if(g.wpDown)g.wpDown.off();\
+             if(Object.hasOwn(g,'wpDown'))g.wpDown.off();\
              const heard=v=>{if(!v.isTrusted||g.wpDown.seen)return;g.wpDown.seen=1;const path=v.composedPath(),h=path[0];\
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&h.nodeType===1&&!own(h))g.wpDown.got=name(h);};\
              const came=v=>{if(!v.isTrusted||g.wpDown.up)return;g.wpDown.up=1;const path=v.composedPath(),h=path[0];\
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&!own(h))g.wpDown.lost=h.nodeType===1?name(h):'the page';};\
-             g.wpDown={off:()=>{w.removeEventListener('mousedown',heard,true);\
-             w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
+             const down={off:()=>{w.removeEventListener('mousedown',heard,true);\
+             w.removeEventListener('click',came,true);w.removeEventListener('invalid',held,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
+             Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
+             const held=v=>{if(v.isTrusted)g.wpDown.held=1;};w.addEventListener('invalid',held,true);\
              w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
              const h=at(hit(e));\
              if(!h||own(h))return JSON.stringify({done:1});\
@@ -2119,21 +2136,35 @@ impl CdpPage {
     /// What got the click just dispatched, where the target moved from
     /// under it after [`Self::over`] had looked: a clause as there. A page
     /// the click has left says nothing.
-    fn missed(&mut self, target: &str) -> String {
+    ///
+    /// And whether the browser held a form back, which it tells the field
+    /// that is not valid.
+    fn missed(&mut self, target: &str, button: Button) -> (String, bool) {
         let read = self.session().and_then(|page| {
             page.evaluate_in_world(
                 json!({
-                    "expression": "(d=>{if(d)d.off();return d?d.got||(d.lost?'!'+d.lost:''):'';})(globalThis.wpDown)",
+                    "expression": "(d=>{if(d)d.off();return d?(d.held?'v':' ')+(d.got||(d.lost?'!'+d.lost:'')):'';})(Object.hasOwn(globalThis,'wpDown')&&globalThis.wpDown)",
                     "returnByValue": true,
                 }),
                 OPENING_ROUND,
             )
             .map_err(backend)
         });
-        read.ok()
-            .and_then(|out| {
-                let name = out.pointer("/result/value")?.as_str()?;
+        let read = read.ok();
+        let told = read
+            .as_ref()
+            .and_then(|out| out.pointer("/result/value")?.as_str())
+            .unwrap_or_default();
+        let held = told.starts_with('v');
+        let said = told
+            .get(1..)
+            .and_then(|name| {
                 Some(match name.strip_prefix('!') {
+                    // Another button's click has other names.
+                    Some(_) if button != Button::Left => return None,
+                    Some("nothing") => format!(
+                        "; the page took {target} away as it was pressed, and no click on it was seen"
+                    ),
                     // The press was the target's, and the page changed
                     // before the release.
                     Some(lost) => format!(
@@ -2143,7 +2174,8 @@ impl CdpPage {
                     None => format!("; {target} moved as it was clicked: {name} got the click"),
                 })
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (said, held)
     }
 
     /// Where a pointer meets the one element a locator matches (its
@@ -2307,7 +2339,7 @@ const CLICKED: &str = "\
      const i=o&&!M(o,'hasAttribute','novalidate')&&!M(b,'hasAttribute','formnovalidate')\
      &&M(o,'querySelector','input:invalid,select:invalid,textarea:invalid');\
      return JSON.stringify({d:!!M(e,'closest',':disabled'),h:h,\
-     f:i?P(i,'localName')+(i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
+     f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
@@ -3254,15 +3286,6 @@ impl BrowserDriver for CdpPage {
         } else {
             String::new()
         };
-        // The browser keeps such a form back and tells only a person why.
-        if !light
-            && button == Button::Left
-            && let Some(field) = read.get("f").and_then(Json::as_str)
-        {
-            off.push_str(&format!(
-                "; the browser does not send its form while {field} is not valid"
-            ));
-        }
         if light {
             let said = self.click_node(target)?;
             self.doubtful = !off.is_empty();
@@ -3272,7 +3295,13 @@ impl BrowserDriver for CdpPage {
             let (x, y) = self.center(target)?;
             let mut over = self.over(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
-            let missed = self.missed(target);
+            let (missed, held) = self.missed(target, button);
+            // The browser keeps such a form back and tells only a person why.
+            if held && let Some(field) = read.get("f").and_then(Json::as_str) {
+                off.push_str(&format!(
+                    "; the browser does not send its form while {field} is not valid"
+                ));
+            }
             if over.is_empty() {
                 over = missed;
             }
@@ -3803,10 +3832,11 @@ impl BrowserDriver for CdpPage {
             // the page under its frame depth.
             let index = self.frames.len();
             self.keep_object(&object, index)?;
-            let gone = quote(&format!("{FRAME_GONE}{target}"))?;
+            let gone = quote(&format!("{}{target}", frame_mark()))?;
             self.frames.push(format!(
                 "((e)=>{{if(!e||!e.contentDocument)throw new Error({gone});\
-                 return e.contentDocument;}})((window.__webprobeKeep||[])[{index}])"
+                 return e.contentDocument;}})\
+                 (Object.hasOwn(window,'__webprobeKeep')?window.__webprobeKeep[{index}]:null)"
             ));
             return Ok(());
         }

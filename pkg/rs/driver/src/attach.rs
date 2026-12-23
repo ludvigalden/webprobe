@@ -30,6 +30,8 @@ const RELEASE_CAP: Duration = Duration::from_secs(2);
 /// How long a page the run did not ask for may take to name its address
 /// before it closes: whoever types meanwhile types into it.
 const NAMED_CAP: Duration = Duration::from_millis(100);
+/// The address an unasked page showed, and whether it was there to close.
+type Told = (Option<String>, bool);
 /// How often the end looks for pages opened since it last looked.
 const RELEASE_ROUNDS: usize = 4;
 
@@ -88,9 +90,11 @@ pub struct Owned {
     /// The contexts the run made.
     contexts: Arc<Mutex<Vec<String>>>,
     /// The pages that opened unasked, closed: the address each showed.
-    strays: Arc<Mutex<BTreeMap<String, Option<String>>>>,
+    strays: Arc<Mutex<BTreeMap<String, Told>>>,
     /// Set while a page that opens may bring the file a `download` awaits.
     awaits_file: Arc<AtomicBool>,
+    /// When the last unasked page was closed.
+    last_stray: Arc<Mutex<Option<Instant>>>,
     /// The profile in use as the run began, by its context: left to the
     /// browser, each page would open in the one whose window was used last.
     profile: Option<Arc<str>>,
@@ -160,6 +164,7 @@ impl Owned {
             files: files.clone(),
             contexts: Arc::default(),
             strays: Arc::default(),
+            last_stray: Arc::default(),
             awaits_file: Arc::default(),
             profile,
         };
@@ -202,15 +207,21 @@ impl Owned {
     }
 
     /// Close a page that opened unasked, once, and say what address it
-    /// showed.
-    pub(crate) fn close_stray(&self, target: &str) -> Option<String> {
+    /// showed, and whether it was still there to close.
+    pub(crate) fn close_stray(&self, target: &str) -> Told {
         let mut strays = self.strays.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(url) = strays.get(target) {
-            return url.clone();
+        if let Some(told) = strays.get(target) {
+            return told.clone();
         }
-        let until = Instant::now() + NAMED_CAP;
+        // Of many at once, only the first is waited for.
+        let mut last = self
+            .last_stray
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let burst = last.is_some_and(|last| last.elapsed() < NAMED_CAP * 5);
+        let until = Instant::now() + if burst { Duration::ZERO } else { NAMED_CAP };
         let mut url = None;
-        while url.is_none() && Instant::now() < until {
+        loop {
             let asked = json!({ "targetId": target });
             let Ok(info) = self
                 .transport
@@ -223,15 +234,18 @@ impl Owned {
                 .and_then(Value::as_str)
                 .filter(|url| !url.is_empty())
                 .map(str::to_owned);
-            if url.is_none() {
-                std::thread::sleep(Duration::from_millis(5));
+            if url.is_some() || Instant::now() >= until {
+                break;
             }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        if close_target_within(&self.transport, target, RELEASE_CAP).is_ok() {
+        let closed = close_target_within(&self.transport, target, RELEASE_CAP).is_ok();
+        if closed {
             self.remove(target);
         }
-        strays.insert(target.to_owned(), url.clone());
-        url
+        *last = Some(Instant::now());
+        strays.insert(target.to_owned(), (url.clone(), closed));
+        (url, closed)
     }
 
     /// The context of the profile the run's unnamed pages open in.

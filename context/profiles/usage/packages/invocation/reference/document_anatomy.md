@@ -642,8 +642,9 @@ class the page left behind can still be read until the next one answers:
 after a click that says `the page it opens has not come`, wait for the
 next page before a read.
 
-A page that closes itself under a step, or goes on to another before the
-step is done, ends the step as `page-gone` (exit 3).
+A page that closes itself before a step, or goes on to another while the
+step works on it, ends the step as `page-gone` (exit 3); an `eval` that
+waits as the page closes runs to its bound first.
 
 On the light class a `click` also reaches an element that is not shown,
 which no person could click; the step ends `ok` and says so. On the full

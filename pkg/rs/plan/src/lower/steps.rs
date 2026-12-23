@@ -804,9 +804,11 @@ fn locator_scope(
     let place = if name == "field" && (tree || matches!(parsed, Locator::Text { .. })) {
         "a list field's `of=`"
     } else if tree
+        // The page of a popup opened in there is a document of its own.
         && ancestors(lowering, at)
             .iter()
-            .any(|name| name == "in-frame")
+            .find(|name| ["in-frame", "page"].contains(&name.as_str()))
+            .is_some_and(|name| name == "in-frame")
     {
         "an `in-frame` block"
     } else {

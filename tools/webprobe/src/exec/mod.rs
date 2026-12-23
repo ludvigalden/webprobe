@@ -8865,10 +8865,13 @@ fn other_document(asked: &str, landed: &str) -> bool {
         Some((host, port, uri.path().to_owned()))
     };
     match (place(asked), place(landed)) {
-        // A path with a dot segment or an escape is spelled anew.
+        // A path with a dot segment or a sign to escape is spelled anew.
         (Some(asked), Some(landed)) => {
             asked != landed
-                && !asked.2.contains(['%', '\\', '"', '<', '>'])
+                && asked.2.is_ascii()
+                && !asked
+                    .2
+                    .contains(['%', '\\', '"', '<', '>', '{', '}', '|', '^', '`'])
                 && !asked.2.contains("/.")
         }
         _ => false,

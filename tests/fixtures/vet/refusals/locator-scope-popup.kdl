@@ -1,0 +1,16 @@
+// The page of a popup opened inside a frame is a document of its own:
+// a role resolves there.
+probe "locator-scope-popup" {
+    class full
+    page {
+        in-frame "css=#a" {
+            popup "p" {
+                click "css=#o"
+                page "p" {
+                    text "role=heading" as=t
+                }
+            }
+        }
+        expect "${t}" eq "x"
+    }
+}

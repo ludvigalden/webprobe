@@ -1480,10 +1480,16 @@ exec-told-status-full mode=exec doc=told-status page=told.html class=full exit=3
 exec-told-space-light mode=exec doc=told-space page=told.html exit=1 stdout="1\u{a0}200"%20eq%20"1%20200"
 exec-told-frame-kept-full mode=exec doc=told-frame-kept page=told2.html class=full exit=0
 exec-told-frame-gone-full mode=exec doc=told-frame-gone page=told2.html class=full exit=3 codes=locator-zero stdout=the%20block%20entered%20is%20gone
-exec-told-replaced-full mode=exec doc=told-replaced page=told2.html class=full exit=0 stdout=replaced%20css=#swapped%20as%20it%20was%20pressed
+exec-told-replaced-full mode=exec doc=told-replaced page=told2.html class=full exit=0 stdout=took%20css=#swapped%20away%20as%20it%20was%20pressed
 exec-told-covered-full mode=exec doc=told-covered page=told2.html class=full exit=0 stdout=replaced%20css=#covered%20as%20it%20was%20pressed
 exec-told-taken-back-full mode=exec doc=told-taken-back page=told2.html class=full exit=3 codes=action-no-effect stdout=stayed%20unchecked
 exec-told-flood-light mode=exec doc=told-flood page=told2.html exit=1 stdout=and%201950%20more
 exec-told-flood-full mode=exec doc=told-flood page=told2.html class=full exit=1 stdout=and%201950%20more
 exec-told-closed-full mode=exec doc=told-closed page=told2.html class=full exit=3 codes=page-gone stdout=the%20page%20closed%20itself
 exec-list-filled-light           mode=exec doc=list-filled exit=0 page=text.html
+exec-told-frame-anew-full mode=exec doc=told-frame-anew page=told3.html class=full exit=0
+exec-told-frame-nth-full mode=exec doc=told-frame-nth page=told3.html class=full exit=3 codes=locator-zero stdout=the%20block%20entered%20is%20gone
+exec-told-own-send-full mode=exec doc=told-own-send page=told3.html class=full exit=0 stdout-lacks=not%20valid
+exec-told-right-full mode=exec doc=told-right page=told3.html class=full exit=0 stdout-lacks=pressed
+exec-told-spelled-light mode=exec doc=told-spelled page=told3.html exit=0 stdout-lacks=ended
+exec-told-spelled-full mode=exec doc=told-spelled page=told3.html class=full exit=0 stdout-lacks=ended
