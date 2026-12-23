@@ -20,7 +20,9 @@ matrix label="widths" {
 - **Axes are just names and values.** The matrix sets nothing by
   itself: steps in the body apply each axis — `viewport` for widths,
   heights and `dpr=`, `emulate` for `color-scheme=`, `reduced-motion=`,
-  `locale=` and `timezone=`.
+  `locale=` and `timezone=`. `locale=` sets how the page writes dates and
+  numbers (`Intl`), not `navigator.language`: for a page that picks its
+  language, give the `context` an `identity accept-language=`.
 - **Every axis must be read.** An axis that no step in the body
   references is refused at vet; it would multiply cells that test
   nothing.
