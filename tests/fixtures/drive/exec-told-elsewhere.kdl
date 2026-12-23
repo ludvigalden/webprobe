@@ -1,0 +1,12 @@
+// A navigation the server sends elsewhere says where it ended.
+probe "told-elsewhere" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        set-cookie "turn" "sign-in" url="{{BASE}}/"
+        goto "/account"
+        url as=at
+        expect "${at}" ends-with "/sign-in"
+    }
+}

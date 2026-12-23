@@ -1460,3 +1460,21 @@ exec-serve-streams mode=exec doc=serve-streams exit=0 serves=1 serve-healthy=1
 exec-navigation-mailto mode=exec doc=navigation-mailto class=full exit=0
 exec-visible-boxless-light mode=exec doc=visible-boxless exit=0
 exec-visible-boxless-full mode=exec doc=visible-boxless class=full exit=0
+# What a step says for whoever reads its line alone: why nothing came of
+# it, where it ended, and what it last saw.
+exec-told-form-full mode=exec doc=told-form page=told.html class=full exit=0 stdout=form%20while%20input[name=email]%20is%20not%20valid
+exec-told-not-shown-light mode=exec doc=told-not-shown page=told.html exit=0 stdout=it%20is%20not%20shown
+exec-told-elsewhere-light mode=exec doc=told-elsewhere page=told.html exit=0 format=agent stdout=ended%20at%20http hops=1
+exec-told-elsewhere-full mode=exec doc=told-elsewhere page=told.html class=full exit=0 stdout=ended%20at%20http hops=1
+exec-told-until-light mode=exec doc=told-until page=told.html exit=3 codes=bound-exhausted stdout=last%20compared%20"loading"%20eq%20"ready"
+exec-told-repeat-light mode=exec doc=told-repeat page=told.html exit=3 codes=bound-exhausted stdout=last%20compared%20"loading"%20eq%20"ready"
+exec-told-number-light mode=exec doc=told-number page=told.html exit=3 codes=operand-invalid stdout=first,%20"12,50",%20is%20none
+exec-told-absent-light mode=exec doc=told-absent page=told.html exit=3 codes=step-timeout stdout=(nothing%20matches%20it)
+exec-told-unshown-light mode=exec doc=told-unshown page=told.html exit=3 codes=step-timeout stdout=(it%20is%20in%20the%20page,%20but%20not%20shown)
+exec-told-unshown-full mode=exec doc=told-unshown page=told.html class=full exit=3 codes=step-timeout stdout=(it%20is%20in%20the%20page,%20but%20not%20shown)
+exec-told-refused-light mode=exec doc=told-refused page=told.html exit=3 codes=download-failed stdout=HTTP%20404,%20not%20a%20file hops=1
+exec-told-refused-full mode=exec doc=told-refused page=told.html class=full exit=3 codes=download-failed stdout-lacks=broke hops=1
+exec-told-optional-light mode=exec doc=told-optional page=told.html exit=0 format=agent stdout=::%20locator-zero elisions=optional_misses:1
+exec-told-status-light mode=exec doc=told-status page=told.html exit=3 codes=navigation-failed stdout=/orders) hops=1
+exec-told-status-full mode=exec doc=told-status page=told.html class=full exit=3 codes=navigation-failed stdout=/orders) hops=1
+exec-told-space-light mode=exec doc=told-space page=told.html exit=1 stdout="1\u{a0}200"%20eq%20"1%20200"

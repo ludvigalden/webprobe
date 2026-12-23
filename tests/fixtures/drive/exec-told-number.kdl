@@ -1,0 +1,10 @@
+// A comparison of numbers names the value that is none.
+probe "told-number" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=#price" as=price
+        expect "${price}" gt 5
+    }
+}

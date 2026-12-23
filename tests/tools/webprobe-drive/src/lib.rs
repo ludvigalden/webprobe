@@ -231,7 +231,7 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("stdout="))
                 .unwrap_or_default()
-                .to_owned(),
+                .replace("%20", " "),
             stdout_lacks: row
                 .options
                 .iter()

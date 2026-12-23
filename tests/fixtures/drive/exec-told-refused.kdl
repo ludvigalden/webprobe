@@ -1,0 +1,12 @@
+// A `download` link the server answers with an error sends no file.
+probe "told-refused" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        download timeout-ms=8000 as=saved show=path {
+            click "css=#refused"
+        }
+        expect "${saved}" contains "report"
+    }
+}

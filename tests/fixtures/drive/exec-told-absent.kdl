@@ -1,0 +1,11 @@
+// A wait that ran out says that nothing matched.
+probe "told-absent" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "css=#nowhere" visible timeout-ms=300
+        count "css=#kept" as=n
+        expect "${n}" eq 1
+    }
+}

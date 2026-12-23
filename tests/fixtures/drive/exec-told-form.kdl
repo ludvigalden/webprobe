@@ -1,0 +1,11 @@
+// The browser keeps a form with an invalid field back: the click says so.
+probe "told-form" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#send"
+        url as=at
+        expect "${at}" not-contains "sent"
+    }
+}

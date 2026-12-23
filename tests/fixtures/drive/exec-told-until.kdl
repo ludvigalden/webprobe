@@ -1,0 +1,13 @@
+// A loop that ran out says what it last compared.
+probe "told-until" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        retry-until every-ms=20 max=3 {
+            text "css=#state" as=state
+            until "${state}" eq "ready"
+        }
+        expect "1" eq 1
+    }
+}
