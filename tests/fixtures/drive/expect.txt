@@ -1574,3 +1574,10 @@ exec-told-typed-shadow-light mode=exec doc=told-typed-shadow page=told10.html ex
 exec-told-typed-shadow-full mode=exec doc=told-typed-shadow page=told10.html class=full exit=0
 exec-told-broken-wait-light mode=exec doc=told-broken-wait page=told10.html exit=3 codes=pattern-invalid
 exec-told-frame-edge-full mode=exec doc=told-frame-edge page=told11.html class=full exit=0
+exec-told-dense-full mode=exec doc=told-dense page=told12.html class=full exit=0
+exec-told-left-full mode=exec doc=told-left page=told12.html class=full exit=3 codes=screenshot-failed
+exec-told-moving-full mode=exec doc=told-moving page=told12.html class=full exit=0
+exec-told-plain-page-full mode=exec doc=told-plain-page page=told13.html class=full exit=0
+exec-told-unread-full mode=exec doc=told-unread page=told13.html class=full exit=0 hops=1
+exec-told-folder-full mode=exec doc=told-folder page=told13.html class=full exit=3 codes=action-no-effect stdout=a%20person%20could%20not
+exec-told-rtl-full mode=exec doc=told-rtl page=told14.html class=full exit=3 codes=screenshot-failed

@@ -1,0 +1,11 @@
+// An answer whose body no script reads is bound without it.
+probe "told-unread" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  page {
+    goto "/"
+    response "**/told" as=file timeout-ms=3000 { click "css=#save"; }
+    expect "${file.status}" eq "200"
+    wait-text "css=#said" eq "answered"
+  }
+}

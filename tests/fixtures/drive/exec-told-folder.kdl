@@ -1,0 +1,11 @@
+// A folder field takes no file on full, and a disabled one says so.
+probe "told-folder" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  page {
+    goto "/"
+    upload "css=#off" "tests/fixtures/drive/exec.html"
+    upload "css=#dir" "tests/fixtures/drive/exec.html"
+    expect "1" eq "1"
+  }
+}

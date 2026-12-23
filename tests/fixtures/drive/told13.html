@@ -1,0 +1,12 @@
+<!doctype html>
+<title>told13</title>
+<a id="a" download="row.txt" href="data:text/plain,row">File</a>
+<button id="save">Save</button>
+<p id="said"></p>
+<input id="dir" type="file" webkitdirectory />
+<input id="off" type="file" disabled />
+<script>
+  window.asks = String(print).includes("native");
+  save.onclick = () =>
+    fetch("/told").then((r) => (said.textContent = "answered"));
+</script>

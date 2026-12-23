@@ -1,0 +1,15 @@
+// A download changes nothing on the pages after it.
+probe "told-plain-page" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard page-error=fail
+  page {
+    goto "/"
+    download as=one { click "css=#a"; }
+    download as=two { click "css=#a"; }
+    goto "/"
+    goto "/"
+    eval "window.asks" as=asks reason="whether print is the browser's"
+    expect "${asks}" eq "true"
+  }
+}
