@@ -590,14 +590,7 @@ impl Catalog {
                 )
             }
             "DOM.getDocument" => (json!({ "root": { "nodeId": 1 } }), Vec::new()),
-            "DOM.querySelector" => {
-                let selector = params
-                    .get("selector")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let node = if self.matches(selector) > 0 { 10 } else { 0 };
-                (json!({ "nodeId": node }), Vec::new())
-            }
+            "DOM.requestNode" => (json!({ "nodeId": 10 }), Vec::new()),
             "LP.clickNode" => {
                 // The one node a click reaches here is the `next` link.
                 if self.matches("a.next") > 0 {
@@ -610,7 +603,18 @@ impl Catalog {
                     .get("expression")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let value = self.evaluate(own_script(expression))?;
+                let script = own_script(expression);
+                // An action asks for the element itself, not for a text.
+                if params.get("returnByValue") == Some(&json!(false)) {
+                    let found = self.matches(&selector_of(script)?) > 0;
+                    let object = if found {
+                        json!({ "type": "object", "objectId": "fixture-object" })
+                    } else {
+                        json!({ "type": "object", "subtype": "null", "value": null })
+                    };
+                    return Some((json!({ "result": object }), Vec::new()));
+                }
+                let value = self.evaluate(script)?;
                 (
                     json!({ "result": { "type": "string", "value": value } }),
                     Vec::new(),
