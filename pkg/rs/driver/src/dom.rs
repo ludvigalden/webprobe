@@ -48,13 +48,15 @@ impl CdpPage {
     /// The document's every element's normalised text, in document
     /// order — the one list every `text=` match is an index of. Script
     /// and style bodies never answer: the read definition's own
-    /// exclusion, so a locator cannot land on code.
+    /// exclusion, so a locator cannot land on code. Nor does the head:
+    /// a title spelled as the heading is no second place on the page.
     fn text_inventory(&mut self) -> Result<Vec<Option<String>>, PageError> {
         let script = format!(
             "(function(){{const D={doc};const out=[];\
+             const head=Reflect.get(Document.prototype,'head',D);\
              for(const e of D.querySelectorAll('*')){{\
              const g=Reflect.get(Element.prototype,'tagName',e),code=g==='SCRIPT'||g==='STYLE';\
-             out.push(code?null:({norm})(e));}}\
+             out.push(code||(head&&Node.prototype.contains.call(head,e))?null:({norm})(e));}}\
              return JSON.stringify(out);}})()",
             doc = self.doc_expr(),
             norm = TEXT_NORM,

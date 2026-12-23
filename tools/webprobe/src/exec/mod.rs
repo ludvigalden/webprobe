@@ -2498,15 +2498,19 @@ impl Interp<'_, '_> {
         let info = info(step);
         let mut detail = self.detail(&info);
         let timeout = self.step_bound(&info);
+        // What a `goto` asked for: as the document spells it, resolved.
+        let mut asked = None;
         let attempted = match step {
             Step::Goto {
                 url, wait_until, ..
             } => match self.resolve_url(url) {
-                Ok(url) => {
+                Ok(address) => {
                     // The navigation's own target is internal to the
                     // external guard from here on.
-                    self.allow_origin(&url);
-                    self.driver.goto(&url, *wait_until, timeout)
+                    self.allow_origin(&address);
+                    let went = self.driver.goto(&address, *wait_until, timeout);
+                    asked = Some((KdlValue::String(url.clone()), address));
+                    went
                 }
                 Err(why) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
@@ -2535,9 +2539,33 @@ impl Interp<'_, '_> {
                         self.bind(into, Val::Scalar(Scalar::Str(url)), source);
                     }
                 }
+                // A document that was sent elsewhere, as to a sign-in,
+                // explains what the steps after it miss.
+                let mut elsewhere = false;
+                if detail.capture.is_none()
+                    && let Some((spelled, address)) = &asked
+                    && let Ok(url) = self.driver.page_url()
+                    && other_document(address, &url)
+                {
+                    detail.observed = Some(format!("ended at {}", self.shown(&[spelled], url)));
+                    elsewhere = true;
+                }
                 detail.duration_ms = Some(elapsed_ms(started));
-                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if elsewhere {
+                    record = record.reporting();
+                }
+                self.record(record);
                 Ok(Flow::Next)
+            }
+            Err(PageError::NavigationFailed(why)) => {
+                let why = match asked {
+                    Some((spelled, address)) if !why.contains(&address) => {
+                        format!("{why} ({})", self.shown(&[&spelled], address))
+                    }
+                    _ => why,
+                };
+                self.failed(PageError::NavigationFailed(why), &info, detail, started)
             }
             Err(error) => self.failed(error, &info, detail, started),
         }
@@ -2752,6 +2780,7 @@ impl Interp<'_, '_> {
         let mut flow = Flow::Next;
         let mut held = false;
         let mut missed = None;
+        let mut last = String::new();
         self.scopes.push(BTreeMap::new());
         for attempt in 1..=*max {
             // Each poll binds afresh, so the frame a held poll leaves
@@ -2795,6 +2824,9 @@ impl Interp<'_, '_> {
                     break;
                 }
                 Ok(false) => {
+                    if missed.is_none() {
+                        last = self.last_judged(check);
+                    }
                     let every = Duration::from_millis(*every_ms);
                     let started = Instant::now();
                     while started.elapsed() < every {
@@ -2821,7 +2853,7 @@ impl Interp<'_, '_> {
         } else if matches!(flow, Flow::Next) {
             let row_info = self.cond_info(&check.site, check, "until");
             let detail = self.detail(&row_info);
-            let mut why = format!("`until` never held within the retry bound of {max}");
+            let mut why = format!("`until` never held within the retry bound of {max}{last}");
             if let Some(miss) = missed {
                 why.push_str(&format!("; the last poll's read missed: {miss}"));
             }
@@ -4510,7 +4542,7 @@ impl Interp<'_, '_> {
         } else {
             format!("no {filter} request to {pattern} within {within_ms} ms")
         };
-        detail.expected = Some(Expected::new("none", wanted, None));
+        detail.expected = Some(Expected::new("expected", wanted, None));
         // Light loads no frame's document, nor what one would ask for.
         let frames = if seen.is_none() && self.class == "light" {
             self.driver.count("css=iframe[src]").unwrap_or(0)
@@ -6255,6 +6287,7 @@ impl Interp<'_, '_> {
         };
         let mut flow = Flow::Next;
         let mut held = until.is_none();
+        let mut last = String::new();
         let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
         for at in 0..*times {
@@ -6302,7 +6335,7 @@ impl Interp<'_, '_> {
                         );
                         break;
                     }
-                    Ok(false) => {}
+                    Ok(false) => last = self.last_judged(until),
                 }
             }
         }
@@ -6316,7 +6349,7 @@ impl Interp<'_, '_> {
                 detail,
                 &row_info,
                 Code::BoundExhausted,
-                format!("`until` never held within the repeat bound of {times}"),
+                format!("`until` never held within the repeat bound of {times}{last}"),
             )?;
         }
         let frame = self.scopes.pop().unwrap_or_default();
@@ -6537,8 +6570,12 @@ impl Interp<'_, '_> {
                     .operands(actual, expected)
                     .map_err(|why| (Code::UnsetVariable, why))
                     .and_then(|(left, right)| {
-                        let held = compare_vals(&left, *op, &right, tol.as_deref())
-                            .map_err(|error| self.told(expected, error))?;
+                        let held = self.compared(
+                            (actual, &left),
+                            *op,
+                            (expected, &right),
+                            tol.as_deref(),
+                        )?;
                         if !held {
                             // `count-eq` judges the length, so that is
                             // what it saw.
@@ -6977,13 +7014,60 @@ impl Interp<'_, '_> {
         false
     }
 
+    /// [`compare_vals`], its error naming the value that is no number.
+    fn compared(
+        &self,
+        (actual, left): (&KdlValue, &Val),
+        op: Op,
+        (expected, right): (&KdlValue, &Val),
+        tol: Option<&str>,
+    ) -> Result<bool, (Code, String)> {
+        compare_vals(left, op, right, tol).map_err(|(code, why)| {
+            let none = |which: &str, operand: &KdlValue, value: &Val| {
+                let value = brief(&self.shown(&[operand], value.render()));
+                format!("the {which}, {value}, is none")
+            };
+            let why = if let Some(head) = why.strip_suffix(NO_FIRST) {
+                format!("{head}{}", none("first", actual, left))
+            } else if let Some(head) = why.strip_suffix(NO_SECOND) {
+                format!("{head}{}", none("second", expected, right))
+            } else {
+                why
+            };
+            self.told(expected, (code, why))
+        })
+    }
+
     /// One `if` or `until` comparison, over the same operand and
     /// operator semantics a check uses.
     fn judge(&self, cond: &Cond) -> Result<bool, (Code, String)> {
         match (self.operand(&cond.actual), self.operand(&cond.expected)) {
-            (Ok(left), Ok(right)) => compare_vals(&left, cond.op, &right, cond.tol.as_deref())
-                .map_err(|error| self.told(&cond.expected, error)),
+            (Ok(left), Ok(right)) => self.compared(
+                (&cond.actual, &left),
+                cond.op,
+                (&cond.expected, &right),
+                cond.tol.as_deref(),
+            ),
             (Err(why), _) | (_, Err(why)) => Err((Code::UnsetVariable, why)),
+        }
+    }
+
+    /// What an `until` that did not hold compared, for the error of a
+    /// loop that ran out: a long value is told by its length.
+    fn last_judged(&self, cond: &Cond) -> String {
+        let told = |operand: &KdlValue| {
+            let value = self.operand(operand).ok()?;
+            let text = match (&value, cond.op) {
+                (Val::List(rows), Op::CountEq) => format!("a list of {}", rows.len()),
+                _ => value.render(),
+            };
+            Some(brief(&self.shown(&[operand], text)))
+        };
+        match (told(&cond.actual), told(&cond.expected)) {
+            (Some(left), Some(right)) => {
+                format!("; it last compared {left} {} {right}", op_spelling(cond.op))
+            }
+            _ => String::new(),
         }
     }
 
@@ -7139,10 +7223,19 @@ impl Interp<'_, '_> {
         message: String,
         retry: Option<bool>,
     ) -> Result<Flow, Failure> {
-        let _ = info;
+        // A check that could not judge is a check all the same.
+        let check = match info.name.as_str() {
+            "expect" | "expect-all-matches" => Some(Check::Expect),
+            "expect-fields" => Some(Check::ExpectFieldsRow),
+            "expect-focused" => Some(Check::ExpectFocused),
+            "expect-ordered" => Some(Check::ExpectOrdered),
+            "expect-same-set" => Some(Check::ExpectSameSet),
+            "until" => Some(Check::RepeatUntil),
+            _ => None,
+        };
         let mut detail = detail;
         detail.observed = Some(message);
-        let mut record = Record::new(Status::Error, None)
+        let mut record = Record::new(Status::Error, check)
             .with_detail(detail)
             .with_code(code);
         if let Some(retry) = retry {
@@ -8682,6 +8775,30 @@ fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
     ))
 }
 
+/// Whether a page at `landed` stands on another document than the
+/// `asked` address: by host and path, as an engine spells an address its
+/// own way. One no parser here reads says nothing.
+fn other_document(asked: &str, landed: &str) -> bool {
+    let place = |address: &str| {
+        let uri: ureq::http::Uri = address.split('#').next()?.parse().ok()?;
+        let host = uri.host()?.to_ascii_lowercase();
+        let port = uri.port_u16().unwrap_or(match uri.scheme_str()? {
+            "https" => 443,
+            _ => 80,
+        });
+        Some((host, port, uri.path().to_owned()))
+    };
+    match (place(asked), place(landed)) {
+        // A path with a dot segment or an escape is spelled anew.
+        (Some(asked), Some(landed)) => {
+            asked != landed
+                && !asked.2.contains(['%', '\\', '"', '<', '>'])
+                && !asked.2.contains("/.")
+        }
+        _ => false,
+    }
+}
+
 /// Elapsed milliseconds, rounded up to at least one: a step that ran
 /// never records the suspect zero, however fast it was.
 fn elapsed_ms(started: Instant) -> u64 {
@@ -8813,6 +8930,20 @@ fn compare_vals(
     }
 }
 
+/// What [`compare`] says of the operand that is no number, which it
+/// cannot name: only the walk knows whether a value is a secret's.
+const NO_FIRST: &str = "the first value is none";
+const NO_SECOND: &str = "the second value is none";
+
+/// A value as a message quotes it. A long one is told by its length: a
+/// cut could leave a part of a secret, which no longer reads as one.
+fn brief(text: &str) -> String {
+    match text.chars().count() {
+        0..=120 => format!("{text:?}"),
+        long => format!("a text of {long} characters"),
+    }
+}
+
 /// One comparison, numeric when both operands parse as numbers.
 fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Result<bool, String> {
     // Two whole numbers are compared digit by digit: past 2^53 a float
@@ -8843,8 +8974,8 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
                 "`{spelling}` compares two numbers, and {}",
                 match (left, right) {
                     (None, None) => "neither value is one",
-                    (None, _) => "the first value is none",
-                    _ => "the second value is none",
+                    (None, _) => NO_FIRST,
+                    _ => NO_SECOND,
                 }
             )),
         }

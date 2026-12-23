@@ -266,7 +266,7 @@ impl Step {
     /// its head, everything else as it is.
     pub(crate) fn observed_shown(&self) -> Option<std::borrow::Cow<'_, str>> {
         let observed = self.detail.observed.as_deref()?;
-        Some(match self.check {
+        Some(match self.check.filter(|_| self.status != Status::Error) {
             Some(
                 Check::Expect
                 | Check::ExpectFieldsRow

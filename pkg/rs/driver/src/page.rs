@@ -2242,6 +2242,18 @@ pub(crate) fn box_took(
     }
 }
 
+/// What a `click` asks of its element first: whether it is disabled,
+/// whether it is not shown, and the field that keeps the form it sends
+/// from being sent.
+const CLICKED: &str = "\
+     let h=false;for(let p=e;p&&!h;p=P(p,'parentElement'))\
+     h=P(p,'ownerDocument').defaultView.getComputedStyle(p).display==='none';\
+     const b=M(e,'closest','button,input'),o=b&&/^(submit|image)$/.test(b.type)&&b.form;\
+     const i=o&&!M(o,'hasAttribute','novalidate')&&!M(b,'hasAttribute','formnovalidate')\
+     &&M(o,'querySelector','input:invalid,select:invalid,textarea:invalid');\
+     return JSON.stringify({d:!!M(e,'closest',':disabled'),h:h,\
+     f:i?P(i,'localName')+(i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
+
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
      v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
@@ -3156,18 +3168,26 @@ impl BrowserDriver for CdpPage {
         }
         // A disabled control ignores a person's click, so the words say so.
         // A read that fails says nothing: the click finds what is wrong.
-        let off = self
-            .act_checked(
-                target,
-                "return JSON.stringify({d:!!M(e,'closest',':disabled')});",
-            )
-            .is_ok_and(|read| read.get("d").and_then(Json::as_bool) == Some(true));
-        let off = if off {
-            "; it is disabled and ignores a click"
+        let read = self.act_checked(target, CLICKED).unwrap_or_default();
+        let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
+        let light = self.light() && !coordinate;
+        let mut off = if holds("d") {
+            "; it is disabled and ignores a click".to_owned()
+        } else if light && holds("h") {
+            "; it is not shown, and a person could not click it".to_owned()
         } else {
-            ""
+            String::new()
         };
-        if self.light() && !coordinate {
+        // The browser keeps such a form back and tells only a person why.
+        if !light
+            && button == Button::Left
+            && let Some(field) = read.get("f").and_then(Json::as_str)
+        {
+            off.push_str(&format!(
+                "; the browser does not send its form while {field} is not valid"
+            ));
+        }
+        if light {
             let said = self.click_node(target)?;
             self.doubtful = !off.is_empty();
             Ok(format!("{said}{off}"))

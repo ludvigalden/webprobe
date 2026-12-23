@@ -306,8 +306,15 @@ impl CdpPage {
             }
             if started.elapsed() >= timeout {
                 let spelling = state_spelling(state);
+                let seen = if read.get("z").is_some() {
+                    " (nothing matches it)"
+                } else if matches!(state, ElementState::Visible) {
+                    " (it is in the page, but not shown)"
+                } else {
+                    ""
+                };
                 return Err(PageError::TimedOut(
-                    format!("{spelling} of {target}"),
+                    format!("{spelling} of {target}{seen}"),
                     timeout.as_millis() as u64,
                 ));
             }

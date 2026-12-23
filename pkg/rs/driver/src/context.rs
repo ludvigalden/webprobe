@@ -1574,6 +1574,7 @@ impl CdpPage {
         let session = self.page_mut()?.clone();
         if let Some(owned) = self.driver.owned() {
             owned.files().keep(into);
+            owned.await_file(true);
             self.download = Some(DownloadWatch::Attached {
                 answered: session.subscribe("Network.responseReceived"),
                 coming: Coming::watch(&session),
@@ -1677,6 +1678,7 @@ impl CdpPage {
                     let late = matches!(taken, Err(PageError::TimedOut(..)));
                     let vain = late && !coming.read() && !owned.files().coming(&owned, mark);
                     owned.files().unmark(vain.then_some(&*coming.session));
+                    owned.await_file(false);
                 }
                 return taken;
             }
@@ -1756,6 +1758,7 @@ impl CdpPage {
             && let Some(owned) = self.driver.owned()
         {
             owned.files().unmark(None);
+            owned.await_file(false);
         }
     }
 
@@ -1801,6 +1804,8 @@ impl CdpPage {
         let mut guid = String::new();
         let mut url: Option<String> = None;
         let mut answers: Vec<Event> = Vec::new();
+        // The bytes that came, and how many the server announced.
+        let (mut came, mut whole) = (0, 0);
         let frame = self.session()?.target_id.clone();
         loop {
             if self.cancel.tripped() {
@@ -1836,6 +1841,13 @@ impl CdpPage {
                     if let Some(seen) = event.params.get("state").and_then(Json::as_str) {
                         state = Some(seen.to_owned());
                     }
+                    // The protocol's numbers here are floats.
+                    let bytes = |key: &str| {
+                        let read = event.params.get(key).and_then(Json::as_f64);
+                        read.unwrap_or_default() as u64
+                    };
+                    came = came.max(bytes("receivedBytes"));
+                    whole = whole.max(bytes("totalBytes"));
                 }
                 match state.as_deref() {
                     Some("completed") => {
@@ -1859,9 +1871,18 @@ impl CdpPage {
                             .find_map(error_status);
                         return Err(refusal.map_or_else(
                             || {
-                                PageError::DownloadFailed(format!(
-                                    "the download of {name:?} broke off; the server may have refused it"
-                                ))
+                                PageError::DownloadFailed(match (came, whole) {
+                                    (0, _) => format!(
+                                        "no byte of {name:?} came; the server may have refused it"
+                                    ),
+                                    (_, 0) => format!(
+                                        "the download of {name:?} broke off after {came} bytes"
+                                    ),
+                                    _ => format!(
+                                        "the download of {name:?} broke off after {came} of \
+                                         {whole} bytes"
+                                    ),
+                                })
                             },
                             unanswered,
                         ));
@@ -1946,6 +1967,9 @@ impl CdpPage {
                 }
                 None => transfers.fate("", &others),
             };
+            if let Fate::Refused(status) = fate {
+                return Err(unanswered(status));
+            }
             if let Fate::Broken(why) = fate {
                 return Err(PageError::DownloadFailed(format!(
                     "the transfer broke off: {why}"
@@ -2350,6 +2374,8 @@ pub(crate) struct Transfers {
 /// One of them: the names its file may have, and how it stands.
 struct Transfer {
     names: Vec<String>,
+    /// The error status it was answered with.
+    status: Option<u64>,
     fate: Fate,
 }
 
@@ -2357,6 +2383,8 @@ struct Transfer {
 enum Fate {
     Open,
     Ended,
+    /// The server answered it with this error status.
+    Refused(u64),
     Broken(String),
 }
 
@@ -2416,8 +2444,10 @@ impl Transfers {
                 .entry(text(&event, "/requestId"))
                 .or_insert(Transfer {
                     names: Vec::new(),
+                    status: None,
                     fate: Fate::Open,
                 });
+            transfer.status = transfer.status.or_else(|| error_status(&event));
             transfer.names.extend(file_names(&event.params));
         }
         for event in finished {
@@ -2427,10 +2457,12 @@ impl Transfers {
         }
         for event in failed {
             if let Some(transfer) = self.seen.get_mut(&text(&event, "/requestId")) {
-                transfer.fate = Fate::Broken(match text(&event, "/errorText").as_str() {
-                    "" => "the engine gave no reason".to_owned(),
-                    why => why.to_owned(),
-                });
+                let why = text(&event, "/errorText");
+                transfer.fate = match transfer.status {
+                    Some(status) => Fate::Refused(status),
+                    None if why.is_empty() => Fate::Broken("the engine gave no reason".to_owned()),
+                    None => Fate::Broken(why),
+                };
             }
         }
     }
