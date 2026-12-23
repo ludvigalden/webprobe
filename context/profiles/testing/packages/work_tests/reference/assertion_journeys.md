@@ -36,7 +36,8 @@ about arranging it into a test.
    ```
    The read-back binds `status`, `url`, `body`, the browser's own
    `headers` by lower-case name (`${req.headers.x-robots-tag}`), and a
-   JSON body's fields as `json` (`${req.json.state}`), as `http` binds
+   JSON body's fields as `json` (`${req.json.state}`; a key with `_` or
+   another sign in quotes, `#"${req.json["order_id"]}"#`), as `http` binds
    them: a check reads what the browser received, not a second request.
    The pattern is a glob over the request's whole absolute URL —
    scheme, host, port, path and query — and it must match all of it:

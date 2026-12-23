@@ -23,7 +23,7 @@ probe "sign-in" {
         // negative leg first: a wrong code leaves no session
         fill "label=One-time code" "00000000"
         click #"role=button[name="Sign in"]"#
-        wait "role=alert" visible label="wrong code: alert shown"
+        wait-text "role=alert" ne "" label="wrong code: alert shown"
         cookies as=jar
         expect "${jar.count}" eq 0 label="wrong code: no session cookie"
 

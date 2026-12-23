@@ -370,7 +370,9 @@ What webprobe does there:
 - Each page opens as a tab behind the one in front, and works there
   without taking the keyboard or the front of the window from whoever uses
   the browser. A tab a page opens comes to the front, as chromium opens it,
-  and is closed at the next step.
+  and is closed at once, between two commands of a session too; one that
+  opens inside a `download` block stays until the block ends. What the
+  person types while it is in front goes to it.
 - A page outside a named `context` is signed in as the browser is, and
   leaves what visiting does: cookies and storage, history, what it typed as
   suggestions for the field, a service worker. A `context` with a name is
@@ -421,7 +423,8 @@ and place (exit 6; in a session, the command ends `invalid`):
 
 The refusals keep a document from doing this by accident; they are no
 sandbox. A signed-in page shows what the person sees, and `text`, `html`,
-`eval` and a screenshot record it; so does an `eval` of `localStorage`,
+`eval` and a screenshot record it, as `value` does what a password field
+holds behind its dots; so does an `eval` of `localStorage`,
 where a site may keep a sign-in. A name that a variable or a script file
 brings is caught as the script runs, and the step fails `host-refused`; a script
 that spells `document.cookie` another way is not. Anything the document

@@ -636,12 +636,33 @@ the wait. Where the page first does something of its
 own, as a `fetch` before it moves on, wait for what the next page shows
 (`wait-url`, `wait-text`). On firefox and webkit always do.
 
+On the light class a `click` also reaches an element that is not shown,
+which no person could click; the step ends `ok` and says so. On the full
+class one that sends a form names the field that keeps the browser from
+sending it (`the browser does not send its form while input[name=email]
+is not valid`). A `goto` the server sends to another address says where it
+`ended at`.
+
 `wait-text <locator> <op> <expected>` and `wait-url <op> <expected>` take
 the operators of `expect`; a wait that runs out names what it saw last:
 
 ```kdl
 wait-text "css=#status" contains "Saved" timeout-ms=5000
 wait-url contains "/orders/"
+```
+
+`<expected>` may be empty: `wait-text "role=alert" ne ""` waits for a
+message, where `wait "role=alert" visible` holds as soon as the empty
+element is on the page.
+
+The steps whose form the tables do not show:
+
+```kdl
+viewport 1280 800                                   // width, then height
+screenshot as=page scope=full                       // the whole page; `viewport` is what the window shows
+screenshot as=card target="css=.card" show=path     // one element
+style "css=h1" as=look { props "color" "font-size" }  // then ${look.color}, ${look.font-size}
+upload "css=#file" "a.pdf" "b.pdf"                  // files beside the working directory
 ```
 
 A `download` block holds the step that starts the file:
@@ -1056,7 +1077,9 @@ controls, use the role and its accessible name, which name one element:
 `role=button[name="Save"]` rather than `text="Save"`, and
 `role=link[name="Help"]` rather than `text="Help"`; keep `text=` for
 static content, with `~<n>` or a narrower locator where ancestors share
-the text.
+the text. `text~=` matches every ancestor up to `body`, since each holds
+the text too: read a narrower element and compare it with `contains`
+instead. What the `head` holds, as the title, never matches.
 Role and label locators resolve over the accessibility tree on both
 classes. Two semantics hold on both: a live region (`role=status`,
 `role=alert`) has an empty accessible name, so a name predicate on it
@@ -1070,7 +1093,9 @@ defaults to substring, is covered in the testing profile's
 
 `css=`, `testid=` and `text=` do not look inside a shadow root; `role=`
 and `label=` do. Inside `in-frame` only `css=`, `testid=` and `text=`
-resolve. The two classes compute an accessible name each in its own way:
+resolve, and in a list field's `of=` only `css=` and `testid=`; vet refuses
+the others there (`locator-scope`). A frame itself is `css=iframe`:
+`role=iframe` finds none on the full class. The two classes compute an accessible name each in its own way:
 where hidden parts, pictures or line breaks make up a name, `~=` or
 `testid=` holds on both. Which elements have a role differs at the edges
 too: a button marked `role="presentation"` counts as one on full alone, a

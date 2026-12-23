@@ -13,7 +13,7 @@ fragment read-and-check {
 fragment refusal-leg {
     fill "${field}" "${wrong}"
     click "${submit}"
-    wait "role=alert" visible label="refusal state shown"
+    wait-text "role=alert" ne "" label="refusal state shown"
     cookies as=jar
     expect "${jar.count}" eq 0 label="no session after refusal"
 }
