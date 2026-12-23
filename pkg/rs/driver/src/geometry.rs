@@ -438,8 +438,8 @@ impl CdpPage {
                     y=by(r.top,r.bottom,b.top+P(c,'clientTop'),P(c,'clientHeight'));\
                     if(x||y)M(c,'scrollBy',{left:x,top:y,behavior:'instant'});}\
                     const k=w!==w.parent&&w.frameElement;if(!k)break;const r=M(n,'getBoundingClientRect');\
-                    w.scrollBy({left:by(r.left,r.right,0,d.documentElement.clientWidth),\
-                    top:by(r.top,r.bottom,0,w.innerHeight),behavior:'instant'});n=k;}";
+                    w.scrollBy({left:by(r.left,r.right,0,P(s||d.documentElement,'clientWidth')),\
+                    top:by(r.top,r.bottom,0,P(s||d.documentElement,'clientHeight')),behavior:'instant'});n=k;}";
         let show = if all { "" } else { show };
         // A frame counts from its own content: its place, border, padding and
         // scale are added up the frame chain.

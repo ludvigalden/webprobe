@@ -162,10 +162,6 @@ pub(crate) const TEXT_NORM: &str = "(function(e){let t='';\
      n=d;}\
      return t.replace(/\\s+/g,\" \").trim();})";
 
-/// One `css=`/`testid=` floor locator's pieces: the raw selector, its
-/// JSON-quoted spelling for scripts, and the ordinal a raw ordinal
-/// carried. Other kinds are outside the floor — the class driver and
-/// the engines' page agree on that refusal.
 /// What a read of every match takes: all of them, or the one that a
 /// trailing `~<n>` names, if there are so many.
 pub(crate) fn picked_of<T>(matched: Vec<T>, ordinal: Option<u64>) -> Vec<T> {
@@ -187,6 +183,10 @@ pub(crate) fn picked_list(list: &str, ordinal: Option<u64>) -> String {
     }
 }
 
+/// One `css=`/`testid=` floor locator's pieces: the raw selector, its
+/// JSON-quoted spelling for scripts, and the ordinal a raw ordinal
+/// carried. Other kinds are outside the floor — the class driver and
+/// the engines' page agree on that refusal.
 pub(crate) fn locator_parts(locator: &str) -> Result<(String, String, Option<u64>), PageError> {
     let kind = locator.split('=').next().unwrap_or_default();
     match parse_locator(locator) {

@@ -708,7 +708,14 @@ impl BrowserDriver for EnginePage {
                 }
                 FieldKind::Style => unreachable!("the style gate answered above"),
             };
-            extractors.push(extractor);
+            let item = match &field.of {
+                Some(of) => {
+                    let (_, inner, ordinal) = locator_parts(of)?;
+                    format!("i.querySelectorAll({inner})[{}]", ordinal.unwrap_or(1) - 1)
+                }
+                None => "i".to_owned(),
+            };
+            extractors.push((item, extractor));
         }
         let bound = limit.unwrap_or(u64::MAX).min(10_000);
         let script = format!(
@@ -719,7 +726,9 @@ impl BrowserDriver for EnginePage {
             list = picked_list(&list, ordinal),
             rows = extractors
                 .iter()
-                .map(|extractor| format!("row.push((function(e){{return {extractor};}})(e));"))
+                .map(|(item, extractor)| format!(
+                    "row.push((function(i){{const e={item};return e?{extractor}:null;}})(e));"
+                ))
                 .collect::<Vec<_>>()
                 .join(""),
         );

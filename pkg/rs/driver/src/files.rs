@@ -83,6 +83,10 @@ const UNPROMPTED: &str = "(()=>{const N=()=>new DOMException('Permission dismiss
      Object.defineProperty(G,k,{configurable:true,enumerable:true,writable:true,value:f});}\
      for(const k of ['read','readText'])put(of('Clipboard'),k,()=>['clipboard-read'],refuse);\
      put(of('MediaDevices'),'getUserMedia',([o])=>[o&&o.audio&&'microphone',o&&o.video&&'camera'].filter(Boolean),refuse);\
+     const W=of('Navigator'),old=W&&W.webkitGetUserMedia;if(old)Object.defineProperty(W,'webkitGetUserMedia',{configurable:true,\
+     enumerable:true,writable:true,value:{webkitGetUserMedia(o,yes,no){(async()=>{for(const n of [o&&o.audio&&'microphone',o&&o.video&&'camera'])\
+     if(n&&await open(n)){if(typeof no==='function')no(N());return;}old.call(this,o,yes,no);})();}}.webkitGetUserMedia});\
+     put(of('PushManager'),'subscribe',()=>['notifications'],refuse);\
      put(of('Navigator'),'requestMIDIAccess',()=>['midi'],refuse,{sysex:true});\
      put(globalThis,'getScreenDetails',()=>['window-management'],refuse);\
      put(globalThis,'queryLocalFonts',()=>['local-fonts'],refuse);\

@@ -198,7 +198,7 @@ impl<'l> Subprocess<'l> {
         let hello = read_line(&mut running, Instant::now() + HELLO_CAP)
             .map_err(|why| format!("the provider `{name}` said no hello: {why}"))
             .and_then(|line| line.ok_or_else(no_hello))
-            .map_err(|why| format!("{why}{}", last_said(&log_path)))?;
+            .map_err(|why| format!("{why}{}", wrote(&log_path)))?;
         let hello = wire::parse_hello(&hello)
             .map_err(|why| format!("the provider `{name}` broke the protocol: {why}"))?;
         if hello.provider != name {
@@ -351,15 +351,15 @@ fn base_env(name: &str, fallback: &str) -> std::ffi::OsString {
     std::env::var_os(name).unwrap_or_else(|| std::ffi::OsString::from(fallback))
 }
 
-/// What a provider that never answered wrote last on its stderr, and where.
-fn last_said(log: &std::path::Path) -> String {
-    let said = fs::read(log).unwrap_or_default();
-    let said = String::from_utf8_lossy(&said);
-    let last = said.lines().rfind(|line| !line.trim().is_empty());
-    last.map_or_else(String::new, |line| {
-        let line: String = line.trim().chars().take(300).collect();
-        format!("; it wrote: {line} (all of it in {})", log.display())
-    })
+/// Where a provider that never answered may have written why. Its words are
+/// not repeated: it was handed secrets the run knows nothing of.
+fn wrote(log: &std::path::Path) -> String {
+    let some = fs::metadata(log).is_ok_and(|file| file.len() > 0);
+    if some {
+        format!("; what it wrote is in {}", log.display())
+    } else {
+        Default::default()
+    }
 }
 
 /// One line off the provider's stdout, bounded by `deadline`. `Ok(None)`

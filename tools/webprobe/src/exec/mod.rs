@@ -9509,9 +9509,6 @@ pub(crate) fn host_refusals(driver: &mut dyn BrowserDriver) -> Vec<(&'static str
     said
 }
 
-/// One URL's origin (`scheme://authority`). `None` names no origin the
-/// guard could whitelist, so the external guard counts the URL itself
-/// as a leak — never a silent allowance.
 /// Why a wait for a match can never hold: its pattern does not compile.
 fn broken_pattern(op: Op, pattern: &str) -> Option<String> {
     let error = matches!(op, Op::Matches | Op::NotMatches)
@@ -9537,6 +9534,9 @@ fn asked_of(url: &str) -> Option<String> {
     Some(origin_of(&of).unwrap_or_else(|| url.to_owned()))
 }
 
+/// One URL's origin (`scheme://authority`). `None` names no origin the
+/// guard could whitelist, so the external guard counts the URL itself
+/// as a leak — never a silent allowance.
 pub(crate) fn origin_of(url: &str) -> Option<String> {
     let uri: ureq::http::Uri = url.parse().ok()?;
     let scheme = uri.scheme_str()?;
