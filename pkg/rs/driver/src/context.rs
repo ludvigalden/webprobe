@@ -75,7 +75,8 @@ pub struct CookieWrite {
 pub struct ResponseRecord {
     pub url: String,
     pub status: u64,
-    pub body: String,
+    /// The body, or why the browser could not read it back.
+    pub body: Result<String, String>,
     /// The response's headers as the browser received them, names
     /// lower-cased; a header the browser folded holds its joined value.
     pub headers: Vec<(String, String)>,
@@ -139,6 +140,20 @@ pub(crate) struct ContextState {
     /// is the unaugmented size. The sheet lives in one document, so
     /// every navigation re-applies it.
     pub(crate) text_zoom: Option<u64>,
+    /// What an `emulate` of the context asks of each page it opens.
+    emulated: Vec<Emulated>,
+}
+
+/// One `emulate` step's properties.
+#[derive(Clone, Default)]
+struct Emulated {
+    color_scheme: Option<String>,
+    reduced_motion: Option<String>,
+    media: Option<String>,
+    touch: Option<bool>,
+    javascript: Option<bool>,
+    locale: Option<String>,
+    timezone: Option<String>,
 }
 
 impl Parked {
@@ -161,6 +176,7 @@ impl ContextState {
             viewport: None,
             policy,
             text_zoom: None,
+            emulated: Vec::new(),
         }
     }
 }
@@ -511,7 +527,26 @@ impl CdpPage {
         // the light browser set.
         self.zone = None;
         self.sync_light_zone()?;
-        self.apply_text_zoom()
+        self.apply_text_zoom()?;
+        self.apply_emulated()
+    }
+
+    /// Emulate on the page now current what its context was given.
+    pub(crate) fn apply_emulated(&mut self) -> Result<(), PageError> {
+        let given = self.context().map(|context| context.emulated.clone());
+        for one in given.unwrap_or_default() {
+            self.emulate_impl(
+                one.color_scheme.as_deref(),
+                one.reduced_motion.as_deref(),
+                one.media.as_deref(),
+                one.touch,
+                one.javascript,
+                one.locale.as_deref(),
+                one.timezone.as_deref(),
+                None,
+            )?;
+        }
+        Ok(())
     }
 
     /// Move the light browser's process-wide time zone to the current
@@ -834,6 +869,12 @@ impl CdpPage {
     /// Write one cookie into the context's jar.
     pub(crate) fn write_cookie_impl(&mut self, cookie: &CookieWrite) -> Result<(), PageError> {
         self.gate(Capability::CookieJar)?;
+        if cookie.value.contains([';', '\r', '\n', '\0']) {
+            return Err(PageError::CookieWriteFailed(format!(
+                "{} (a cookie's value holds no `;` and no line break)",
+                cookie.name
+            )));
+        }
         let mut params = json!({
             "name": cookie.name,
             "value": cookie.value,
@@ -1251,6 +1292,31 @@ impl CdpPage {
                 ));
             }
         }
+        // In a context, before a page of it is open: for each that opens.
+        let ahead = self.session.is_none();
+        if ahead {
+            if touch.is_some() {
+                self.gate(Capability::EmulationViewport)?;
+            }
+            if text_zoom.is_some() {
+                self.gate(Capability::TextZoom)?;
+            }
+            let own = |text: Option<&str>| text.map(str::to_owned);
+            let asked = Emulated {
+                color_scheme: own(color_scheme),
+                reduced_motion: own(reduced_motion),
+                media: own(media),
+                touch,
+                javascript,
+                locale: own(locale),
+                timezone: own(timezone),
+            };
+            if let Some(context) = self.context_mut() {
+                context.emulated.push(asked);
+                context.text_zoom = text_zoom.or(context.text_zoom);
+            }
+            return Ok("emulated in every page the context opens".to_owned());
+        }
         let mut features = Vec::new();
         if let Some(scheme) = color_scheme {
             features.push(json!({ "name": "prefers-color-scheme", "value": scheme }));
@@ -1261,13 +1327,21 @@ impl CdpPage {
             observed.push(format!("reduced-motion={motion}"));
         }
         if !features.is_empty() || media.is_some() {
-            let mut params = json!({});
-            if !features.is_empty() {
-                params["features"] = json!(features);
-            }
             if let Some(media) = media {
-                params["media"] = json!(media);
                 observed.push(format!("media={media}"));
+            }
+            // The browser takes the media whole: what an earlier step set
+            // on the page is given again.
+            let page = self.page_mut()?.target_id.clone();
+            let known = self.media.entry(page).or_default();
+            known.1 = media.map(str::to_owned).or(known.1.take());
+            for feature in features {
+                known.0.retain(|other| other["name"] != feature["name"]);
+                known.0.push(feature);
+            }
+            let mut params = json!({ "features": known.0 });
+            if let Some(media) = &known.1 {
+                params["media"] = json!(media);
             }
             self.page_mut()?
                 .call_all("Emulation.setEmulatedMedia", params)
@@ -1427,6 +1501,8 @@ impl CdpPage {
         };
         let session = self.page_mut()?.clone();
         let mut methods: Vec<(String, String)> = Vec::new();
+        // The questions a browser asks another origin before the request.
+        let mut preflights = std::collections::BTreeSet::new();
         let mut ended: Vec<(String, Result<(), String>)> = Vec::new();
         // What came close: the method of an answer from the address, and
         // how many came from others, the last by name.
@@ -1440,6 +1516,11 @@ impl CdpPage {
             while let Ok(event) = watch.requests.try_recv() {
                 if !session.hears(&event) {
                     continue;
+                }
+                let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+                let asks = "/request/headers/Access-Control-Request-Method";
+                if said("/type") == Some("Preflight") || said(asks).is_some() {
+                    preflights.extend(said("/requestId").map(str::to_owned));
                 }
                 methods.push((
                     event
@@ -1479,6 +1560,12 @@ impl CdpPage {
                     .iter()
                     .find(|(request, _)| request.as_str() == id)
                     .map(|(_, written)| written.as_str());
+                let kind = event.params.get("type").and_then(Json::as_str);
+                if method != Some("OPTIONS")
+                    && (kind == Some("Preflight") || preflights.contains(id))
+                {
+                    continue;
+                }
                 if method.is_some() && written != method {
                     near = written.map(str::to_owned).or(near);
                     continue;
@@ -1493,7 +1580,7 @@ impl CdpPage {
                 // nothing for it, and may cancel the unread stream, so
                 // waiting on the load or reading a body would only fail.
                 let body = if bodiless(&event.params) {
-                    json!({ "body": "" })
+                    Ok(String::new())
                 } else {
                     // The body is stored at loadingFinished, which
                     // trails responseReceived: the read-back waits for
@@ -1514,32 +1601,14 @@ impl CdpPage {
                         }
                         std::thread::sleep(Duration::from_millis(30));
                     };
-                    if let Err(why) = finished {
-                        return Err(PageError::Backend(Error::Protocol(format!(
-                            "the response {url} failed to load: {why}"
-                        ))));
-                    }
+                    // A page may drop its own request, and a server its
+                    // answer: the status and the headers came all the same.
                     // The body is kept where it was told of.
                     let from = event.session_id.as_deref().unwrap_or(&session.session_id);
-                    session
-                        .transport()
-                        .call(
-                            "Network.getResponseBody",
-                            json!({ "requestId": id }),
-                            Some(from),
-                            crate::session::CALL_TIMEOUT,
-                        )
-                        .map_err(backend)?
-                };
-                let text = body.get("body").and_then(Json::as_str).unwrap_or_default();
-                let decoded = if body.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
-                    use base64::Engine as _;
-                    base64::engine::general_purpose::STANDARD
-                        .decode(text.as_bytes())
-                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                        .unwrap_or_default()
-                } else {
-                    text.to_owned()
+                    match finished {
+                        Err(why) => Err(why),
+                        Ok(()) => read_body(&session, id, from)?,
+                    }
                 };
                 let mut headers: Vec<(String, String)> = event
                     .params
@@ -1559,7 +1628,7 @@ impl CdpPage {
                 return Ok(ResponseRecord {
                     url: url.to_owned(),
                     status,
-                    body: decoded,
+                    body,
                     headers,
                 });
             }
@@ -2658,6 +2727,16 @@ fn spawn_router(
                         if let Some(kind) = &rule.content_type {
                             headers.push(json!({ "name": "Content-Type", "value": kind }));
                         }
+                        // A page may read what it asked of another origin.
+                        let origin = event.params.pointer("/request/headers/Origin");
+                        if let Some(origin) = origin {
+                            headers.push(
+                                json!({ "name": "Access-Control-Allow-Origin", "value": origin }),
+                            );
+                            headers.push(
+                                json!({ "name": "Access-Control-Allow-Credentials", "value": "true" }),
+                            );
+                        }
                         session.answer(
                             &event,
                             "Fetch.fulfillRequest",
@@ -3318,6 +3397,33 @@ fn settled(
         .iter()
         .find(|(request, _)| request == id)
         .map(|(_, outcome)| outcome.clone())
+}
+
+/// The body of one answer, or why the browser kept none.
+fn read_body(session: &Session, id: &str, from: &str) -> Result<Result<String, String>, PageError> {
+    let read = session.transport().call(
+        "Network.getResponseBody",
+        json!({ "requestId": id }),
+        Some(from),
+        crate::session::CALL_TIMEOUT,
+    );
+    let body = match read {
+        Ok(body) => body,
+        Err(Error::Protocol(why)) => return Ok(Err(why)),
+        Err(error) => return Err(backend(error)),
+    };
+    let text = body.get("body").and_then(Json::as_str).unwrap_or_default();
+    Ok(Ok(
+        if body.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(text.as_bytes())
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default()
+        } else {
+            text.to_owned()
+        },
+    ))
 }
 
 /// A reply that by its own status or headers carries no body, so the

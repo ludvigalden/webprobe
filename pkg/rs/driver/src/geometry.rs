@@ -419,9 +419,21 @@ impl CdpPage {
         all: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
         self.gate(Capability::Layout)?;
+        // One element is brought into view where a box of its own scrolls it
+        // out: at its place there lies something else.
+        let show = "for(let c=P(e,'parentElement');c&&c!==document.scrollingElement&&c!==document.body\
+                    &&c!==document.documentElement;c=P(c,'parentElement')){\
+                    const o=getComputedStyle(c);if(o.overflowX==='visible'&&o.overflowY==='visible')continue;\
+                    const r=M(e,'getBoundingClientRect'),b=M(c,'getBoundingClientRect');\
+                    const by=(a,z,from,size)=>z-a<=size+1?(a<from-1?a-from:z>from+size+1?z-from-size:0)\
+                    :z<=from||a>=from+size?a-from:0;\
+                    const x=by(r.left,r.right,b.left+P(c,'clientLeft'),P(c,'clientWidth')),\
+                    y=by(r.top,r.bottom,b.top+P(c,'clientTop'),P(c,'clientHeight'));\
+                    if(x||y)M(c,'scrollBy',{left:x,top:y,behavior:'instant'});}";
+        let show = if all { "" } else { show };
         let body = "const r=M(e,'getBoundingClientRect');const s=window.scrollX||0,t=window.scrollY||0;\
                     return [r.x+s,r.y+t,r.width,r.height];";
-        self.over_matches(target, body, all)
+        self.over_matches(target, &format!("{show}{body}"), all)
     }
 
     /// `eval`: run one script and answer its JSON text. The size bound

@@ -1009,7 +1009,10 @@ impl BrowserDriver for EnginePage {
         self.gate(Capability::Dom)?;
         for target in targets {
             let body = match hide {
-                true => "e.style.display='none';return JSON.stringify({v:1});",
+                true => {
+                    "const s=e.style;for(const [k,v] of [['transition','none'],\
+                         ['visibility','hidden'],['opacity','0']])s.setProperty(k,v,'important');return JSON.stringify({v:1});"
+                }
                 false => "e.remove();return JSON.stringify({v:1});",
             };
             let read = self.act_eval(target, body)?;
@@ -1196,14 +1199,16 @@ impl BrowserDriver for EnginePage {
         self.gate(Capability::Dom)?;
         let started = Instant::now();
         loop {
-            let loaded = self
-                .evaluate_text(
-                    "(function(){try{return JSON.stringify(document.fonts.status==='loaded');\
-                     }catch(e){return JSON.stringify(true);}})()",
-                )?
-                .parse::<bool>()
-                .unwrap_or(true);
-            if loaded {
+            let read = self.evaluate_json(
+                "(function(){const F=document.fonts;if(!F)return JSON.stringify({s:1});\
+                 const bad=new Set();F.forEach(f=>{if(f.status==='error')bad.add(f.family);});\
+                 return JSON.stringify({s:F.status==='loaded'?1:0,b:[...bad].join(', ')});})()",
+            )?;
+            if read.get("s").and_then(Json::as_i64) == Some(1) {
+                let bad = read.get("b").and_then(Json::as_str).unwrap_or_default();
+                if !bad.is_empty() {
+                    return Err(PageError::FontFailed(bad.to_owned()));
+                }
                 return Ok(started.elapsed().as_millis() as u64);
             }
             if started.elapsed() >= timeout {

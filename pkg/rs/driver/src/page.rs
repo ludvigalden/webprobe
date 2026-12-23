@@ -3,6 +3,7 @@
 //! selectors, role=/label= through the AX tree, text=/focused through
 //! the document's inventory.
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -134,12 +135,15 @@ pub fn frame_gone(threw: &str) -> Option<&str> {
 /// world, so `<input name="childNodes">` would answer for the form:
 /// `P(e,k)` is the property as the browser has it and `M(e,k,…)` calls
 /// the method. `C(e)` tells a custom element, whose own `value`, `checked`
-/// and `disabled` are its page's to say.
+/// and `disabled` are its page's to say. `Focus(D)` is what holds the focus
+/// of a document: the element, and inside each shadow root it hosts the next.
 pub(crate) const OWN: &str = "const P=(e,k)=>\
      /(^|:)form$/i.test(Reflect.get(Node.prototype,'nodeName',e))?\
      Reflect.get(HTMLFormElement.prototype,k,e):e[k],\
      M=(e,k,...a)=>P(e,k).apply(e,a),\
-     C=e=>P(e,'localName').includes('-')||M(e,'hasAttribute','is');";
+     C=e=>P(e,'localName').includes('-')||M(e,'hasAttribute','is'),\
+     Focus=D=>{const c=[];let a=D.activeElement;\
+     while(a){c.push(a);const r=P(a,'shadowRoot');a=r&&r.activeElement;}return c;};";
 
 /// The `text` read's definition: one element's whitespace-normalised
 /// textContent with the subtree's script and style content excluded —
@@ -307,8 +311,11 @@ pub enum PageError {
     KeyUnknown(String),
     #[error("a cookie named {0:?} matched {1} cookies, not one")]
     CookieUnmatched(String, usize),
-    #[error("the browser refused to store the cookie {0:?}")]
+    #[error("the browser refused to store the cookie {0}")]
     CookieWriteFailed(String),
+    /// The browser gave up a font face of the document.
+    #[error("the font {0} could not be loaded")]
+    FontFailed(String),
     #[error("no response matched {0:?}{1}")]
     ResponseUnmatched(String, String),
     /// An `in-frame` locator that matched an element of another kind.
@@ -985,6 +992,9 @@ pub struct CdpPage {
     /// driver moves it to the current page's own zone whenever a page
     /// becomes current.
     pub(crate) light_zone: Option<String>,
+    /// The media each page was told to be shown for: its features, and its
+    /// type.
+    pub(crate) media: BTreeMap<String, (Vec<Json>, Option<String>)>,
     /// The browser-process stance (certificate failures ignored) frozen
     /// at the first context a session opens; a later context asking for
     /// a different one is refused by name.
@@ -1143,6 +1153,7 @@ impl CdpPage {
             own_agent: None,
             zone: None,
             light_zone: None,
+            media: BTreeMap::new(),
             process_stance: None,
             responses: None,
             request_watch: None,
@@ -3740,7 +3751,8 @@ impl BrowserDriver for CdpPage {
     fn mutate(&mut self, targets: &[String], hide: bool) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let action = if hide {
-            "P(e,'style').display='none';return JSON.stringify({done:1});"
+            "const s=P(e,'style');for(const [k,v] of [['transition','none'],\
+                         ['visibility','hidden'],['opacity','0']])s.setProperty(k,v,'important');return JSON.stringify({done:1});"
         } else {
             "M(e,'remove');return JSON.stringify({done:1});"
         };
@@ -3783,11 +3795,11 @@ impl BrowserDriver for CdpPage {
         let held = match (target, within) {
             (Some(target), _) => self.focus_held_over(
                 target,
-                "return JSON.stringify({v:P(e,'ownerDocument').activeElement===e});",
+                "return JSON.stringify({v:Focus(P(e,'ownerDocument')).includes(e)});",
             )?,
             (None, Some(within)) => self.focus_held_over(
                 within,
-                "return JSON.stringify({v:M(e,'contains',P(e,'ownerDocument').activeElement)});",
+                "return JSON.stringify({v:Focus(P(e,'ownerDocument')).some(a=>M(e,'contains',a))});",
             )?,
             (None, None) => self
                 .evaluate_json(&format!(
@@ -3802,7 +3814,8 @@ impl BrowserDriver for CdpPage {
     }
 
     fn focus_name(&mut self) -> String {
-        let name = "(function(){const D=DOC,h=D.activeElement;\
+        let name = "(function(){const D=DOC;let h=D.activeElement;\
+             while(h&&h.shadowRoot&&h.shadowRoot.activeElement)h=h.shadowRoot.activeElement;\
              if(!h||h===D.body)return JSON.stringify({v:'no focus'});\
              return JSON.stringify({v:'the focus on '+h.localName+(h.id?'#'+h.id:h.classList.length?'.'+h.classList[0]:'')});})()";
         let read = self

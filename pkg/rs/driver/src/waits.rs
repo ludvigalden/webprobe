@@ -82,7 +82,9 @@ pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
     });
     // The external guard's own channel: draining it never steals from
     // the idle accounting's subscription.
-    let requests = page.subscribe("Network.requestWillBeSent");
+    let requests = page
+        .transport()
+        .subscribe_all(&["Network.requestWillBeSent", "Network.webSocketCreated"]);
     Watches {
         guards,
         console,
@@ -234,7 +236,9 @@ impl CdpPage {
             if event.params.get("redirectResponse").is_some() {
                 continue;
             }
-            if let Some(url) = event.params.pointer("/request/url").and_then(Json::as_str) {
+            let asked = event.params.pointer("/request/url");
+            let url = asked.or_else(|| event.params.get("url"));
+            if let Some(url) = url.and_then(Json::as_str) {
                 urls.push(url.to_owned());
             }
         }
@@ -363,7 +367,7 @@ impl CdpPage {
              if(p&&p.host&&P(p,'nodeType')===11)return p.host;\
              if(p&&P(p,'nodeType')===1)return p;\
              try{return P(n,'ownerDocument').defaultView.frameElement;}catch(_){return null;}};\
-             let v=on&&cs.display!=='none'\
+             let v=on&&cs.display!=='none'&&cs.contentVisibility!=='hidden'\
              &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
              const o=/^opt(ion|group)$/.test(P(e,'localName'));\
              if(v&&!o&&cs.display!=='contents'&&typeof e.checkVisibility==='function'\
@@ -377,7 +381,7 @@ impl CdpPage {
              return JSON.stringify({a:on?1:0,v:v?1:0,\
              en:M(e,'matches',':disabled')||e.disabled===true?0:1,\
              cu:C(e)&&!M(e,'matches',':disabled')?1:0,\
-             f:P(e,'ownerDocument').activeElement===e?1:0});";
+             f:Focus(P(e,'ownerDocument')).includes(e)?1:0});";
 
     /// The one-shot state probe of an element: its match, then the
     /// cascade and the input and focus facts. Zero and fewer-than-ordinal
@@ -574,10 +578,17 @@ impl CdpPage {
             }
             let read = self.read_json(
                 &"(function(){const D=DOC;if(!D.fonts)return JSON.stringify({s:1});\
-                  return JSON.stringify({s:D.fonts.status==='loaded'?1:0});})()"
+                  const bad=[];if(D.fonts.forEach)D.fonts.forEach(f=>{if(f.status==='error')bad.push(f.family);});\
+                  return JSON.stringify({s:D.fonts.status==='loaded'?1:0,b:[...new Set(bad)].join(', ')});})()"
                     .replacen("DOC", &self.doc_expr(), 1),
             )?;
+            let bad = read.get("b").and_then(Json::as_str).unwrap_or_default();
             if read.get("s").and_then(Json::as_i64) == Some(1) {
+                // The browser counts a face it gave up as loaded, and
+                // never asks for it again.
+                if !bad.is_empty() {
+                    return Err(PageError::FontFailed(bad.to_owned()));
+                }
                 return Ok(elapsed_ms(started));
             }
             if started.elapsed() >= timeout {
@@ -594,15 +605,17 @@ impl CdpPage {
 /// Whether the probe's answer says the waited state holds.
 fn state_held(state: ElementState, read: &Json) -> bool {
     let flag = |key: &str| read.get(key).and_then(Json::as_i64) == Some(1);
+    // Nothing is no element that is disabled or without the focus.
+    let there = read.get("z").is_none();
     match state {
         ElementState::Visible => flag("v"),
         ElementState::Hidden => !flag("v"),
         ElementState::Attached => flag("a"),
         ElementState::Detached => !flag("a"),
         ElementState::Enabled => flag("en"),
-        ElementState::Disabled => !flag("en"),
+        ElementState::Disabled => there && !flag("en"),
         ElementState::Focused => flag("f"),
-        ElementState::NotFocused => !flag("f"),
+        ElementState::NotFocused => there && !flag("f"),
         ElementState::Stable => false,
     }
 }

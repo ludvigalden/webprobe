@@ -116,7 +116,8 @@ impl CdpPage {
     /// window, so an `in-frame` block answers its own frame's focus.
     fn active_expr(&self) -> String {
         format!(
-            "(function(){{const D={doc};const a=D.activeElement;\
+            "(function(){{const D={doc};let a=D.activeElement;\
+             while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;\
              return (a&&a!==D.body)?a:null;}})()",
             doc = self.doc_expr()
         )
@@ -150,8 +151,10 @@ impl CdpPage {
                 "Runtime.callFunctionOn",
                 json!({
                     "functionDeclaration": format!(
-                        "function(){{const a={doc}.activeElement;\
-                         return (a&&Node.prototype.contains.call(this,a))?a:null;}}"
+                        "function(){{let a={doc}.activeElement,held=false;\
+                         while(a){{held=held||Node.prototype.contains.call(this,a);\
+                         const r=a.shadowRoot;if(!r||!r.activeElement)break;a=r.activeElement;}}\
+                         return held?a:null;}}"
                     ),
                     "objectId": container,
                     "arguments": [],

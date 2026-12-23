@@ -285,6 +285,7 @@ impl CdpPage {
         };
         // The text zoom rides a stylesheet of the loaded document.
         self.apply_text_zoom()?;
+        self.apply_emulated()?;
         self.resume_opener_impl()?;
         Ok(url)
     }

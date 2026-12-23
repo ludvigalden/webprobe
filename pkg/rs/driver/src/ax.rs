@@ -222,6 +222,13 @@ fn parse_ax_target(target: &str) -> Result<AxTarget, PageError> {
     }
 }
 
+/// `img` and `image` are one role by two names, and each browser reports the
+/// one it likes.
+fn same_role(role: &str, want: &str) -> bool {
+    let picture = |role: &str| matches!(role, "img" | "image");
+    role == want || (picture(role) && picture(want))
+}
+
 /// Whether one node answers the target, and the match it yields.
 fn ax_match(
     node: &crate::protocol::accessibility::AxNode,
@@ -240,7 +247,7 @@ fn ax_match(
             role: want,
             name: want_name,
         } => {
-            role == *want
+            same_role(&role, want)
                 && match want_name {
                     None => true,
                     Some(want) => name_matches(want, &name)?,

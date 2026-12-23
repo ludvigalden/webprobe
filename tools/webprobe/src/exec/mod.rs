@@ -2940,7 +2940,18 @@ impl Interp<'_, '_> {
         };
         if matches!(self.guards.external, ExternalMode::Block) {
             for url in urls {
-                let origin = origin_of(&url).unwrap_or_else(|| url.clone());
+                // What the page holds itself is asked of no one.
+                if url.starts_with("data:") {
+                    continue;
+                }
+                // A socket belongs to the origin of the pages it serves.
+                let of = url.strip_prefix("blob:").unwrap_or(&url);
+                let of = match of.split_once("://") {
+                    Some(("ws", rest)) => format!("http://{rest}"),
+                    Some(("wss", rest)) => format!("https://{rest}"),
+                    _ => of.to_owned(),
+                };
+                let origin = origin_of(&of).unwrap_or_else(|| url.clone());
                 if self.external_allow.contains(&origin) || flood.past("external", Status::Fail) {
                     continue;
                 }
@@ -4388,11 +4399,19 @@ impl Interp<'_, '_> {
         match read {
             Ok(answer) => {
                 let mut detail = detail;
-                detail.observed = Some(answered(&info, answer.status, &answer.url));
+                let mut said = answered(&info, answer.status, &answer.url);
+                if let Err(why) = &answer.body {
+                    said.push_str(&format!(" (its body could not be read: {why})"));
+                }
+                detail.observed = Some(said);
+                let body = answer.body.as_ref().ok();
                 // As on `http`: the headers by lower-case name, and a
                 // body that parses as JSON field-addressable as `json`.
-                let json =
-                    json_body(&answer.body).map(|parsed| ("json".to_owned(), json_value(&parsed)));
+                let json = body
+                    .and_then(|body| json_body(body))
+                    .map(|parsed| ("json".to_owned(), json_value(&parsed)));
+                let body =
+                    body.map(|body| ("body".to_owned(), Val::Scalar(Scalar::Str(body.clone()))));
                 let headers = answer
                     .headers
                     .iter()
@@ -4400,6 +4419,7 @@ impl Interp<'_, '_> {
                     .collect();
                 let value = Val::Namespace(
                     json.into_iter()
+                        .chain(body)
                         .chain(vec![
                             (
                                 "status".to_owned(),
@@ -4408,10 +4428,6 @@ impl Interp<'_, '_> {
                             (
                                 "url".to_owned(),
                                 Val::Scalar(Scalar::Str(answer.url.clone())),
-                            ),
-                            (
-                                "body".to_owned(),
-                                Val::Scalar(Scalar::Str(answer.body.clone())),
                             ),
                             ("headers".to_owned(), Val::Namespace(headers)),
                         ])
@@ -5298,6 +5314,9 @@ impl Interp<'_, '_> {
                     ),
                     _ => (Code::PixelsUnreadable, error.to_string()),
                 };
+                if info.optional {
+                    return Ok(self.optional_miss(detail, code, message, started));
+                }
                 self.error_flow(detail, &info, code, message)
             }
         }
@@ -8821,7 +8840,10 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::NoEffect(_) => Code::ActionNoEffect,
-        PageError::TimedOut(_, _) | PageError::Silent(_) | PageError::Busy(_) => Code::StepTimeout,
+        PageError::TimedOut(_, _)
+        | PageError::Silent(_)
+        | PageError::Busy(_)
+        | PageError::FontFailed(_) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,
         PageError::Backend(webprobe_driver::Error::Selector(_)) => Code::OperandInvalid,
