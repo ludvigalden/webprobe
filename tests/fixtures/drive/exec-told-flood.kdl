@@ -1,0 +1,11 @@
+// A page that logs in a loop fills no output.
+probe "told-flood" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#noisy"
+        text "css=#got" as=got
+        expect "${got}" eq "nothing"
+    }
+}

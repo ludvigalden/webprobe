@@ -1,0 +1,17 @@
+// A popup that closes itself is the page's doing, not the host's.
+probe "told-closed" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        popup "sign-in" {
+            click "css=#opens"
+            page "sign-in" {
+                eval "setTimeout(close, 100); 1" as=closing reason="as sign-in popups do"
+                wait-at-least 600 reason="the popup closes itself"
+                text "css=body" as=text
+            }
+        }
+        expect "${text}" eq ""
+    }
+}

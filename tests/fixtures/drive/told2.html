@@ -1,0 +1,29 @@
+<!doctype html>
+<title>told2</title>
+<iframe id="order" srcdoc="<p id=state>open</p><button id=pay onclick='parent.pay()'>Pay</button><button id=leave onclick='parent.leave()'>Leave</button>"></iframe>
+<p id="got">nothing</p>
+<button id="swapped">Save</button>
+<input id="kept" type="checkbox">
+<div id="over" style="position: fixed; inset: 0; display: none"></div>
+<button id="covered">Delete</button>
+<button id="noisy">Log</button>
+<button id="opens">Sign in</button>
+<script>
+  const say = (text) => () => (got.textContent = text);
+  // A second frame comes to match the locator the first was entered by.
+  window.pay = () => {
+    const late = document.createElement("iframe");
+    late.srcdoc = "<p id=state>paid</p>";
+    document.body.prepend(late);
+  };
+  window.leave = () => order.remove();
+  swapped.onclick = say("saved");
+  swapped.onmousedown = () => swapped.replaceWith(swapped.cloneNode(true));
+  covered.onclick = say("deleted");
+  covered.onpointerdown = () => (over.style.display = "block");
+  kept.onclick = () => setTimeout(() => (kept.checked = false), 0);
+  opens.onclick = () => window.open("/sign-in");
+  noisy.onclick = () => {
+    for (let i = 0; i < 2000; i++) console.error("line " + i);
+  };
+</script>

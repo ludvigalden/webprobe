@@ -1,0 +1,11 @@
+// A target the page replaces as it is pressed gets no click.
+probe "told-replaced" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#swapped"
+        text "css=#got" as=got
+        expect "${got}" eq "nothing"
+    }
+}

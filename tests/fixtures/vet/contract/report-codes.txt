@@ -106,3 +106,4 @@ pattern-invalid 3 final
 host-refused 3 final
 action-no-effect 3 final
 operand-invalid 3 final
+page-gone 3 final

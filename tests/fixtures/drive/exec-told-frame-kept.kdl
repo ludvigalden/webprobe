@@ -1,0 +1,16 @@
+// The frame entered stays the one read when another comes to match.
+probe "told-frame-kept" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=iframe" {
+            click "css=#pay"
+            wait "css=body" stable
+            text "css=#state" as=state
+        }
+        count "css=iframe" as=frames
+        expect "${frames}" eq 2
+        expect "${state}" eq "open"
+    }
+}

@@ -1,0 +1,11 @@
+// A target the page covers as it is pressed gets no click.
+probe "told-covered" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#covered"
+        text "css=#got" as=got
+        expect "${got}" eq "nothing"
+    }
+}

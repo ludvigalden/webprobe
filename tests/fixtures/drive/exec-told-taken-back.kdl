@@ -1,0 +1,10 @@
+// A box the page unticks at once was not checked.
+probe "told-taken-back" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        check "css=#kept"
+        expect "1" eq "1"
+    }
+}
