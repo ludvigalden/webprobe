@@ -6,7 +6,9 @@
 // missing target is an error (exit 3), an empty page fails the check
 // (exit 1), and neither is an empty result.
 fragment content-present {
-    wait "${target}" attached
-    count "${target}" as=n show=value
+    retry-until every-ms=250 max=40 {
+        count "${target}" as=n show=value
+        until "${n}" ge 1
+    }
     expect "${n}" ge 1 label="${label}"
 }

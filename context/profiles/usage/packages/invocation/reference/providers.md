@@ -71,7 +71,12 @@ secret-source vaultmod {
   inside the document root; a slash-free name that names a file beside
   the manifest resolves there; any other slash-free name resolves on
   `PATH` (an interpreter by bare name). An absolute program path is
-  refused.
+  refused. The arguments are passed as written, and the program starts in
+  the directory webprobe was started in: a relative path among them
+  (`"python3" "tools/inbox.py"`) counts from there, not from `--root`.
+- What a provider writes to stderr is kept in the run's
+  `logs/provider-<name>.log`; one that ends before it says hello fails
+  with the last line of it.
 - `env-pass` lists the environment variables the provider receives.
   Apart from `PATH`, `HOME` and `LANG`, nothing else is passed.
 - `timeout-ms` bounds each call. `secret-ops` marks operations whose

@@ -375,13 +375,28 @@ What webprobe does there:
   person types while it is in front goes to it, and their tab is in front
   again right after: the one brought into view last, or beside which the
   run's page opened. Of windows that stand side by side, Chrome does not say
-  into which the person clicked since, so it may be the other one. Three things are not given back: another
+  into which the person clicked since, so it may be the other one, and what
+  they type next goes there. Three things are not given back: another
   program the person was in, which Chrome came in front of; a full screen;
   and a question of their own page (`confirm`, `prompt`), which Chrome
   answers with Cancel as its tab is hidden. Run a document that opens tabs
   in a browser nobody works in.
 - A page of the run is left without Chrome's question about unsaved
-  changes: its own code still runs as it is left.
+  changes. Its own code still runs as it is left, but for `beforeunload`
+  when webprobe closes it; in a named `context` a save it starts then can
+  be lost with the context.
+- A page that asks for a permission nobody has decided (notifications,
+  place, camera, microphone, reading the clipboard, windows, MIDI, fonts)
+  hears that the question was closed: on a hidden tab nobody sees it, and
+  Chrome blocks a site after a few left unanswered. What the person
+  allowed or blocked before holds. `print()` runs the page's own handlers
+  and opens no dialog.
+- What a page plays is heard, and a picture-in-picture window takes the
+  keyboard for a moment.
+- The run's pages count among the closed tabs `Ctrl+Shift+T` brings back,
+  and push out the person's own. Those of a named `context` do not.
+- A file that a link opens in a new tab stays in the run only inside a
+  `download` block.
 - On Linux a key that selects text (`Control+a`) replaces the selection
   the person would paste with the middle button.
 - A page outside a named `context` is signed in as the browser is, and

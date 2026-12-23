@@ -40,12 +40,13 @@ work on both classes.
 | Raw vs hydrated                        | Model                                         | Wait before reading                                                                      |
 | -------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | same content                           | server-rendered (including edge rendering)    | none beyond `goto`'s default `load`                                                      |
-| raw empty, hydrated full               | client-rendered                               | `wait <content locator> attached` (or `visible`) before the first read                   |
+| raw empty, hydrated full               | client-rendered                               | `wait <content locator>~1 attached` (or `visible`) before the first read                   |
 | raw has the shell, hydrated adds parts | hybrid: server shell with client-side islands | wait on a locator inside the island you read; shell content needs no wait                |
 | hydrated grows over time               | client-rendered with late data                | `wait-network-idle quiet-ms=<ms>`, or `retry-until` around the read with a count `until` |
 
 Prefer waiting on the element you are about to read. It is the most
-direct evidence that the content is there. `wait-network-idle` suits
+direct evidence that the content is there; `~1` where the locator matches
+several, since a wait takes one element. `wait-network-idle` suits
 pages that keep fetching after the first paint. A fixed delay is not a
 rendering wait: `wait-at-least` is capped and counted as an elision.
 
@@ -56,7 +57,7 @@ keep the check that proves the content arrived:
 
 ```kdl
 goto "${url}"
-wait "css=.product" attached
+wait "css=.product~1" attached
 list "css=.product" as=products show=table {
     field name text of="css=h2"
     field price text of="css=.price"

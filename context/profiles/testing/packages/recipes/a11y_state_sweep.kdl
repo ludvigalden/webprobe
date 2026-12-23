@@ -2,7 +2,8 @@
 // the fragment, and bind its inputs. The settle waits let late paint,
 // fonts and network finish before the route is judged; the checks then
 // hold the route to a title, exactly one primary heading, its expected
-// text, and a console free of errors. The animation settle needs the
+// text, and a console free of errors, the browser's own line on a file
+// that is missing included: a page without an icon has one. The animation settle needs the
 // full class; the console guard in the document header fails the run
 // on any page error regardless of class.
 fragment a11y-state-sweep {

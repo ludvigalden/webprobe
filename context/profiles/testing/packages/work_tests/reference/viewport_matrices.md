@@ -2,7 +2,8 @@
 
 A `matrix` runs its body once per cell of the cross product of its
 axes. Each axis binds a read-only variable inside the body, and every
-result line carries the cell, for example `[width=320]`.
+result line carries the cell in its path, for example
+`page/widths/{width=320}/expect:6`.
 
 ```kdl
 matrix label="widths" {
@@ -18,10 +19,8 @@ matrix label="widths" {
 
 - **Axes are just names and values.** The matrix sets nothing by
   itself: steps in the body apply each axis — `viewport` for widths,
-  heights and `dpr=`, `emulate` for `locale=` and `timezone=`. The
-  `emulate` media forms (`color-scheme=`, `reduced-motion=`, `media=`)
-  are refused by the document reader until the upstream fix is pinned:
-  a matrix over them cannot run yet.
+  heights and `dpr=`, `emulate` for `color-scheme=`, `reduced-motion=`,
+  `locale=` and `timezone=`.
 - **Every axis must be read.** An axis that no step in the body
   references is refused at vet; it would multiply cells that test
   nothing.

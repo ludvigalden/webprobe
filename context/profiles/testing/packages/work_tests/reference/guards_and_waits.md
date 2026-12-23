@@ -92,7 +92,7 @@ a loose comparison can hold on the page you are leaving. During
 client-side routing, `wait-url contains "/login"` holds on
 `/login?next=/account` before the sign-in redirect has happened, and
 the steps after it read the wrong page. Wait for the destination with
-`eq` and the full URL — `wait-url eq "${base}/account"` — or with a
+`eq` and the full URL — `wait-url eq "https://shop.example/account"` — or with a
 comparison only the destination can satisfy, such as `ends-with`.
 
 `wait-text <locator> <op> <expected>` holds the moment the element's

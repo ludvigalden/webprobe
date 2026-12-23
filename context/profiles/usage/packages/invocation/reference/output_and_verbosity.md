@@ -9,16 +9,16 @@ works with any level. Both come from the command line only.
 - **`text`** (default): one line per reporting step, then the verdict.
 
   ```text
-  ok    page:main/3   primary button :: rgb(31, 95, 153)
-  FAIL  page:main/4   button at least 44px :: 40 ge 44 [width=320]
-  warn  page:main/1   remove css=#banner :: locator-zero (optional; elided)
-  ·     page:main/2   title = "Welcome"
+  warn   page/remove:6 remove :: locator-zero (optional; elided)
+  ·      page/title:7 title = Welcome
+  ok     page/expect:9 primary button :: rgb(31, 95, 153)
+  FAIL   page/widths/{width=320}/expect:13 button at least 44px :: 40 ge 44
   verdict: exit 1 fail — checks 2 executed / 2 sites
   elisions: optional misses 1; duration waits 0; eval uses 0; matrix cells skipped 0
   ```
 
-  Matrix runs suffix each line with the cell, for example
-  `[width=320 scheme=dark]`. Queue progress goes to stderr. The last
+  The number at the end of a path is the step's line in the document, and
+  the steps of a matrix carry their cell in it. Queue progress goes to stderr. The last
   line, `run: <folder>`, names the run's folder; `diff` and `runs pin`
   take its last part, the run id.
 
@@ -32,8 +32,8 @@ works with any level. Both come from the command line only.
   the stream:
 
   ```text
-  page:main/3   primary button ok 12ms
-  page:main/4   button height FAIL 5ms :: 40 ge 44 :: artifact=/…/artifacts/page-main-4.png
+  page/expect:9 primary button ok 12ms
+  page/expect:13 button height FAIL 5ms :: 40 ge 44 :: artifact=/…/artifacts/page-main-4.png
   {"schemaVersion":1,"code":1,"exit":"fail","reason":"fail (step 4)",…}
   ```
 
@@ -90,7 +90,7 @@ its `result`, filtered by the init level like steps.
 Every step produces one record with the same fields in every encoding;
 a multi-key `press` produces one record per key (see
 `document_anatomy.md`).
-The fields include a stable step path (for example `page:main/3.2`,
+The fields include a stable step path (for example `page/repeat[0]/expect:9`,
 with loop, matrix-cell, fragment and per-key segments), the source line, the
 node name, the label, the status (`ok`, `FAIL`, `warn`, `error` or
 `not-run`), a named code for anything other than `ok`, the observed and

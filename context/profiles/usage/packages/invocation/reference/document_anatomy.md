@@ -559,7 +559,7 @@ request and never answers fails `http-failed` at the bound.
 
 `route <pattern> abort|fulfill|continue` intercepts the context's
 requests whose whole URL the glob matches: `**/api/save`, or
-`${base}/api/save`; a pattern no address can match (`/api/save`,
+`https://shop.example/api/save`; a pattern no address can match (`/api/save`,
 `*/api/save`) is refused `pattern-invalid`, here and in `response`,
 `navigation` and `expect-no-request`, and one without a `*` at its end
 leaves out a request with a query. `fulfill` answers with
@@ -694,6 +694,11 @@ screenshot as=page scope=full                       // the whole page; `viewport
 screenshot as=card target="css=.card" show=path     // one element
 style "css=h1" as=look { props "color" "font-size" }  // then ${look.color}, ${look.font-size}
 upload "css=#file" "a.pdf" "b.pdf"                  // one or more files
+tap "css=#menu"                                     // a finger's touch
+wheel "css=#map" 0 120                              // over the element, by x and y pixels
+mouse-path "css=#send" steps=8                      // the pointer's way to the element
+hit-test 10 200 as=hit                              // what lies at x, y in the window
+storage local as=kept                               // or `session`; then ${kept.theme}
 ```
 
 A `download` block holds the step that starts the file:
@@ -717,6 +722,10 @@ empty, only `timeout-ms`, `run-ms` or an interrupt ends the wait.
 `as=` binds the file's path in the run's folder, where the caller reads
 it; no step reads a downloaded file (`read-file` reads before the run).
 To check what is in one, ask for its address with `http GET` as well.
+
+Chromium drops without a word what a page saves after ten files within a
+second, so an eleventh `download` waits for that second to pass; a page
+that starts more than ten files at once loses the rest.
 
 Each file is kept under its own name in the run's `downloads` folder, a
 second `report.pdf` as `report (1).pdf`. On the light class a link whose
@@ -925,7 +934,8 @@ inside it (`css=` or `testid=`); `field "to" attr "href"` and `field "ink"
 style "color"` name what they read (`field "color" style` reads the
 property of the field's own name), and the other kinds take nothing more
 (`field-argument`). Where the item has no such element, attribute or
-value the field is the empty string, so check a field that must be there.
+value the field is the empty string, whatever `min=` says, so check a
+field that must be there.
 `list` and `count` take `min=<n>`: a result below `n` is the step error
 `capture-below-min` (exit 3), and `min=0` is the same as unset. Put it on
 the `list` or `count` of every extraction (an empty list is otherwise a
@@ -981,8 +991,9 @@ way (`navigation "**/pricing" as=to`). External protocols are captured on
 the full class only: the light engine reports no request for them, so the
 capture times out. Observed on headless chromium: after a click that
 launched an external protocol, a later pointer click on a link that
-navigates the same page does nothing until the page is loaded again, so
-capture a page link before an external one, or `goto` the page again.
+navigates the same page does nothing, though the click ends `ok`, and a
+`goto` does not mend it. Capture a page link before an external one, or
+go on in a new `page`.
 Its steps are those of a `response` block, and it needs network events.
 
 A paginated list accumulates with `list "<locator>" append-to=<name>
@@ -1098,12 +1109,14 @@ case-insensitive substring (`text~="…"`, `[name~="…"]`) and `/…/` a
 regular expression. A trailing `~<n>` picks the n-th match (1-based).
 A single-element step whose locator matches nothing, or more than one
 element without `~<n>`, is an execution error — never a silent first
-match. `count` and `list` accept any number of matches, including zero.
+match. `count` and `list` accept any number of matches, including zero;
+with `~<n>` they read that one, so `count "css=h1~3"` is 1 or 0.
 
 `~<n>` always binds to the whole locator: it counts the full match
 list in document order, never one part of a compound selector.
 `css=.card a~3` is the third `a` inside any `.card` on the page, not
-the third `a` of each card; to scope to one card, say so in the
+the third `a` of each card (in a list field's `of=` it counts within the
+item); to scope to one card, say so in the
 selector (`css=.card:nth-of-type(2) a`). Because the count moves when
 the page adds or removes matches, prefer a locator that matches once
 by construction.
@@ -1144,8 +1157,9 @@ too: a button marked `role="presentation"` counts as one on full alone, a
 control under `content-visibility: hidden` on light alone.
 Steps that name an element read the frame's; so do `expect-focused`,
 `overflow-x`, `html`, `wait-animations-settled` and `wait-fonts` without
-one. `title`, `url`, `eval`, `hit-test`, `console` and a `screenshot` of no
-target are the page's there too.
+one. A `screenshot target=` and a `mask` find the element where the frame
+shows it. `title`, `url`, `eval`, `hit-test`, `console` and a `screenshot`
+of no target are the page's there too.
 A frame whose document is of another origin (a payment form, say) is not
 entered: `goto` its own address where that is enough.
 
@@ -1168,7 +1182,8 @@ retry-until max=40 every-ms=250 {
 expect "${h2}" eq "Thinking in React"
 ```
 
-A `repeat` index stays the loop's own, and a `secret=#true` capture
+`repeat 3 index=i { … }` binds the round, from 0; `each … index=i` does the
+same. The index stays the loop's own, and a `secret=#true` capture
 stays secret after the loop. The names are bound once, as any other:
 a later step or a second loop that binds the same name is refused as
 `rebinding`, and a loop may not bind a name the enclosing scope already
@@ -1246,11 +1261,11 @@ whose fields address (`each "${m.json.icons}" as=icon` reads
 each a record of `key` and `value` (a nested value is its JSON text).
 
 A `matrix` is a cross product of axes (`axis width 320 768 1280`), each
-binding its name in every cell. A cell is named by its values,
-`matrix{width=320}`; a value that is empty or holds a space, a quote or
-one of `,={}` is quoted there (`matrix{q="?a=b"}`), and the same values
+binding its name in every cell. A cell is named by its values, after the
+matrix's label if it has one: `{width=320}`, `widths/{width=320}`; a value that is empty or holds a space, a quote or
+one of `,={}` is quoted there (`{q="?a=b"}`), and the same values
 again, in another matrix or the next round of a loop, count on
-(`matrix{width=320}#2`), in the step paths too. The cells are fanned out and counted
+(`{width=320}#2`), in the step paths too. The cells are fanned out and counted
 before the lease, so an axis writes literal values; a `${…}` among them
 is refused (`axis-not-literal`). An axis may instead take its values
 from a host read vet performs: `axis id from="${routes.ids}"`, where
