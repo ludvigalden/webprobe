@@ -1547,3 +1547,15 @@ exec-told-until-found-full mode=exec doc=told-until-found page=told7.html class=
 exec-told-picture-light mode=exec doc=told-picture page=told7.html exit=0
 exec-told-picture-full mode=exec doc=told-picture page=told7.html class=full exit=0
 exec-told-dropped-full mode=exec doc=told-dropped page=told7.html class=full hops=1 exit=0
+exec-told-framed-shot-full mode=exec doc=told-framed-shot page=told8.html class=full exit=0
+exec-told-shown-in-hidden-light mode=exec doc=told-shown-in-hidden page=told8.html exit=0
+exec-told-shown-in-hidden-full mode=exec doc=told-shown-in-hidden page=told8.html class=full exit=0
+exec-told-sent-form-full mode=exec doc=told-sent-form page=told8.html class=full hops=1 exit=0
+exec-told-popup-locale-full mode=exec doc=told-popup-locale page=told8.html class=full hops=1 exit=0
+exec-told-asked-first-full mode=exec doc=told-asked-first page=told8.html class=full exit=0
+exec-told-many-files-full mode=exec doc=told-many-files page=told8.html class=full exit=0
+exec-told-width-kept-full mode=exec doc=told-width-kept page=told8.html class=full exit=0
+exec-told-nth-light mode=exec doc=told-nth page=told9.html exit=0
+exec-told-nth-full mode=exec doc=told-nth page=told9.html class=full exit=0
+exec-told-nth-box-full mode=exec doc=told-nth-box page=told9.html class=full exit=0
+exec-told-moved-on-full mode=exec doc=told-moved-on page=told9.html class=full hops=1 exit=3 codes=step-timeout stdout=/elsewhere?%20by%20now

@@ -1,0 +1,17 @@
+// A tab a page opens has the locale its context was given.
+probe "told-popup-locale" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  context "sv" {
+    emulate locale="sv-SE" timezone="Europe/Stockholm"
+    page {
+      goto "/"
+      popup "tab" {
+        click "css=#tab"
+        page "tab" { eval "(1.5).toLocaleString()" as=shown reason="the locale numbers are written in"; }
+      }
+      expect "${shown}" eq "1,5"
+    }
+  }
+}

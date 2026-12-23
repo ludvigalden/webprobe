@@ -1,0 +1,14 @@
+// A box and a style of the n-th match are its own.
+probe "told-nth-box" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    box "css=li~3" as=one
+    box "css=li~3" as=all all=#true
+    expect "${one.width}" eq "50"
+    expect "${all}" count-eq 1
+    expect "${all[0].width}" eq "50"
+  }
+}

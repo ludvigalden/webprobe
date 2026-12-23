@@ -1,0 +1,12 @@
+// An element that shows itself in a hidden one is shown.
+probe "told-shown-in-hidden" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    wait "css=#shown" visible timeout-ms=500
+    wait "css=#unshown" hidden timeout-ms=500
+    expect "1" eq "1"
+  }
+}

@@ -503,6 +503,13 @@ fn page(site: &Site, steps: &str) -> String {
 
 const SIGNED_IN: &str = "text \"css=h1\" as=who\n expect \"${who}\" eq \"signed in\"";
 
+/// What the browser would ask on a tab nobody sees is answered at once.
+const ASKED: &str = "eval \"Promise.race([new Promise(r => navigator.geolocation.getCurrentPosition(\
+                     () => r('place'), e => r('refused ' + e.code))), \
+                     new Promise(r => setTimeout(() => r('open'), 3000))])\" \
+                     as=place reason=\"the page asks where it is\"\n \
+                     expect \"${place}\" eq \"refused 1\"";
+
 /// A run in the person's browser: signed in as they are, its named
 /// context apart from them, its own popups closed, theirs left, and a
 /// popup the person opens while it runs left too.
@@ -514,7 +521,7 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
         state: dir.join("state"),
     };
     let steps = format!(
-        "{SIGNED_IN}\n eval \"document.visibilityState + document.hasFocus()\" as=awake \
+        "{SIGNED_IN}\n {ASKED}\n eval \"document.visibilityState + document.hasFocus()\" as=awake \
          reason=\"behind the person's tab\"\n expect \"${{awake}}\" eq \"visibletrue\"\n \
          click \"css=#open\"\n \
          eval \"new Promise(r => setTimeout(() => r(1), 1500))\" as=first reason=\"it opens\"\n \

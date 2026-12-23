@@ -1,0 +1,13 @@
+// A picture past the window leaves the page on its side of a breakpoint.
+probe "told-width-kept" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    viewport 767 600
+    goto "/"
+    screenshot target="css=#far" as=far
+    title as=title
+    expect "${title}" eq "told8"
+  }
+}

@@ -1,0 +1,13 @@
+// A page saves more files than a browser takes unasked.
+probe "told-many-files" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    repeat 12 {
+      download as=file { click "css=#file"; }
+      expect "${file}" matches "row"
+    }
+  }
+}

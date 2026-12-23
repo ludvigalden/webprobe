@@ -1,0 +1,13 @@
+// A mock answers the question a browser asks another origin first.
+probe "told-asked-first" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    route "**/api" fulfill body="mock"
+    goto "/"
+    click "css=#save"
+    wait-text "css=#told" eq "mock" timeout-ms=2000
+    expect "1" eq "1"
+  }
+}

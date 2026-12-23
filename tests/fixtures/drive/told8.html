@@ -1,0 +1,30 @@
+<!doctype html>
+<title>told8</title>
+<style>
+  body { margin: 0 }
+  #sheet { height: 200px; background: rgb(255, 0, 0) }
+  iframe { width: 300px; height: 100px; border: 5px solid rgb(0, 0, 255); padding: 3px }
+</style>
+<div id="sheet"></div>
+<iframe srcdoc="<body style='margin: 0'><div style='height: 400px'></div><p id='card' style='margin: 0; width: 80px; height: 40px; background: rgb(0, 255, 0)'></p>"></iframe>
+<div style="visibility: hidden"><b id="shown" style="visibility: visible">Shown</b><i id="unshown">Unshown</i></div>
+<form method="post" action="/paused.bin"><button id="send">Send</button></form>
+<a id="file" download="row.txt" href="data:text/plain,row">File</a>
+<button id="tab">Open</button>
+<button id="save">Save</button>
+<p id="told"></p>
+<div style="height: 2000px"></div>
+<div id="far" style="height: 20px">far</div>
+<script>
+  tab.onclick = () => window.open("/again");
+  save.onclick = async () => {
+    const answer = await fetch("http://localhost:9/api", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    told.textContent = await answer.text();
+  };
+  let wide = 0;
+  matchMedia("(min-width: 768px)").onchange = () => (document.title = "crossed " + ++wide);
+</script>

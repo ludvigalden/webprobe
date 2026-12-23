@@ -1,0 +1,12 @@
+// A wait for what the next page lacks says which page that is.
+probe "told-moved-on" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    click "css=#in"
+    wait-text "role=alert" ne "" timeout-ms=500
+    expect "1" eq "1"
+  }
+}
