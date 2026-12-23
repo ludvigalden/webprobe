@@ -453,6 +453,17 @@ fn entry(step: &Step, capture: &Capture) -> CaptureEntry {
     }
 }
 
+impl Run {
+    /// The elisions its steps declared, counted.
+    pub fn elision_counts(&self) -> ElisionCounts {
+        let mut counts = ElisionCounts::default();
+        for elision in self.steps().iter().flat_map(crate::Step::elisions) {
+            count(&mut counts, elision);
+        }
+        counts
+    }
+}
+
 fn count(counts: &mut ElisionCounts, elision: &Elision) {
     match elision {
         Elision::DurationWait { ms, .. } => {

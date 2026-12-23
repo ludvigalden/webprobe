@@ -1055,7 +1055,12 @@ impl Runner<'_> {
                             self.manifest = Some(manifest);
                         }
                         Err(why) => {
-                            return self.invalid(id, &[format!("the provider manifest: {why}")]);
+                            return self.invalid(
+                                id,
+                                &[format!(
+                                    "provider-manifest-invalid: the provider manifest: {why}"
+                                )],
+                            );
                         }
                     }
                 }
@@ -1303,8 +1308,12 @@ impl Runner<'_> {
                 // What it did until then is told all the same. A cancelled
                 // command weighs nothing, so the session does not count it.
                 let walked = std::mem::take(&mut self.scope.walked);
+                let mut done = webprobe_report::Run::new();
                 for event in &walked {
                     self.tell(id, event, !cancelled);
+                    if let Event::Step(step) = event {
+                        done.push((**step).clone());
+                    }
                 }
                 let mut message = failure.message.clone();
                 if let Some(at) = self.scope.stopped.take() {
@@ -1324,6 +1333,10 @@ impl Runner<'_> {
                     "retryable": failure.retryable(failure.exit.retryable_default()),
                     "cancelled": cancelled,
                 });
+                if !cancelled {
+                    extra["counts"] = counts_of(done.counts());
+                    extra["elisions"] = elisions_of(done.elision_counts());
+                }
                 if let Some(code) = cause {
                     extra["cause"] = json!(code.spelling());
                 }
@@ -1383,6 +1396,12 @@ impl Runner<'_> {
             let vault = self.vault();
             told = self.wire.step(id, step, &vault);
         }
+        // The files name the command, as the wire does.
+        let mut event = event.clone();
+        if let Event::Step(step) = &mut event {
+            step.of_command(id);
+        }
+        let event = &event;
         // The run lock is released before `keep`, which takes it again to
         // read the vault.
         {
@@ -1392,8 +1411,11 @@ impl Runner<'_> {
             }
         }
         self.keep(event);
+        // A step whose infrastructure failed ends the session by its
+        // command's own record; the outcome model takes no such step.
         if let Event::Step(step) = event
             && counts
+            && step.code().is_none_or(|code| code.class() != Exit::Infra)
         {
             self.report.push((**step).clone());
         }
@@ -1497,27 +1519,16 @@ impl Runner<'_> {
                 }
             }
         }
-        let checks = summary.counts.checks;
-        let elisions = summary.elisions;
         json!({
-            "counts": {
-                "checks": {
-                    "executed": checks.executed(),
-                    "ok": checks.ok(),
-                    "fail": checks.fail(),
-                    "warn": checks.warn(),
-                    "error": checks.error(),
-                    "not_run": checks.not_run(),
-                }
-            },
-            "elisions": {
-                "duration_waits": elisions.duration_waits,
-                "optional_misses": elisions.optional_misses,
-                "eval_uses": elisions.eval_uses,
-                "matrix_cells_skipped": elisions.cells_skipped,
-            },
+            "counts": counts_of(summary.counts.checks),
+            "elisions": elisions_of(summary.elisions),
             "bindings": self.scope.names(),
-            "precedence_reason": vetted.verdict.reason(),
+            // A segment that ran steps and no check passes: only the whole
+            // session is vacuous.
+            "precedence_reason": match vetted.verdict.exit() {
+                Exit::Vacuous if summary.counts.steps > 0 => "pass",
+                _ => vetted.verdict.reason(),
+            },
             "captures": captures,
             "retryable": vetted.verdict.retryable(),
         })
@@ -1835,6 +1846,30 @@ impl Runner<'_> {
     }
 }
 
+/// A result's `counts`.
+fn counts_of(checks: webprobe_report::Counts) -> Value {
+    json!({
+        "checks": {
+            "executed": checks.executed(),
+            "ok": checks.ok(),
+            "fail": checks.fail(),
+            "warn": checks.warn(),
+            "error": checks.error(),
+            "not_run": checks.not_run(),
+        }
+    })
+}
+
+/// A result's `elisions`.
+fn elisions_of(elisions: webprobe_report::ElisionCounts) -> Value {
+    json!({
+        "duration_waits": elisions.duration_waits,
+        "optional_misses": elisions.optional_misses,
+        "eval_uses": elisions.eval_uses,
+        "matrix_cells_skipped": elisions.cells_skipped,
+    })
+}
+
 /// How the session's command loop ended.
 #[derive(Clone, Debug)]
 pub(super) enum Abort {
@@ -1843,6 +1878,8 @@ pub(super) enum Abort {
     Protocol(String, u64),
     InputTooLarge(u64),
     SignalLike,
+    /// The client closed the end it reads, so nothing more reaches it.
+    BrokenPipe,
     Deadline,
     /// A wire line could not be redacted and was withheld.
     Redaction,
@@ -1922,6 +1959,15 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
                 other => break other,
             }
             let run = interrupt::lock(self.shared);
+            if run.input_ended {
+                // An answer sent before the end may have come meanwhile.
+                match recv.try_recv() {
+                    Ok(answer) => break Ok(answer),
+                    // No flag ends the command: what it waited for never
+                    // came, whether or not a `close` was sent.
+                    Err(_) => ended = Some("the client's input ended"),
+                }
+            }
             let mine = |flag: &Option<String>| flag.is_some() && *flag == command;
             if run.session_deadline {
                 ended = Some("the session's timeout passed");
@@ -1938,7 +1984,13 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
                 break Err(std::sync::mpsc::RecvTimeoutError::Timeout);
             }
         };
-        interrupt::lock(self.shared).provider_answer = None;
+        {
+            let mut run = interrupt::lock(self.shared);
+            run.provider_answer = None;
+            if answered.is_err() {
+                run.provider_unanswered.insert(id.clone());
+            }
+        }
         match (answered, ended) {
             (Ok(answer), _) => webprobe_provider::callback::outcome_of(&id, answer),
             // The interpreter folds this into the abort the flag names.
@@ -1998,6 +2050,10 @@ pub(super) fn session_exit(
         Abort::SignalLike => raised.push((
             Exit::Sigint,
             "interrupted at the client's end of input".to_owned(),
+        )),
+        Abort::BrokenPipe => raised.push((
+            Exit::Sigint,
+            "interrupted: the client closed the session's output".to_owned(),
         )),
         Abort::Deadline => raised.push((
             Exit::Error,

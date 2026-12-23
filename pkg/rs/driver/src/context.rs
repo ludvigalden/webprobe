@@ -1042,7 +1042,12 @@ impl CdpPage {
             StorageArea::Local => "localStorage",
             StorageArea::Session => "sessionStorage",
         };
-        let script = format!("(function(){{return JSON.stringify(Object.entries({store}));}})()");
+        // By position: a key that `Storage` has a member of the same name
+        // for, as `key` or `length`, is no property of it.
+        let script = format!(
+            "(function(){{const s={store},a=[];for(let i=0;i<s.length;i++)\
+             a.push([s.key(i),s.getItem(s.key(i))]);return JSON.stringify(a);}})()"
+        );
         let read = self.evaluate_json(&script)?;
         let mut rows = Vec::new();
         for entry in read.as_array().map(Vec::as_slice).unwrap_or(&[]) {
@@ -1545,6 +1550,12 @@ impl CdpPage {
         // how many came from others, the last by name.
         let mut near: Option<String> = None;
         let mut last: Option<(usize, String)> = None;
+        // A redirect is told of by the request that follows it.
+        let mut hop: Option<(f64, ResponseRecord)> = None;
+        let at = |event: &Event| {
+            let at = event.params.get("timestamp").and_then(Json::as_f64);
+            at.unwrap_or(f64::MAX)
+        };
         let started = Instant::now();
         loop {
             if self.cancel.tripped() {
@@ -1558,6 +1569,29 @@ impl CdpPage {
                 let asks = "/request/headers/Access-Control-Request-Method";
                 if said("/type") == Some("Preflight") || said(asks).is_some() {
                     preflights.extend(said("/requestId").map(str::to_owned));
+                }
+                if let Some(answer) = event.params.get("redirectResponse")
+                    && hop.is_none()
+                    && let Some(url) = answer.get("url").and_then(Json::as_str)
+                    && glob_match(pattern, url)
+                {
+                    let id = said("/requestId").unwrap_or_default();
+                    let sent = methods.iter().rfind(|(request, _)| request == id);
+                    let sent = sent.map(|(_, sent)| sent.clone());
+                    if method.is_none() || sent.as_deref() == method {
+                        let record = ResponseRecord {
+                            url: url.to_owned(),
+                            status: answer
+                                .get("status")
+                                .and_then(Json::as_u64)
+                                .unwrap_or_default(),
+                            body: Ok(String::new()),
+                            headers: headers_told(answer),
+                        };
+                        hop = Some((at(&event), record));
+                    } else {
+                        near = sent.or(near);
+                    }
                 }
                 methods.push((
                     event
@@ -1583,6 +1617,9 @@ impl CdpPage {
                     .pointer("/response/url")
                     .and_then(Json::as_str)
                     .unwrap_or_default();
+                if let Some((_, hop)) = hop.take_if(|(told, _)| *told <= at(&event)) {
+                    return Ok(hop);
+                }
                 if !glob_match(pattern, url) {
                     let came = last.map_or(0, |(came, _)| came);
                     last = Some((came + 1, url.to_owned()));
@@ -1646,27 +1683,20 @@ impl CdpPage {
                         Ok(()) => read_body(&session, id, from)?,
                     }
                 };
-                let mut headers: Vec<(String, String)> = event
+                let headers = event
                     .params
-                    .pointer("/response/headers")
-                    .and_then(Json::as_object)
-                    .map(|map| {
-                        map.iter()
-                            .filter_map(|(name, value)| {
-                                value
-                                    .as_str()
-                                    .map(|value| (name.to_ascii_lowercase(), value.to_owned()))
-                            })
-                            .collect()
-                    })
+                    .get("response")
+                    .map(headers_told)
                     .unwrap_or_default();
-                headers.sort();
                 return Ok(ResponseRecord {
                     url: url.to_owned(),
                     status,
                     body,
                     headers,
                 });
+            }
+            if let Some((_, hop)) = hop {
+                return Ok(hop);
             }
             if started.elapsed() >= timeout {
                 let note = match (near, last) {
@@ -2689,6 +2719,18 @@ fn decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// An answer's headers, their names in small letters, in order.
+fn headers_told(answer: &Json) -> Vec<(String, String)> {
+    let told = answer.get("headers").and_then(Json::as_object);
+    let mut headers: Vec<(String, String)> = told
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.to_ascii_lowercase(), value.as_str()?.to_owned())))
+        .collect();
+    headers.sort();
+    headers
+}
+
 /// The rule that answers a request. The latest that matches wins, so a
 /// later `route` for the same pattern replaces the answer an earlier one
 /// gave.
@@ -3092,7 +3134,8 @@ fn release_kin(
 }
 
 /// One glob over URL text: `**` crosses `/`, `*` stays inside a
-/// segment.
+/// segment. An address is judged as it goes to its server, without the
+/// `#` part, which light tells and full does not.
 pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
     fn inner(pattern: &[u8], url: &[u8]) -> bool {
         match (pattern.first(), url.first()) {
@@ -3119,6 +3162,7 @@ pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
             _ => false,
         }
     }
+    let url = url.split('#').next().unwrap_or_default();
     inner(pattern.as_bytes(), url.as_bytes())
 }
 
@@ -3382,12 +3426,13 @@ fn routes_param(
         .lock()
         .unwrap()
         .iter()
-        .map(|rule| {
-            json!({
-                "urlPattern": rule.pattern.replace("**", "*"),
-                "requestStage": "Request",
-            })
+        .flat_map(|rule| {
+            // Light compares an address with its `#` part on.
+            let asked = rule.pattern.replace("**", "*");
+            let within = format!("{asked}#*");
+            [asked, within]
         })
+        .map(|asked| json!({ "urlPattern": asked, "requestStage": "Request" }))
         .collect();
     if auth || guard.is_some() {
         // Auth handling pauses what a pattern matches: every request,

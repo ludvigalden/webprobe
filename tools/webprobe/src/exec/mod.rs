@@ -124,7 +124,7 @@ const OPENED_LATE: &str = "; the page it opens has not come within the step's ti
 /// How one webprobe-side request is bounded, and how far its transport
 /// follows redirects by itself.
 #[derive(Clone, Copy)]
-struct Bound {
+struct Bound<'a> {
     /// The step's own bound: one budget for the whole exchange, from
     /// the lookup to the last byte of the body, so a silent origin ends
     /// the step at the bound instead of holding it.
@@ -135,9 +135,11 @@ struct Bound {
     /// Redirects the transport follows itself: none for a `fetch`, which
     /// walks its own hops so that it decides per hop what may leave.
     redirects: u32,
+    /// What ends the exchange before its bound: a cancel, a deadline.
+    cancel: &'a webprobe_driver::Cancel,
 }
 
-impl Bound {
+impl Bound<'_> {
     /// The shorter of the step's own bound and what is left of the run's.
     fn left(&self) -> Duration {
         match self.run {
@@ -156,7 +158,7 @@ fn open_http(
     url: &str,
     headers: &[(String, String)],
     body: Option<&[u8]>,
-    bound: Bound,
+    bound: Bound<'_>,
     any_status: bool,
     routes: Routes<'_>,
 ) -> Result<HttpHead, HttpFailure> {
@@ -237,7 +239,17 @@ fn open_http(
                 .sum::<usize>()
             + body.map_or(0, <[u8]>::len)) as u64,
     );
-    let response = agent.run(request).map_err(|error| {
+    let answered = apart("webprobe-http", bound.cancel, move |send| {
+        let _ = send.send(agent.run(request));
+    })
+    .recv();
+    let Some(answered) = answered else {
+        return Err(HttpFailure::Other(
+            format!("{method} {url}: the request was ended"),
+            true,
+        ));
+    };
+    let response = answered.map_err(|error| {
         // A bound that passed is named as one: the caller reads that the
         // origin did not answer within it, not that the answer failed.
         if let ureq::Error::Timeout(reason) = &error {
@@ -257,6 +269,91 @@ fn open_http(
     Ok(HttpHead::of(response))
 }
 
+/// What a thread of its own sends, taken as long as nothing ends the
+/// step: the transport blocks where no cancel reaches, so it is left to
+/// its own bound instead.
+struct Apart<T> {
+    recv: std::sync::mpsc::Receiver<T>,
+    cancel: webprobe_driver::Cancel,
+}
+
+/// Run `work` on a thread of its own, at most one item ahead of its
+/// reader. A thread that cannot be made sends nothing.
+fn apart<T: Send + 'static>(
+    name: &str,
+    cancel: &webprobe_driver::Cancel,
+    work: impl FnOnce(std::sync::mpsc::SyncSender<T>) + Send + 'static,
+) -> Apart<T> {
+    let (send, recv) = std::sync::mpsc::sync_channel(1);
+    let _ = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || work(send));
+    Apart {
+        recv,
+        cancel: cancel.clone(),
+    }
+}
+
+impl<T> Apart<T> {
+    /// The next item; `None` once the step is to end, or the thread did.
+    fn recv(&self) -> Option<T> {
+        loop {
+            if self.cancel.tripped() {
+                return None;
+            }
+            match self.recv.recv_timeout(Duration::from_millis(50)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                other => return other.ok(),
+            }
+        }
+    }
+}
+
+/// A body read on a thread of its own, chunk by chunk.
+struct BodyReader {
+    chunks: Apart<std::io::Result<Vec<u8>>>,
+    chunk: std::io::Cursor<Vec<u8>>,
+}
+
+fn body_reader(body: ureq::Body, cancel: &webprobe_driver::Cancel) -> BodyReader {
+    let chunks = apart("webprobe-body", cancel, move |send| {
+        use std::io::Read as _;
+        let mut reader = body.into_with_config().reader();
+        loop {
+            let mut chunk = vec![0u8; FETCH_CHUNK_BYTES];
+            let read = match reader.read(&mut chunk) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                read => read,
+            };
+            let last = !matches!(read, Ok(1..));
+            let sent = send.send(read.map(|read| {
+                chunk.truncate(read);
+                chunk
+            }));
+            if last || sent.is_err() {
+                return;
+            }
+        }
+    });
+    BodyReader {
+        chunks,
+        chunk: std::io::Cursor::default(),
+    }
+}
+
+impl std::io::Read for BodyReader {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        if self.chunk.position() >= self.chunk.get_ref().len() as u64 {
+            self.chunk = std::io::Cursor::new(
+                self.chunks
+                    .recv()
+                    .unwrap_or_else(|| Err(std::io::Error::other("the read was ended")))?,
+            );
+        }
+        self.chunk.read(into)
+    }
+}
+
 /// One webprobe-side request read whole: the answer's head and its body.
 /// A body that is not UTF-8 is kept as bytes, with no text: a binary
 /// resource answers without failing the step, and its text is never
@@ -266,7 +363,7 @@ fn send_http(
     url: &str,
     headers: &[(String, String)],
     body: Option<&[u8]>,
-    bound: Bound,
+    bound: Bound<'_>,
     any_status: bool,
     routes: Routes<'_>,
 ) -> Result<HttpAnswer, HttpFailure> {
@@ -275,7 +372,7 @@ fn send_http(
     let mut raw = Vec::new();
     {
         use std::io::Read as _;
-        let mut reader = head.body.into_with_config().reader();
+        let mut reader = body_reader(head.body, bound.cancel);
         let mut reader = (&mut reader).take(HTTP_BODY_MAX_BYTES + 1);
         reader.read_to_end(&mut raw).map_err(|error| {
             HttpFailure::Other(format!("{method} {url}: the body: {error}"), true)
@@ -3952,6 +4049,7 @@ impl Interp<'_, '_> {
             sent.insert(0, ("Cookie".to_owned(), jar));
         }
         let timeout = self.step_bound(&info);
+        let cancel = crate::interrupt::lock(self.shared).cancel.clone();
         let answer = match send_http(
             method,
             &url,
@@ -3961,6 +4059,7 @@ impl Interp<'_, '_> {
                 step: timeout,
                 run: None,
                 redirects: if *manual_redirect { 0 } else { FETCH_REDIRECTS },
+                cancel: &cancel,
             },
             // Manual, a 3xx is the answer itself, never a failure.
             *any_status,
@@ -3970,6 +4069,7 @@ impl Interp<'_, '_> {
             },
         ) {
             Ok(answer) => answer,
+            Err(_) if cancel.tripped() => return Err(self.cancelled()),
             Err(HttpFailure::Status(why, _)) if info.optional => {
                 return Ok(self.optional_miss(detail, Code::HttpFailed, why, started));
             }
@@ -4140,6 +4240,7 @@ impl Interp<'_, '_> {
             host_map: self.host_map,
             front: self.front,
         };
+        let cancel = crate::interrupt::lock(self.shared).cancel.clone();
         let mut current = url.clone();
         let mut hops = 0u32;
         let mut exhausted = false;
@@ -4200,11 +4301,13 @@ impl Interp<'_, '_> {
                     step: left(),
                     run: None,
                     redirects: 0,
+                    cancel: &cancel,
                 },
                 true,
                 routes,
             ) {
                 Ok(head) => head,
+                Err(_) if cancel.tripped() => return Err(self.cancelled()),
                 Err(HttpFailure::Status(why, status)) => {
                     let retry = status_retryable(u64::from(status));
                     return self.error_flow_retry(
@@ -4314,8 +4417,9 @@ impl Interp<'_, '_> {
             // so a signal ends the run without it, whichever way this
             // scope is left.
             let _partial = Partial::arm(self.shared, &body.partial);
+            let reader = body_reader(head.body, &cancel);
             let (outcome, received) =
-                stream_body(head.body, declared_length, &body.partial, *max_bytes);
+                stream_body(reader, declared_length, &body.partial, *max_bytes);
             crate::meters::http_received(head_bytes as u64 + received);
             match outcome {
                 Streamed::Whole { bytes, sha256 } => {
@@ -9882,7 +9986,7 @@ fn hex_head(bytes: &[u8]) -> String {
 /// count than that is not whole. The count read before the end comes
 /// back for the run's meters.
 fn stream_body(
-    body: ureq::Body,
+    mut reader: BodyReader,
     declared: Option<u64>,
     path: &std::path::Path,
     max_bytes: u64,
@@ -9896,7 +10000,6 @@ fn stream_body(
         Ok(file) => file,
         Err(error) => return (Streamed::Unwritable(error), 0),
     };
-    let mut reader = body.into_with_config().reader();
     let mut hasher = sha2::Sha256::new();
     let mut chunk = [0u8; FETCH_CHUNK_BYTES];
     let (mut total, mut received) = (0u64, 0u64);

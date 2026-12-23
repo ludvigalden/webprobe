@@ -100,6 +100,10 @@ fn release(
     }
 }
 
+/// How long what an opener wrote stands before the popup counts as
+/// written.
+const WRITTEN_STILL: Duration = Duration::from_secs(1);
+
 /// How long the bind sleeps between looks.
 const POLL: Duration = Duration::from_millis(30);
 
@@ -259,27 +263,51 @@ impl CdpPage {
         self.install_prepared(watches);
         // The popup navigates from its initial blank document; it is
         // bound once it has left it and finished loading.
+        // One its opener writes into has no load to wait for: it is bound
+        // once what was written stands still.
+        let late =
+            || PageError::TimedOut("the popup's load".to_owned(), timeout.as_millis() as u64);
+        let mut written: Option<(u64, Instant)> = None;
         let url = loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let state = session
-                .read("JSON.stringify([location.href, document.readyState])")
-                .map_err(PageError::Backend)?;
-            let pair: Option<(String, String)> = state
+            let look = "JSON.stringify([location.href,document.readyState,\
+                 (document.documentElement?document.documentElement.outerHTML.length:0),\
+                 !!(document.body&&document.body.childNodes.length),\
+                 !!(window.opener&&location.href!=='about:blank'&&document.readyState==='loading')])";
+            let params = json!({ "expression": look, "returnByValue": true });
+            // A page whose server has not answered answers nothing either.
+            let left = deadline.saturating_duration_since(Instant::now());
+            let state = match session.evaluate_in_world(params, left.min(CALL_TIMEOUT)) {
+                Ok(answer) => crate::session::value_of(&answer)
+                    .map_err(PageError::Backend)?
+                    .unwrap_or(Json::Null),
+                Err(_) if Instant::now() >= deadline => return Err(late()),
+                Err(Error::CallDeadline(_)) => continue,
+                Err(error) => return Err(PageError::Backend(error)),
+            };
+            let told: Option<(String, String, u64, bool, bool)> = state
                 .as_str()
                 .and_then(|text| serde_json::from_str(text).ok());
-            if let Some((href, ready)) = pair
-                && href != "about:blank"
-                && ready == "complete"
-            {
-                break href;
+            if let Some((href, ready, size, filled, open)) = told {
+                let blank = href == "about:blank";
+                if !blank && ready == "complete" {
+                    break href;
+                }
+                let stands = written
+                    .is_some_and(|(was, since)| was == size && since.elapsed() >= WRITTEN_STILL);
+                if stands {
+                    break href;
+                }
+                if !(filled && (blank || open)) {
+                    written = None;
+                } else if written.is_none_or(|(was, _)| was != size) {
+                    written = Some((size, Instant::now()));
+                }
             }
             if Instant::now() >= deadline {
-                return Err(PageError::TimedOut(
-                    "the popup's load".to_owned(),
-                    timeout.as_millis() as u64,
-                ));
+                return Err(late());
             }
             std::thread::sleep(POLL);
         };

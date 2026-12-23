@@ -1601,3 +1601,26 @@ exec-told-wide-full mode=exec doc=told-wide page=told12.html class=full exit=3 c
 # A shot an earlier command took is read in CSS pixels all the same, and
 # a later one does not take its file.
 session-dense-shot-full mode=session doc=dense-shot class=full exit=0 statuses=pass,pass
+# What a redirect leads to is a request of the page's, save in the chain
+# of the document's own `goto`.
+exec-told-hop-out-light mode=exec doc=told-hop-out page=told15.html hops=1 exit=1 stdout=/landed
+exec-told-hop-out-full mode=exec doc=told-hop-out page=told15.html class=full hops=1 exit=1 stdout=/landed
+exec-told-hop-own-light mode=exec doc=told-hop-own page=told15.html hops=1 exit=0
+exec-told-hop-own-full mode=exec doc=told-hop-own page=told15.html class=full hops=1 exit=0
+# An address is matched without its `#` part on both classes.
+exec-told-fragment-light mode=exec doc=told-fragment page=told15.html exit=1 stdout=/plans
+exec-told-fragment-full mode=exec doc=told-fragment page=told15.html class=full exit=1 stdout=/plans
+exec-told-members-light mode=exec doc=told-members page=told15.html exit=0
+exec-told-members-full mode=exec doc=told-members page=told15.html class=full exit=0
+exec-told-no-focus-light mode=exec doc=told-no-focus page=told15.html exit=3 codes=action-no-effect stdout=took%20no%20focus
+exec-told-no-focus-full mode=exec doc=told-no-focus page=told15.html class=full exit=3 codes=action-no-effect stdout=took%20no%20focus
+exec-told-answered-hop-light mode=exec doc=told-answered-hop page=told15.html hops=1 exit=0
+exec-told-answered-hop-full mode=exec doc=told-answered-hop page=told15.html class=full hops=1 exit=0
+exec-told-popup-held-full mode=exec doc=told-popup-held page=told15.html class=full hops=1 exit=3 codes=step-timeout stdout=within%202000%20ms
+exec-told-popup-written-full mode=exec doc=told-popup-written page=told15.html class=full exit=0
+# A provider call still waited for when the input ends is waited for no
+# longer, and the session tells its end, whether a `close` was sent or not.
+session-provider-told mode=session doc=provider-told exit=4 stdout=input%20ended events=hello,ready,provider_call,step,result,summary statuses=infra
+session-provider-eof mode=session doc=provider-eof exit=4 stdout=input%20ended events=hello,ready,provider_call,result,summary statuses=infra
+# A server that never answers holds neither a cancel nor a deadline up.
+session-cancel-http mode=session doc=cancel-http page=told15.html hops=1 cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout stdout=in%20`fetch` statuses=interrupted,error,pass

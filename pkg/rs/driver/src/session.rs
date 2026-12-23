@@ -369,7 +369,7 @@ impl Session {
 
 /// An evaluation's value, or what it threw; a selector the browser refused
 /// is an error of its own.
-fn value_of(returned: &Value) -> Result<Result<Value, String>, Error> {
+pub(crate) fn value_of(returned: &Value) -> Result<Result<Value, String>, Error> {
     // The page's own scripts throw a SyntaxError too, from a getter a
     // read calls: only the browser's words for a selector count.
     let thrown = returned

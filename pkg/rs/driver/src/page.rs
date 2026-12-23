@@ -1070,6 +1070,8 @@ pub struct CdpPage {
     /// it could not be when it could not.
     pub(crate) net: Option<crate::waits::NetWatch>,
     pub(crate) net_error: Option<String>,
+    /// The address the last `goto` asked for, and its document's request.
+    pub(crate) gone_to: Option<(String, String)>,
     /// The request channel the external guard observes: its own
     /// subscription, so draining it never touches the idle accounting's.
     pub(crate) requests: Option<std::sync::mpsc::Receiver<crate::transport::Event>>,
@@ -1208,6 +1210,7 @@ impl CdpPage {
             console_lines: Vec::new(),
             net: None,
             net_error: None,
+            gone_to: None,
             requests: None,
             har: None,
             source: None,
@@ -1347,6 +1350,7 @@ impl CdpPage {
         }
         self.pump_source();
         self.end_hung_script();
+        self.gone_to = Some((url.to_owned(), String::new()));
         let page = self.page_mut()?.clone();
         let landing = page.transport().subscribe_all(LANDING_EVENTS);
         let loads = page.subscribe(reached_by(until));
@@ -3606,11 +3610,22 @@ impl BrowserDriver for CdpPage {
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let focus = "M(e,'focus');return JSON.stringify({done:1});";
-        if self.is_custom(target)? {
-            self.act_in_page(target, focus)?;
+        // A page may answer the focus by moving it on, so only a focus that
+        // stayed where it was, elsewhere, says the element takes none.
+        let focus = "const top=()=>{let a=P(e,'ownerDocument').activeElement;\
+             while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;return a;};\
+             const had=top();M(e,'focus');const now=top();\
+             let up=now;while(up&&!M(e,'contains',up))up=up.getRootNode().host;\
+             return JSON.stringify({kept:had===now&&!up?1:0});";
+        let read = if self.is_custom(target)? {
+            self.act_in_page(target, focus)?
         } else {
-            self.act_checked(target, focus)?;
+            self.act_checked(target, focus)?
+        };
+        if read.get("kept").and_then(Json::as_u64) == Some(1) {
+            return Err(PageError::NoEffect(format!(
+                "{target} took no focus: it is disabled, hidden or nothing a person can focus"
+            )));
         }
         Ok(format!("focused {target}"))
     }

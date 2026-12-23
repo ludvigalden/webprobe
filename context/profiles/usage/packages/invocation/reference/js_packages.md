@@ -35,7 +35,7 @@ The packages ship TypeScript source (their `exports` map points at
 no build step.
 
 Each `es` release accepts the binary of the `webprobe` release beside
-it: `SUPPORTED_BINARY_RANGE` (`^0.3` today) is one minor line of the
+it: `SUPPORTED_BINARY_RANGE` (`^0.6` today) is one minor line of the
 binary, and the `webprobe.esrange` lint fails when it no longer covers
 the version in `Cargo.toml`.
 
@@ -213,7 +213,10 @@ because the pipe closes; no JavaScript-side cleanup is required.
 In `@ludvigalden/webprobe-core`, `openSession(options)` returns a
 `Session` with `run`, `op`, `vars` and `close`; `providers` handlers in
 the options answer provider calls over the session callback (see
-`providers.md`). The options carry `ignoreHttpsErrors` (boolean) and
+`providers.md`); a handler's `signal` aborts when its call times out or
+its command ends, and what it answers after that goes nowhere. Once the
+session is over, a further `run` or `op` rejects at once with the reason.
+The options carry `ignoreHttpsErrors` (boolean) and
 `guard` (`console`, `pageError`, `cspViolation` each `fail`, `warn` or
 `off`; `external` `block`, `record` or `allow`) with the same spellings
 and defaults as the wire's `ignore_https_errors` and `guard`, sent only

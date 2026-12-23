@@ -1,0 +1,9 @@
+probe "told-members" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        storage local as=kept
+        expect "${kept}" count-eq 4
+    }
+}

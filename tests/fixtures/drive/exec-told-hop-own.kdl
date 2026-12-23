@@ -1,0 +1,10 @@
+probe "told-hop-own" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/hop-host"
+        title as=title
+        expect "${title}" eq "told15"
+    }
+}

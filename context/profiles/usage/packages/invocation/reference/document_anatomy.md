@@ -395,6 +395,11 @@ ${token}" }` beside `param token secret=#true`, bound with `--set-env token=VAR`
 value reaches the browser only; the step records the header count and
 every record and event redacts the token.
 
+The headers go with every request of the context's pages, to whatever host:
+a third party's script or picture is sent the token too, and so is what a
+request is redirected to. Send one only to a page that asks no strangers, or
+keep the browser to your own hosts with `allow-hosts`.
+
 ### Popups
 
 A page the current page opens — `window.open`, or a `target=_blank`
@@ -415,9 +420,11 @@ The steps before the block's `page` run on the opener and trigger the
 popup. The popup is bound as page `help` of the opener's own context —
 it shares the opener's jar — and the nested `page "help"` runs its
 steps there; the opener is the current page again after it. A trigger
-that opens no popup within the block's bound fails `step-timeout`
-(exit 3), and the popup closes at the block's end whatever the outcome,
-so nothing leaks into the steps after it. The nested `page` carries the
+that opens no popup within the block's bound, or one whose page has not
+loaded by then, fails `step-timeout` (exit 3). A window the opener writes
+into, with no address of its own, is bound once what was written has
+stood still for a second. The popup closes at the block's end whatever
+the outcome, so nothing leaks into the steps after it. The nested `page` carries the
 block's name (`popup-page-name`), and that name may not also name
 another page of the document (`popup-name-taken`); both are refused at
 vet.
@@ -614,7 +621,12 @@ whose body never ends: on full that is also one no script of the page reads
 (`fetch(…).then(r => r.ok)`), which the step waits out, so give it a short
 `timeout-ms` there. The question a
 browser asks another origin before a request (`OPTIONS`) is passed over
-unless `method="OPTIONS"` asks for it.
+unless `method="OPTIONS"` asks for it. A redirect is an answer too: the
+303 to a sign-in form binds with its `status` and `headers` (`location`),
+and an empty body.
+
+A pattern is held against the address as the server is asked for it,
+without its `#` part, in every step that takes one.
 
 `fetch <url> as=<var>` is for a caller that wants the file and not a
 reading: a GET whose body is streamed to the run tree as
@@ -783,7 +795,9 @@ digit without accent, `Enter`, `Tab`, `Escape`, `Space`, `Backspace`,
 `Delete`, `Home`, `End`, `PageUp`, `PageDown` or `ArrowUp`, `ArrowDown`,
 `ArrowLeft`, `ArrowRight`; `Shift` with a digit types the sign on it of a US
 keyboard (`Shift+1` is `!`). Other signs, a full stop say, go in with `fill`. `on=<locator>`
-focuses the target once, before the first key. `Enter` breaks a line in
+focuses the target once, before the first key; an element that takes no
+focus (a disabled field, a hidden one, a paragraph) ends the step
+`action-no-effect`, as it does `focus`. `Enter` breaks a line in
 a textarea and submits a form from its field, as a keyboard's does. A key
 under `Control`, `Alt` or `Meta` types nothing: the page hears the
 shortcut, and the full class also performs the editing ones it knows

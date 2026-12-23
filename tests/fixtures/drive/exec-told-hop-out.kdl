@@ -1,0 +1,11 @@
+probe "told-hop-out" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/"
+        click "css=#away"
+        wait-text "css=#told" eq "gone"
+        expect 1 eq 1
+    }
+}

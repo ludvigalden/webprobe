@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"provider-eof","providers":["echo"]}
+{"v":1,"id":"w1","type":"run","kdl":"expect \"1\" eq \"1\"\nprovider echo echo timeout-ms=60000 as=answer"}

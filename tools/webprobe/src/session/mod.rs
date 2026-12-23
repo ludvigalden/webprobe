@@ -776,7 +776,7 @@ fn run_session(
                 abort = Abort::Redaction;
                 end = "infra";
             } else {
-                abort = Abort::SignalLike;
+                abort = Abort::BrokenPipe;
                 end = "broken-pipe";
             }
             break;

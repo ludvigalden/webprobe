@@ -31,7 +31,9 @@ guard console=fail page-error=fail csp-violation=warn external=block
   page too: whether the browser still tells of it is chance.
 - `external=block` fails the run (exit 1) the moment a request leaves
   the origins the run holds internal — every `serve` origin, the
-  `base`, and each URL the run itself navigates to. Everything else is
+  `base`, and each URL the run itself navigates to, with what the server
+  redirects that `goto` to. What any other request is redirected to (a
+  link's, a script's `fetch`) counts as a request too. Everything else is
   external: the guard observes the browser's own network events (both
   classes carry them), so a leak is a failure, never infrastructure.
   A WebSocket belongs to the origin of the same host and port over

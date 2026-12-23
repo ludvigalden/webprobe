@@ -165,8 +165,8 @@ and the event never enters the run tree's records.
 
 | Condition                                                                     | Exit                |
 | ----------------------------------------------------------------------------- | ------------------- |
-| provider not declared, manifest invalid, `command` leaves the root            | 2, at vet           |
-| executable missing, no `hello`, malformed reply, process died, call timed out | 4 (infrastructure)  |
+| provider not declared, manifest invalid, `command` leaves the root or is not found | 2, at vet      |
+| no `hello`, malformed reply, process died, call timed out | 4 (infrastructure)  |
 | a well-formed `ok:false` reply, or an operation the provider did not declare  | 3 (execution error) |
 
 There is no retry and no default value: a provider that produces no

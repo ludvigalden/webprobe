@@ -224,6 +224,12 @@ impl Step {
         &mut self.detail
     }
 
+    /// Name the session command `id` before the step's path, as the wire
+    /// spells it.
+    pub fn of_command(&mut self, id: &str) {
+        self.detail.path = format!("cmd:{id}/{}", self.detail.path);
+    }
+
     /// Withhold the capture file `rel`: its artifact leaves the record
     /// and the capture is marked, so the manifest nulls `rel`, `sha256`
     /// and `inline`. Returns whether this step held it.

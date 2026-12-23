@@ -32,8 +32,8 @@ const RELEASE_CAP: Duration = Duration::from_secs(2);
 const NAMED_CAP: Duration = Duration::from_millis(100);
 /// The address an unasked page showed, and whether it was there to close.
 type Told = (Option<String>, bool);
-/// How often the end looks for pages opened since it last looked.
-const RELEASE_ROUNDS: usize = 4;
+/// How long the end goes on closing: a page may open one more meanwhile.
+const RELEASE_MOST: Duration = Duration::from_secs(8);
 
 /// A browser's debugging endpoint on this machine: a loopback address,
 /// written as one, and a port.
@@ -516,8 +516,10 @@ impl Owned {
         self.end();
         let mut stopped = false;
         let mut again: Option<Transport> = None;
-        // A page may open one more while the others close.
-        for _ in 0..RELEASE_ROUNDS {
+        // A page may open one more while the others close, and a busy
+        // browser may be slow to say that one did.
+        let until = Instant::now() + RELEASE_MOST;
+        while Instant::now() < until {
             let transport = match &again {
                 Some(transport) => transport,
                 None if self.transport.dead().is_none() => &self.transport,
@@ -534,6 +536,10 @@ impl Owned {
             }
             let targets = self.list().open.clone();
             if targets.is_empty() {
+                if self.standing(transport) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
                 break;
             }
             for target in targets.iter().rev() {
@@ -544,6 +550,20 @@ impl Owned {
                 self.remove(target);
             }
         }
+    }
+
+    /// Whether the browser still lists a tab of the run's; each such one
+    /// is open again.
+    fn standing(&self, transport: &Transport) -> bool {
+        let listed = listed(transport);
+        let mut left = false;
+        for (target, _) in &listed {
+            if self.opened(target) {
+                self.add(target);
+                left = true;
+            }
+        }
+        left
     }
 
     /// Let no further target be created, waiting for one that is, as
@@ -593,23 +613,7 @@ impl Owned {
     /// The same from the browser's list of what is open now, for what
     /// was made while no connection stood.
     fn adopt_listed(&self, transport: &Transport) {
-        let Ok(answer) = transport.call("Target.getTargets", json!({}), None, RELEASE_CAP) else {
-            return;
-        };
-        let pairs: Vec<(&str, &str)> = answer
-            .get("targetInfos")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .filter(|info| info.get("type").and_then(Value::as_str) == Some("page"))
-            .filter_map(|info| {
-                Some((
-                    info.get("targetId")?.as_str()?,
-                    info.get("openerId")?.as_str()?,
-                ))
-            })
-            .collect();
+        let pairs = listed(transport);
         while let Some((target, _)) = pairs
             .iter()
             .find(|(target, opener)| self.opened(opener) && !self.opened(target))
@@ -617,6 +621,29 @@ impl Owned {
             self.add(target);
         }
     }
+}
+
+/// The browser's open tabs, each with the one that opened it: `""` where
+/// none did. Empty when it does not answer.
+fn listed(transport: &Transport) -> Vec<(String, String)> {
+    let answer = transport
+        .call("Target.getTargets", json!({}), None, RELEASE_CAP)
+        .unwrap_or_default();
+    let text = |info: &Value, key: &str| Some(info.get(key)?.as_str()?.to_owned());
+    answer
+        .get("targetInfos")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|info| info.get("type").and_then(Value::as_str) == Some("page"))
+        .filter_map(|info| {
+            Some((
+                text(info, "targetId")?,
+                text(info, "openerId").unwrap_or_default(),
+            ))
+        })
+        .collect()
 }
 
 /// Attach to the browser listening at `endpoint`. The websocket is

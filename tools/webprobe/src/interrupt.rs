@@ -77,6 +77,11 @@ pub(crate) struct Run {
     /// channel the reader thread routes the client's `provide` answer
     /// onto; set by the interpreter, taken back when the call ends.
     pub(crate) provider_answer: Option<(String, std::sync::mpsc::Sender<serde_json::Value>)>,
+    /// The provider calls that ended with no answer: one that comes late
+    /// crossed the end on its way, and answers nothing.
+    pub(crate) provider_unanswered: std::collections::HashSet<String>,
+    /// The session's input ended, so no answer will come any more.
+    pub(crate) input_ended: bool,
     /// The session's wall-clock budget ran out; the running command
     /// aborts at its next step boundary.
     pub(crate) session_deadline: bool,
@@ -164,6 +169,8 @@ pub(crate) fn install() -> Result<Shared, String> {
         session_command_deadline: None,
         session_precancelled: Vec::new(),
         provider_answer: None,
+        provider_unanswered: std::collections::HashSet::new(),
+        input_ended: false,
         session_deadline: false,
         run_deadline: false,
         run_deadline_at: None,

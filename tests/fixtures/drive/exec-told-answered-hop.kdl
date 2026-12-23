@@ -1,0 +1,12 @@
+probe "told-answered-hop" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        response "**/hop-host*" as=sent {
+            click "css=#send"
+        }
+        expect "${sent.status}" eq 302
+        expect "${sent.headers.location}" contains "/landed"
+    }
+}
