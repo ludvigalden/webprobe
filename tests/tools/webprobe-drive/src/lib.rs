@@ -857,6 +857,7 @@ fn drive(
             match mode {
                 "journey" => journey(&browser, fixtures, &dir),
                 "sigstop" => sigstop(&browser, &dir),
+                "serve-ports" => serve_ports(&browser, &dir),
                 "crashed-mid-connect" => crashed_mid_connect(&browser, &dir),
                 "crashed-mid-run" => crashed_mid_run(&browser, fixtures, &dir),
                 // The challenge pass on a real chromium, the vendor a
@@ -1871,6 +1872,70 @@ fn serve_readiness(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), Stri
         return Err(format!("scope {} outlived the release", scope.display()));
     }
     no_processes(&serve_pattern(binary))
+}
+
+/// No port a serve derives is one the browser refuses to open. Enough
+/// roots are derived to reach every port of the window a serve may use;
+/// the ones none of them reaches must be refused by the browser, or the
+/// derivation gives up ports for nothing, and none that was reached may
+/// be.
+fn serve_ports(browser: &Browser, dir: &Path) -> Result<(), String> {
+    const ROOTS: u32 = 1_000_000;
+    let window = fs::read_to_string(PORT_RANGE).map_err(|e| format!("{PORT_RANGE}: {e}"))?;
+    let low = window
+        .split_whitespace()
+        .next()
+        .and_then(|first| first.parse::<u16>().ok())
+        .ok_or_else(|| format!("{PORT_RANGE} holds no lower bound"))?;
+    let mut derived = std::collections::BTreeSet::new();
+    for root in 0..ROOTS {
+        let port = webprobe_ext::serve::derived_port("grant", Path::new(&format!("/site/{root}")))
+            .map_err(|e| e.to_string())?;
+        derived.insert(port);
+    }
+    if derived.iter().any(|port| !(1024..low).contains(port)) {
+        return Err(format!("a derived port is outside 1024 to {low}"));
+    }
+    let (grant, scope) = granted(dir, browser.class)?;
+    let home = home(dir)?;
+    let driven = (|| -> Result<(), String> {
+        let mut driver = connect(&grant, browser, &home).map_err(|e| e.to_string())?;
+        let session = driver
+            .attach("about:blank", None)
+            .map_err(|e| e.to_string())?;
+        let mut passed_over = Vec::new();
+        for port in 1024..low {
+            let url = format!("http://127.0.0.1:{port}/");
+            let answer = session
+                .call("Page.navigate", json!({ "url": url }))
+                .map_err(|e| e.to_string())?;
+            let refused =
+                answer.get("errorText").and_then(Value::as_str) == Some("net::ERR_UNSAFE_PORT");
+            match (derived.contains(&port), refused) {
+                (true, true) => return Err(format!("a serve may get {port}, which is refused")),
+                (false, false) => return Err(format!("no serve gets {port}, which is open")),
+                (false, true) => passed_over.push(port),
+                (true, false) => {}
+            }
+        }
+        if passed_over.is_empty() {
+            return Err("the browser refused no port, so nothing was judged".to_owned());
+        }
+        println!(
+            "  serve-ports: {} ports derived, none refused; passed over {passed_over:?}",
+            derived.len()
+        );
+        driver.close_target(&session).map_err(|e| e.to_string())?;
+        driver.close();
+        Ok(())
+    })();
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&browser.pattern())
 }
 
 /// A serve port must lie below the kernel's ephemeral window.
