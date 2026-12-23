@@ -1874,9 +1874,10 @@ fn serve_readiness(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), Stri
     no_processes(&serve_pattern(binary))
 }
 
-/// No port a serve derives is one the browser refuses to open. Enough
-/// roots are derived to reach every port of the window a serve may use,
-/// but for the few it passes over, and the browser is asked for each.
+/// No port a serve derives is one the browser refuses to open, and no
+/// port is passed over but those the browser refuses and the two the
+/// Fetch standard blocks that chromium opens. The browser is asked at a
+/// loopback address of the case's own, where nothing else listens.
 fn serve_ports(browser: &Browser, dir: &Path) -> Result<(), String> {
     const ROOTS: u32 = 1_000_000;
     let window = fs::read_to_string(PORT_RANGE).map_err(|e| format!("{PORT_RANGE}: {e}"))?;
@@ -1907,7 +1908,7 @@ fn serve_ports(browser: &Browser, dir: &Path) -> Result<(), String> {
         let frame = &tree["frameTree"]["frame"]["id"];
         let mut refused = Vec::new();
         for port in 1024..low {
-            let url = format!("http://127.0.0.1:{port}/");
+            let url = format!("http://127.77.0.1:{port}/");
             let options = json!({ "disableCache": true, "includeCredentials": false });
             let answer = session
                 .call(
@@ -1928,9 +1929,12 @@ fn serve_ports(browser: &Browser, dir: &Path) -> Result<(), String> {
                 "a serve may get {given:?}, which the browser refuses"
             ));
         }
-        let passed_over = (1024..low).filter(|port| !derived.contains(port)).count();
-        if passed_over > 2 * refused.len() {
-            return Err(format!("the roots left {passed_over} ports unreached"));
+        let lost: Vec<_> = (1024..low)
+            .filter(|port| !derived.contains(port) && !refused.contains(port))
+            .filter(|port| ![4190, 6679].contains(port))
+            .collect();
+        if !lost.is_empty() {
+            return Err(format!("no serve gets {lost:?}, which the browser opens"));
         }
         println!(
             "  serve-ports: {} ports derived, none of them among the refused {refused:?}",
