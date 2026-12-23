@@ -833,6 +833,17 @@ fn whole_reference(scalar: Option<&Scalar>) -> bool {
         .is_some_and(|refs| matches!(refs.as_slice(), [only] if only.whole))
 }
 
+/// The name in a `$name` or `{name}` that was to be a `${name}`.
+fn unmarked_reference(text: &str) -> Option<&str> {
+    let name = text.strip_prefix('$').map_or_else(
+        || text.strip_prefix('{')?.strip_suffix('}'),
+        |name| Some(name.strip_prefix('{').map_or(name, |_| "")),
+    )?;
+    let plain = |sign: char| sign.is_ascii_alphanumeric() || "-_.[]".contains(sign);
+    (name.starts_with(|sign: char| sign.is_ascii_lowercase()) && name.chars().all(plain))
+        .then_some(name)
+}
+
 /// A check compares values, so a locator written as one is only its own
 /// spelling: the check would hold or fail whatever the page shows. Beside
 /// a value the document read it may well be meant as text.
@@ -846,6 +857,17 @@ fn locator_operand(lowering: &mut Lowering<'_, '_>, at: At) {
             .and_then(Scalar::text)
             .is_some_and(|text: &str| text.contains("${"))
     };
+    if !read(0)
+        && !read(2)
+        && let Some(name) = unmarked_reference(text)
+    {
+        lowering.refuse(
+            Code::InterpolationMalformed,
+            at,
+            format!("{text:?} is plain text, no reference: write \"${{{name}}}\""),
+        );
+        return;
+    }
     // With a value of its own in it, `label=${q}` may be plain text.
     let kinds: &[&str] = if read(0) {
         &["css=", "testid="]

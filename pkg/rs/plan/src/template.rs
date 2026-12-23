@@ -20,7 +20,11 @@ pub(crate) fn references(text: &str) -> Result<Vec<Reference>, (Code, String)> {
         if open > 0 && bytes[open - 1] == b'$' {
             return Err((
                 Code::InterpolationEscape,
-                format!("{text:?} writes `$${{`; there is no escape for a literal `${{`"),
+                format!(
+                    "{text:?} writes `$${{`; there is no escape for a literal `${{`. For a dollar \
+                     sign before a value, bind it first: `let dollar \"$\"`, then \
+                     \"${{dollar}}${{…}}\""
+                ),
             ));
         }
         let Some(close) = matching(text, open + 1) else {
