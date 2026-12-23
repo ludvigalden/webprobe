@@ -55,7 +55,7 @@ Wait on a condition, never on the clock:
 
 | Step                                | Holds until                                                                                                             |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable`; an empty element counts as visible, so wait for a message with `wait-text … ne ""`; where nothing matches, only `hidden` and `detached` hold |
+| `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable`; an empty element counts as visible, so wait for a message with `wait-text … ne ""`; where nothing matches, only `hidden` and `detached` hold; `enabled` and `disabled` are the browser's own: read `aria-disabled` with `attr` |
 | `wait-load`                         | a page load state is reached                                                                                            |
 | `wait-text <locator> <op> <expected>` | the element's text satisfies the comparison; an element not there yet is waited for |
 | `wait-url <op> <expected>`          | the URL satisfies the comparison                                                                                        |

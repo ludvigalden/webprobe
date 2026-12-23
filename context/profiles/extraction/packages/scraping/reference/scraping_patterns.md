@@ -115,7 +115,6 @@ may be absent; a miss is then a counted `warn` rather than an error.
 ## Presentation
 
 `show=` chooses how a capture prints in text output: `value` for
-scalars, `table` for lists, `json` for structured captures, `none` to
-keep it out of the text stream. It does not change what the run
+scalars, `table` for lists, `json` for structured captures. It does not change what the run
 directory or the `json` and `ndjson` encodings record. Use `--format
 json` when a caller wants every capture in one parse.

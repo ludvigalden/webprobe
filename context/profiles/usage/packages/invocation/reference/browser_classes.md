@@ -75,8 +75,11 @@ check on light would pass or fail on made-up numbers. So:
   closed nor reported: every light run declares the
   `popups-unobservable-on-light` limitation;
 - a `<meta http-equiv="refresh">` with a delay and a `Refresh` header are
-  not followed on light,
-  and a disabled `<select>` no option of which is marked `selected` reads
+  not followed on light. One without a delay is followed after the `goto`
+  has ended, which answers with the page that redirects: `wait` for what
+  the next one shows before you read. A clicked link that is answered 204
+  leaves an empty page behind, and one with a named `target` opens in the
+  page itself; full stays where it is. A disabled `<select>` no option of which is marked `selected` reads
   as the empty string, where chromium answers its first option;
 - downloads run on light with a declared limitation: the light engine
   delivers byte-exact files but emits no download events, so webprobe
@@ -126,7 +129,9 @@ check on light would pass or fail on made-up numbers. So:
 
 What light does run: clicks, fills, checks and focus are dispatched to
 the DOM element, not to screen coordinates; keys go to the focused
-element; `wait … visible` and `wait … hidden` are judged from the
+element, but type nothing into a field of a shadow root or one that takes
+a date or a color (`action-no-effect`; `fill` sets it), and more than
+`maxlength` lets a person type; `wait … visible` and `wait … hidden` are judged from the
 element's connection and its `display`/`visibility` cascade, the same
 rule on both classes; `text` is whitespace-normalised `textContent` on
 both classes, which holds nothing of a shadow root and nothing a page

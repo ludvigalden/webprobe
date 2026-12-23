@@ -159,8 +159,10 @@ screenshot, a download or a cookie jar whose bytes changed.
 
 `show=` on a capturing step controls only how that capture's value
 prints in `text` output: `value` (one line), `json`, `table` (a list of
-records), `path` (a screenshot or download path) or `none` (the label
-without the value). It never decides whether an event is written, and
+records), `path` (a screenshot or download path) or `none`, the same as
+no `show=`: the value on one line. To keep a
+value out of the output, capture it with `secret=#true` or run at
+`quiet`. It never decides whether an event is written, and
 `ndjson` and `json` always carry the value.
 
 ## `cache_key`

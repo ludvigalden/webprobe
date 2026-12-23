@@ -696,7 +696,7 @@ style "css=h1" as=look { props "color" "font-size" }  // then ${look.color}, ${l
 upload "css=#file" "a.pdf" "b.pdf"                  // one or more files
 tap "css=#menu"                                     // a finger's touch
 wheel "css=#map" 0 120                              // over the element, by x and y pixels
-mouse-path "css=#send" steps=8                      // the pointer's way to the element
+mouse-path "css=#send" steps=8                      // moves the pointer to the element, no button held: nothing drags
 hit-test 10 200 as=hit                              // what lies at x, y in the window
 storage local as=kept                               // or `session`; then ${kept.theme}
 ```
@@ -1152,7 +1152,9 @@ it entered when another comes to match the locator, and once that frame
 is gone its steps end as `locator-zero`, unless the page put one other in
 its place. The two classes compute an accessible name each in its own way:
 where hidden parts, pictures or line breaks make up a name, `~=` or
-`testid=` holds on both. Which elements have a role differs at the edges
+`testid=` holds on both. On full a name is as shown, so a button whose
+style writes it in capitals is `SAVE` there and `Save` on light: `~=`
+finds both. Which elements have a role differs at the edges
 too: a button marked `role="presentation"` counts as one on full alone, a
 control under `content-visibility: hidden` on light alone.
 Steps that name an element read the frame's; so do `expect-focused`,
@@ -1323,7 +1325,8 @@ is spliced as written, so a value holding `"` breaks the literal it
 stands in. A reference only the run knows is `host-path-unresolved`. A
 matrix whose axis varies the path reads the file once per selection.
 
-There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
+There are no unbounded loops: `each` needs `limit=` (a longer list fails
+as a check does, exit 1, unless `overflow=elide`), and `repeat` takes
 a count. Vet multiplies the bounds of nested loops along every nesting
 path — each `each limit=`, `repeat` count, `retry-until max=` and
 matrix cell count (a `from=` axis counted from the file vet read), through included fragments at every place they are
