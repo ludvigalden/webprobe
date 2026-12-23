@@ -1,0 +1,12 @@
+// A form's fields named as an element's own properties mislead no wait.
+probe "told-clobbered" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq "1"
+        wait "css=#inform" visible timeout-ms=2000
+        wait "css=#choice" visible timeout-ms=2000
+        wait "css=#unseen" hidden timeout-ms=2000
+    }
+}

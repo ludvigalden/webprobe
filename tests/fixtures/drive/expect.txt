@@ -1521,3 +1521,12 @@ exec-told-key-light mode=exec doc=told-key page=told5.html exit=0 secret=first-h
 exec-told-key-full mode=exec doc=told-key page=told5.html class=full exit=0 secret=first-half-of-it stdout=«secret:key» env=WEBPROBE_TOLD_KEY:-----BEGIN%20KEY-----%0Afirst-half-of-it%0A%09second-half-of-it%0A-----END%20KEY-----
 exec-told-commit-light mode=exec doc=told-commit page=told5.html exit=0
 exec-told-commit-full mode=exec doc=told-commit page=told5.html class=full exit=0
+exec-told-clobbered-light mode=exec doc=told-clobbered page=told6.html exit=0
+exec-told-clobbered-full mode=exec doc=told-clobbered page=told6.html class=full exit=0
+exec-told-unmatched-long-full mode=exec doc=told-unmatched-long page=told6.html class=full exit=3 codes=response-unmatched stdout=bytes)
+exec-told-unheard-get-full mode=exec doc=told-unheard-get page=told6.html class=full exit=1 stdout=style.css?saved
+exec-told-key-sent-full mode=exec doc=told-key-sent page=told6.html class=full exit=0 secret=second%2Bhalf stdout=«secret:key» env=WEBPROBE_TOLD_KEY:AAAA/first+half==%0ABBBB/second+half==
+exec-told-named-light mode=exec doc=told-named page=told6.html exit=0
+exec-told-named-full mode=exec doc=told-named page=told6.html class=full exit=0
+exec-told-papers-light mode=exec doc=told-papers page=told6.html exit=3 codes=action-no-effect stdout=is%20no%20file%20field
+exec-told-papers-full mode=exec doc=told-papers page=told6.html class=full exit=3 codes=action-no-effect stdout=is%20no%20file%20field

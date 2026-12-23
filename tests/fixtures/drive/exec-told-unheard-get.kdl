@@ -1,0 +1,13 @@
+// A POST of an address is no GET of it by a link.
+probe "told-unheard-get" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq "1"
+        click "css=#post"
+        expect-no-request "**/style.css?saved" method="GET" within-ms=1000 {
+            click "css=#save"
+        }
+    }
+}

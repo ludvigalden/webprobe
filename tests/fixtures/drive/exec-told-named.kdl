@@ -1,0 +1,19 @@
+// A step acts on the element its locator names: quotes and the number of
+// the match included.
+probe "told-named" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "testid=two"
+        click "css=.twin~2"
+        click "css=[data-testid=\"one\"]"
+        text "css=#told" as=clicked
+        expect "${clicked}" eq "TwoTwoOne"
+        fill "testid=words" "first"
+        fill "css=[name=\"q\"]~2" "second"
+        value "testid=words" as=words
+        value "testid=more" as=more
+        expect "${words} ${more}" eq "first second"
+    }
+}

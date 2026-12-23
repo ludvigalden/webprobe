@@ -1,0 +1,15 @@
+// Files reach a field however it is named.
+probe "told-papers" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        upload "testid=papers" "tests/fixtures/drive/told6.html"
+        upload "label=Papers" "tests/fixtures/drive/told5.html" "tests/fixtures/drive/told6.html"
+        upload "css=input[type=\"file\"]" "tests/fixtures/drive/told5.html" "tests/fixtures/drive/told6.html"
+        text "css=#told" as=files
+        expect "${files}" eq "told6.htmltold5.html,told6.htmltold5.html,told6.html"
+        upload "css=#big" "tests/fixtures/drive/told6.html" optional=#true
+        upload "css=#big" "tests/fixtures/drive/told6.html"
+    }
+}
