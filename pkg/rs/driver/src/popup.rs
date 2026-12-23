@@ -433,11 +433,13 @@ impl CdpPage {
         }
         let mut events = Vec::new();
         for target in strays {
-            let url = self.target_url(&target);
-            if let Some(owned) = &owned {
-                owned.add(&target);
-            }
-            let closed = self.driver.close_target_id(&target).is_ok();
+            let (url, closed) = match &owned {
+                Some(owned) => (owned.close_stray(&target), true),
+                None => {
+                    let url = self.target_url(&target);
+                    (url, self.driver.close_target_id(&target).is_ok())
+                }
+            };
             let at = url.map_or_else(String::new, |url| format!(" at {url}"));
             let end = if closed { "closed" } else { "already gone" };
             events.push(GuardEvent::Popup {

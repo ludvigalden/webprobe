@@ -3,9 +3,10 @@
 //! there and nothing more: it never closes the browser, never signals
 //! it, and never touches a target it did not open.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -26,6 +27,9 @@ const DISCOVER_CAP: Duration = Duration::from_secs(5);
 const DISCOVER_MAX: u64 = 64 * 1024;
 /// How long one owned target may take to close as the run ends.
 const RELEASE_CAP: Duration = Duration::from_secs(2);
+/// How long a page the run did not ask for may take to name its address
+/// before it closes: whoever types meanwhile types into it.
+const NAMED_CAP: Duration = Duration::from_millis(100);
 /// How often the end looks for pages opened since it last looked.
 const RELEASE_ROUNDS: usize = 4;
 
@@ -83,6 +87,10 @@ pub struct Owned {
     files: Files,
     /// The contexts the run made.
     contexts: Arc<Mutex<Vec<String>>>,
+    /// The pages that opened unasked, closed: the address each showed.
+    strays: Arc<Mutex<BTreeMap<String, Option<String>>>>,
+    /// Set while a page that opens may bring the file a `download` awaits.
+    awaits_file: Arc<AtomicBool>,
     /// The profile in use as the run began, by its context: left to the
     /// browser, each page would open in the one whose window was used last.
     profile: Option<Arc<str>>,
@@ -151,10 +159,79 @@ impl Owned {
             ended: Arc::default(),
             files: files.clone(),
             contexts: Arc::default(),
+            strays: Arc::default(),
+            awaits_file: Arc::default(),
             profile,
         };
+        owned.watch_strays();
         files.serve(owned.clone(), transport);
         Ok(owned)
+    }
+
+    /// Close each page a page of the run opens as the browser says so,
+    /// between two steps and two commands too: it comes to the front, and
+    /// what the person types would go to it.
+    fn watch_strays(&self) {
+        let created = self.transport.subscribe("Target.targetCreated");
+        let owned = self.clone();
+        std::thread::spawn(move || {
+            while let Ok(event) = created.recv() {
+                let info = |key: &str| {
+                    let at = format!("/targetInfo/{key}");
+                    event.params.pointer(&at).and_then(Value::as_str)
+                };
+                let (Some("page"), Some(target), Some(_)) =
+                    (info("type"), info("targetId"), info("openerId"))
+                else {
+                    continue;
+                };
+                owned.adopt_created();
+                if event.session_id.is_none()
+                    && owned.opened(target)
+                    && !owned.awaits_file.load(Ordering::SeqCst)
+                {
+                    owned.close_stray(target);
+                }
+            }
+        });
+    }
+
+    /// Whether a page that opens now may bring an awaited file.
+    pub(crate) fn await_file(&self, awaits: bool) {
+        self.awaits_file.store(awaits, Ordering::SeqCst);
+    }
+
+    /// Close a page that opened unasked, once, and say what address it
+    /// showed.
+    pub(crate) fn close_stray(&self, target: &str) -> Option<String> {
+        let mut strays = self.strays.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(url) = strays.get(target) {
+            return url.clone();
+        }
+        let until = Instant::now() + NAMED_CAP;
+        let mut url = None;
+        while url.is_none() && Instant::now() < until {
+            let asked = json!({ "targetId": target });
+            let Ok(info) = self
+                .transport
+                .call("Target.getTargetInfo", asked, None, RELEASE_CAP)
+            else {
+                break;
+            };
+            url = info
+                .pointer("/targetInfo/url")
+                .and_then(Value::as_str)
+                .filter(|url| !url.is_empty())
+                .map(str::to_owned);
+            if url.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        if close_target_within(&self.transport, target, RELEASE_CAP).is_ok() {
+            self.remove(target);
+        }
+        strays.insert(target.to_owned(), url.clone());
+        url
     }
 
     /// The context of the profile the run's unnamed pages open in.

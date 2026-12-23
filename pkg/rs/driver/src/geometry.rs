@@ -324,10 +324,23 @@ impl CdpPage {
                 params["captureBeyondViewport"] = json!(true);
             }
         }
-        let answer = self
-            .session()?
-            .call("Page.captureScreenshot", params)
-            .map_err(backend)?;
+        // In a person's browser the page is a tab behind theirs. Awake as
+        // it is kept, chromium stops drawing it after a second or two and
+        // the capture waits for a frame that never comes; one it casts, it
+        // draws.
+        let behind = self.driver.owned().is_some();
+        let session = self.session()?;
+        if behind {
+            let small = json!({ "format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16 });
+            session
+                .call("Page.startScreencast", small)
+                .map_err(backend)?;
+        }
+        let answer = session.call("Page.captureScreenshot", params);
+        if behind {
+            let _ = session.call("Page.stopScreencast", json!({}));
+        }
+        let answer = answer.map_err(backend)?;
         let encoded = answer
             .get("data")
             .and_then(Json::as_str)
