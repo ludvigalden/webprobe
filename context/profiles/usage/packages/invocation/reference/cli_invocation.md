@@ -507,7 +507,7 @@ runs/<runid>/
 ├── events.ndjson    the per-step event stream, always at trace level
 ├── result.json      the end-of-run document, byte-identical to
 │                    `--format json --level trace` output
-├── shots/           screenshots, each with a JSON sidecar
+├── shots/           screenshots, as PNG
 ├── downloads/       downloaded files
 ├── net/             the `har` capture and each `http` body saved with
 │                    `save-body=#true`

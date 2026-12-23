@@ -93,6 +93,11 @@ one step, a guard gives the number of the rest in one line; a `console`
 read holds them all. Of a long message the output shows the first 512
 bytes.
 
+`console as=lines` reads the lines written so far, each a text such as
+`error: order failed 500`: its level, then its values as a console shows
+them, an object by its kind alone. `level=error` and `pattern="failed"`, a text in it,
+keep some of them, and a line has no fields (`${lines[0]}`).
+
 `allow-hosts` names the only hosts a page of the run may send a
 request to: a host (`en.wikipedia.org`), a host with one more label
 (`*.wikimedia.org`), `localhost` or an IPv4 address, each with an
@@ -647,11 +652,12 @@ step works on it, ends the step as `page-gone` (exit 3); an `eval` that
 waits as the page closes runs to its bound first.
 
 On the light class a `click` also reaches an element that is not shown,
-which no person could click; the step ends `ok` and says so. On the full
-class one that sends a form names the field that keeps the browser from
+which no person could click; the step ends `ok` and says so. On both,
+one that sends a form names the field that keeps the browser from
 sending it (`the browser does not send its form while input[name=email]
 is not valid`). A `goto` the server sends to another address says where it
-`ended at`. Where the page covers or replaces the target between the
+`ended at`, and a locator that matches nothing once the page has gone
+elsewhere says where it is. On the full class, where the page covers or replaces the target between the
 press and the release, the element gets no click and the step says that
 too. Firefox and webkit say none of this.
 

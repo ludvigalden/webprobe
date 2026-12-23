@@ -74,8 +74,11 @@ When several conditions hold in one run, the first that applies wins:
 6 usage > 2 invalid > 130/143 interrupted > 4 infra > 3 error > 1 fail > 5 vacuous > 0 pass
 ```
 
-An error outranks a FAIL: when a step errors, the rest of its page is
-not run, so the run did not finish checking. Every FAIL is still listed
+An error outranks a FAIL: when a step errors, the rest of its page and
+every page after it are not run, so the run did not finish checking.
+Only the other cells of a `matrix` still run, and what follows it; put
+cases that are not to stop each other in cells or in documents of their
+own. Every FAIL is still listed
 in the output; only the exit code reports the error. Read the summary's
 precedence line to see which condition decided the code.
 
