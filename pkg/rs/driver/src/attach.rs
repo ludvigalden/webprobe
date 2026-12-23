@@ -520,6 +520,9 @@ impl Owned {
         // browser may be slow to say that one did.
         let until = Instant::now() + RELEASE_MOST;
         while Instant::now() < until {
+            if again.as_ref().is_some_and(|again| again.dead().is_some()) {
+                return;
+            }
             let transport = match &again {
                 Some(transport) => transport,
                 None if self.transport.dead().is_none() => &self.transport,

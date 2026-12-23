@@ -264,7 +264,8 @@ impl CdpPage {
         // The popup navigates from its initial blank document; it is
         // bound once it has left it and finished loading.
         // One its opener writes into has no load to wait for: it is bound
-        // once what was written stands still.
+        // once what was written stands still. Such a document has its
+        // opener's address and came from no server.
         let late =
             || PageError::TimedOut("the popup's load".to_owned(), timeout.as_millis() as u64);
         let mut written: Option<(u64, Instant)> = None;
@@ -275,7 +276,10 @@ impl CdpPage {
             let look = "JSON.stringify([location.href,document.readyState,\
                  (document.documentElement?document.documentElement.outerHTML.length:0),\
                  !!(document.body&&document.body.childNodes.length),\
-                 !!(window.opener&&location.href!=='about:blank'&&document.readyState==='loading')])";
+                 (()=>{if(document.readyState!=='loading')return false;\
+                 const n=performance.getEntriesByType('navigation')[0];if(n&&n.responseStart>0)return false;\
+                 try{return !!opener&&opener.location.href.split('#')[0]===location.href.split('#')[0]}\
+                 catch{return false}})()])";
             let params = json!({ "expression": look, "returnByValue": true });
             // A page whose server has not answered answers nothing either.
             let left = deadline.saturating_duration_since(Instant::now());

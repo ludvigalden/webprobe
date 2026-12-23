@@ -36,8 +36,9 @@ fragment accept-terms {
 }
 ```
 
-A fragment that needs a value takes it as an input, and what it captures
-is read under the name of the `include`:
+A fragment that needs a value names it, `${user}`, and declares nothing;
+the `include` gives it as an input, and what the fragment captures is read
+under the name of the `include`:
 
 ```kdl
 include auth.sign-in as=signed {
@@ -545,12 +546,12 @@ window, which is narrow on full: the managed chromium opens at about
 780 × 437 CSS pixels, below the width where many sites switch to their
 mobile layout. A desktop journey that does not set its width tests the
 mobile layout without saying so. Write a `viewport` step, such as
-`init-script "<js>" reason="…"` (or `file=`) is a context's, not a page's:
-it runs in every page of the context before the page's own scripts.
-
 `viewport 1280 800`, before the first `goto` of every page whose layout
 matters, or drive the widths from a `matrix` (see the testing
 profile's `viewport_matrices.md`).
+
+`init-script "<js>" reason="…"` (or `file=`) is a context's, not a page's:
+it runs in every page of the context before the page's own scripts.
 
 `http <METHOD> <url> as=<var>` binds `status`, `url`, `body`,
 `headers` (lower-case names), `bytes` (the body's length) and

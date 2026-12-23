@@ -9471,16 +9471,33 @@ fn within_page(shot: Shot) -> (Shot, f64) {
 
 /// The ways of elements that each look found elsewhere: around every place
 /// each stood at, and as far again as it moved, since the picture may be
-/// older or newer than a look. Where their number changed, every place.
+/// older or newer than a look. A look holds each locator's elements: where
+/// one's number changed, which is which is not known, and they have one way
+/// together.
 fn ways(seen: &[Vec<Vec<PageBox>>]) -> Vec<PageBox> {
-    let looks: Vec<Vec<PageBox>> = seen.iter().map(|look| look.concat()).collect();
-    let Some(last) = looks.last() else {
-        return Vec::new();
-    };
-    if looks.iter().any(|look| look.len() != last.len()) {
-        return looks.concat();
-    }
-    (0..last.len())
+    let locators = seen.iter().map(Vec::len).max().unwrap_or(0);
+    (0..locators)
+        .flat_map(|at| {
+            let looks: Vec<Vec<PageBox>> = seen
+                .iter()
+                .map(|look| look.get(at).cloned().unwrap_or_default())
+                .collect();
+            if looks.iter().all(|look| look.len() == looks[0].len()) {
+                return way(&looks);
+            }
+            let around: Vec<Vec<PageBox>> = looks
+                .iter()
+                .filter(|look| !look.is_empty())
+                .map(|look| vec![around(look)])
+                .collect();
+            way(&around)
+        })
+        .collect()
+}
+
+/// The way of each element, the looks holding as many each.
+fn way(looks: &[Vec<PageBox>]) -> Vec<PageBox> {
+    (0..looks.first().map_or(0, Vec::len))
         .map(|at| {
             let places: Vec<PageBox> = looks.iter().map(|look| look[at]).collect();
             let (x, y, width, height) = around(&places);

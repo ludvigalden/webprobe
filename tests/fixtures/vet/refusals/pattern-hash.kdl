@@ -1,0 +1,9 @@
+// The server is never told what follows a `#`.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        expect-no-request "**/plans#prices" {
+            click "css=a"
+        }
+    }
+}

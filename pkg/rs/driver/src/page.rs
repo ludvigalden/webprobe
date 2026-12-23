@@ -328,7 +328,9 @@ pub enum PageError {
          asks for different ones"
     )]
     ProcessOptionsFrozen(String),
-    #[error("the key chord {0:?} names no key the input layer dispatches")]
+    #[error(
+        "the key chord {0:?} names no key: Enter, Tab, Escape, Space, Backspace, Delete, Home, End, PageUp, PageDown, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, a letter or a digit do"
+    )]
     KeyUnknown(String),
     #[error("a cookie named {0:?} matched {1} cookies, not one")]
     CookieUnmatched(String, usize),
@@ -1070,8 +1072,8 @@ pub struct CdpPage {
     /// it could not be when it could not.
     pub(crate) net: Option<crate::waits::NetWatch>,
     pub(crate) net_error: Option<String>,
-    /// The address the last `goto` asked for, and its document's request.
-    pub(crate) gone_to: Option<(String, String)>,
+    /// The load the last `goto` started, by the browser's own name.
+    pub(crate) gone_to: Option<String>,
     /// The request channel the external guard observes: its own
     /// subscription, so draining it never touches the idle accounting's.
     pub(crate) requests: Option<std::sync::mpsc::Receiver<crate::transport::Event>>,
@@ -1350,7 +1352,7 @@ impl CdpPage {
         }
         self.pump_source();
         self.end_hung_script();
-        self.gone_to = Some((url.to_owned(), String::new()));
+        self.gone_to = None;
         let page = self.page_mut()?.clone();
         let landing = page.transport().subscribe_all(LANDING_EVENTS);
         let loads = page.subscribe(reached_by(until));
@@ -1376,6 +1378,10 @@ impl CdpPage {
             }
             answered => answered?,
         };
+        self.gone_to = answered
+            .get("loaderId")
+            .and_then(Json::as_str)
+            .map(str::to_owned);
         if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
             if !reason.is_empty() {
                 // An armed download owns an aborted navigation: the
@@ -2414,7 +2420,7 @@ pub(crate) fn box_took(
 }
 
 /// What a `click` asks of its element first: whether it is disabled,
-/// whether it is not shown, and the field that keeps the form it sends
+/// whether it is not shown, what keeps a person from it, and the field that keeps the form it sends
 /// from being sent.
 const CLICKED: &str = "\
      let h=false;for(let p=e;p&&!h;p=P(p,'parentElement'))\
@@ -2426,7 +2432,9 @@ const CLICKED: &str = "\
      const told=v=>{if(v.isTrusted)held=true;};w.addEventListener('invalid',told,true);\
      Object.defineProperty(globalThis,'wpHeld',{configurable:true,\
      value:()=>{w.removeEventListener('invalid',told,true);return held;}});}\
-     return JSON.stringify({d:!!M(e,'closest',':disabled'),h:h,\
+     const own=P(e,'ownerDocument'),modal=M(own,'querySelector','dialog:modal');\
+     const kept=M(e,'closest','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
+     return JSON.stringify({d:!!M(e,'closest',':disabled'),h:h,k:kept,\
      f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
 
 /// What a `fill` asks of its element first.
@@ -3402,10 +3410,15 @@ impl BrowserDriver for CdpPage {
         let read = self.act_checked(target, CLICKED).unwrap_or_default();
         let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
         let light = self.light() && !coordinate;
+        let kept = read.get("k").and_then(Json::as_u64);
         let mut off = if holds("d") {
             "; it is disabled and ignores a click".to_owned()
         } else if light && holds("h") {
             "; it is not shown, and a person could not click it".to_owned()
+        } else if light && kept == Some(1) {
+            "; it is inert, and a person could not click it".to_owned()
+        } else if light && kept == Some(2) {
+            "; it lies behind an open modal dialog, and a person could not click it".to_owned()
         } else {
             String::new()
         };

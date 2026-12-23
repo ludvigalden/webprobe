@@ -497,7 +497,11 @@ class WireClient {
 				resolve();
 			});
 			// A dead child never fires close again if it already ended.
-			if (this.child.killed || this.child.exitCode !== null) {
+			if (
+				this.child.killed ||
+				this.child.exitCode !== null ||
+				this.child.signalCode !== null
+			) {
 				clearTimeout(kill);
 				resolve();
 			}
@@ -592,10 +596,10 @@ class LiveSession implements Session {
 				void this.wire.teardown();
 				return;
 			}
+			const result = commandResult(id, fields, entry.steps);
 			clearTimeout(entry.timer);
 			this.pending.delete(id);
 			entry.over.abort();
-			const result = commandResult(id, fields, entry.steps);
 			entry.resolve(result);
 			if (result.outcome.kind === "infra") {
 				this.fatal = result.outcome;

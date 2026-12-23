@@ -1,0 +1,10 @@
+probe "told-behind" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        eval "const d=document.createElement('dialog');document.body.append(d);d.showModal();1" as=open reason="a dialog the page forgot to close"
+        click "css=#order"
+        expect "${open}" eq 1
+    }
+}

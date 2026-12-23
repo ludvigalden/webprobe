@@ -128,7 +128,9 @@ check on light would pass or fail on made-up numbers. So:
   classes, as full decodes it.
 
 What light does run: clicks, fills, checks and focus are dispatched to
-the DOM element, not to screen coordinates; keys go to the focused
+the DOM element, not to screen coordinates, so one behind an open modal
+dialog or in an `inert` part takes them (a `click` says so) and a locator
+still finds it, where full does neither; keys go to the focused
 element, but type nothing into a field of a shadow root or one that takes
 a date or a color (`action-no-effect`; `fill` sets it), and more than
 `maxlength` lets a person type; in a `contenteditable` text goes to the

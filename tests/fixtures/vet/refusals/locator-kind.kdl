@@ -1,0 +1,8 @@
+// A selector without its kind.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        click "#save"
+        expect 1 eq 1
+    }
+}

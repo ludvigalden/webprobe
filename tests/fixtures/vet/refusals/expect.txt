@@ -219,3 +219,6 @@ append-owner-split.kdl               2    append-owner-split
 append-fragment-top-level.kdl        2    append-outside-loop
 append-save-secret.kdl               2    capture-save-secret
 extract-append-optional.kdl          2    extract-no-capture,optional-not-applicable
+bare-operand.kdl                     2    interpolation-malformed              stderr="${err}"
+pattern-hash.kdl                     2    pattern-invalid                      stderr="without the `#` part"
+locator-kind.kdl                     2    KDLITH-BND003                        stderr="starts with its kind"

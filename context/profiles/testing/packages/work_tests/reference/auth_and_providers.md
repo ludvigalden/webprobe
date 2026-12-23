@@ -45,6 +45,6 @@ provider manifest, never from webprobe.
   guards are KDL fragment documents the consumer owns; the journey
   imports them (`import` … `include`) instead of restating them.
 
-Credentials enter through `--set` params or `env` reads, never as
-literals. The full worked journey is
+Credentials enter through `--set-env` params or `env` reads, never as
+literals, nor through `--set`, which the process list shows. The full worked journey is
 `examples/sign_in_journey.kdl`.

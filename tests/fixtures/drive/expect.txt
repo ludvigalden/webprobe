@@ -1624,3 +1624,10 @@ session-provider-told mode=session doc=provider-told exit=4 stdout=input%20ended
 session-provider-eof mode=session doc=provider-eof exit=4 stdout=input%20ended events=hello,ready,provider_call,result,summary statuses=infra
 # A server that never answers holds neither a cancel nor a deadline up.
 session-cancel-http mode=session doc=cancel-http page=told15.html hops=1 cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout stdout=in%20`fetch` statuses=interrupted,error,pass
+# The address of the last `goto` asked for again by a link is a request
+# like any other, wherever it is sent on to.
+exec-told-hop-again-light mode=exec doc=told-hop-again page=told16.html hops=1 exit=1 stdout=/landed
+exec-told-hop-again-full mode=exec doc=told-hop-again page=told16.html class=full hops=1 exit=1 stdout=/landed
+# A popup with an address of its own is bound once it is whole.
+exec-told-popup-slow-full mode=exec doc=told-popup-slow page=told16.html class=full hops=1 exit=0
+exec-told-behind-light mode=exec doc=told-behind page=told16.html exit=0 stdout=behind%20an%20open%20modal%20dialog

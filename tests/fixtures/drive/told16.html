@@ -1,0 +1,14 @@
+<!doctype html>
+<title>told16</title>
+<link rel="icon" href="data:,">
+<a id="again" href="/">Again</a>
+<button id="order">Order</button>
+<script>
+  // As a session that ended since the page was opened.
+  document.getElementById("again").addEventListener("click", () => {
+    document.cookie = "turn=hop; path=/";
+  });
+  // A page whose script is slow to come, with more of it below.
+  if (location.pathname === "/order") document.write('<script src="/pause/2500"><\/script><p id="refused">Refused</p>');
+  document.getElementById("order").onclick = () => window.open("/order");
+</script>

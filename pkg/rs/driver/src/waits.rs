@@ -212,8 +212,8 @@ impl CdpPage {
     /// Every request URL the page started since the last drain, for the
     /// external guard. What a redirect leads to is a request too, save
     /// where the document of the run's own `goto` is redirected: its chain
-    /// stays one target. A network watch that could not arm answers its error, never a
-    /// silent empty list.
+    /// stays one target. A network watch that could not arm answers its
+    /// error, never a silent empty list.
     pub(crate) fn take_request_urls(&mut self) -> Result<Vec<String>, PageError> {
         if let Some(why) = &self.net_error {
             return Err(PageError::Backend(Error::Protocol(format!(
@@ -237,16 +237,10 @@ impl CdpPage {
             let url = asked.or_else(|| event.params.get("url"));
             if let Some(url) = url.and_then(Json::as_str) {
                 let said = |key: &str| event.params.get(key).and_then(Json::as_str);
-                let id = said("requestId").unwrap_or_default();
-                if event.params.get("redirectResponse").is_some() {
-                    if self.gone_to.as_ref().is_some_and(|(_, own)| own == id) {
-                        continue;
-                    }
-                } else if said("type") == Some("Document")
-                    && let Some((asked, own)) = self.gone_to.as_mut()
-                    && bare(asked) == bare(url)
-                {
-                    id.clone_into(own);
+                let own = said("type") == Some("Document")
+                    && said("loaderId").is_some_and(|id| self.gone_to.as_deref() == Some(id));
+                if own && event.params.get("redirectResponse").is_some() {
+                    continue;
                 }
                 urls.push(url.to_owned());
             }
@@ -868,9 +862,4 @@ fn elapsed_ms(started: Instant) -> u64 {
         .unwrap_or(u64::MAX)
         .div_ceil(1000)
         .max(1)
-}
-
-/// An address as it goes to its server.
-fn bare(url: &str) -> &str {
-    url.split('#').next().unwrap_or_default()
 }

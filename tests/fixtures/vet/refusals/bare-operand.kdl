@@ -1,0 +1,9 @@
+// The name of a value read, without its `${}`, compares its own letters.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        text "role=alert" as=err
+        expect err ne ""
+        expect "err" eq "${err}"
+    }
+}
