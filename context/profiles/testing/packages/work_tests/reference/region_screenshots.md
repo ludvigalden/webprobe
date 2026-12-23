@@ -27,11 +27,15 @@ screenshot as=shot show=path {
   releases them after it, so repeated captures of an animating page
   are pixel-identical. The freeze is browser-injected — no page script
   runs and no page CSP is consulted — and needs the full class.
-- **Prepare the surface.** `hide <locator>…` makes elements invisible
-  and `remove <locator>…` takes them out of the page before the shot —
+- **Prepare the surface.** `hide <locator>…` makes elements invisible,
+  each leaving its place empty, and `remove <locator>…` takes them out of
+  the page, so what follows moves up, before the shot —
   for example a cookie banner, or text over the surface you want to
   photograph. Add `optional=#true` when the element may be absent; the
   miss is then a counted elision, not an error.
+- **What scrolls is scrolled.** `target=` brings the element into view
+  inside a container that has scrolled it out, and leaves it there. One
+  larger than its container is shown from where it starts.
 - **Where shots go.** Every shot is written to the run directory's
   `shots/`; `show=path` prints the path in text output.
 - **Capture errors are errors.** A screenshot that cannot be taken is

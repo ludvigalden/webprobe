@@ -255,7 +255,7 @@ them, whichever ones the page or its server chose to escape. It also
 knows a value of several lines in the one line a text read makes of it,
 and one that can stand in a host name in small letters. What changes a
 value in another way (reverses, hashes or cuts it, writes it in other
-letters, in hexadecimal, as `head-hex` does, or in the escapes of CSS,
+letters, with its accents apart from their letters, in hexadecimal, as `head-hex` does, or in the escapes of CSS,
 encodes it twice or together with other text, as `Basic` credentials
 are) shows what no redaction can know. Redacted values print as
 `«secret:<name>»`; comparisons on secrets run on the real values and

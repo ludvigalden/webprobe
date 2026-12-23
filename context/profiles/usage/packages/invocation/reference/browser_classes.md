@@ -89,7 +89,7 @@ check on light would pass or fail on made-up numbers. So:
   for or raise is there to be checked. It asks for no image, stylesheet or
   font and sends no beacon either, so neither `guard external=block` nor
   `expect-no-request` can hear one there: look for a tracking pixel on
-  full;
+  full. It opens a WebSocket and tells of none, to neither;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
 - a script that names an element by its bare `id` can work on light and

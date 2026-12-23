@@ -565,7 +565,10 @@ requests whose whole URL the glob matches: `**/api/save`, or
 leaves out a request with a query. `fulfill` answers with
 `status=` (200 when absent), `content-type=` and a body from
 `body-file=` (read before the lease) or `body=` (inline, a template),
-at most one of the two; `method=` limits the rule to one method. The
+at most one of the two; `method=` limits the rule to one method. To a
+request of another origin it answers as a server that lets the page read
+it (`Access-Control-Allow-Origin`), so a mock does not show that the real
+one does. The
 latest rule that matches a request wins, so a later `route` for the
 same pattern replaces an earlier answer, and one page can step an
 endpoint through several mocked outcomes. A context with a `route` keeps
@@ -578,7 +581,17 @@ routed as the page is, and has its identity, its init scripts, its
 own document. What a context is given (`route`, `extra-headers`,
 `viewport`, `emulate text-zoom=`) holds for every page of it, those
 already open beside the current one too; the rest of `emulate` is the
-current page's own.
+current page's own, or, written in a `context` before its first page,
+that of every page the context opens from then on. A later step adds to
+what an earlier one emulates and changes only what it names.
+
+`response "<pattern>" as=<name> [method=<M>] { <steps> }` binds the first
+matching answer to a request its steps cause: `status`, `url`, `headers`,
+`body` and, where the body parses, `json`. An answer whose body the
+browser could not give (one the page may not read, one it dropped, one cut
+off) binds the rest without `body`, and the line says why. The question a
+browser asks another origin before a request (`OPTIONS`) is passed over
+unless `method="OPTIONS"` asks for it.
 
 `fetch <url> as=<var>` is for a caller that wants the file and not a
 reading: a GET whose body is streamed to the run tree as
@@ -831,6 +844,7 @@ This holds for every verb that takes `optional`:
   (`response-unmatched`);
 - `download`: the download did not complete (`step-timeout`,
   `download-failed`);
+- `pixels`: a shot that cannot be read, or a point outside it;
 - a named `cookies` read that matched other than one cookie
   (`cookie-unmatched`);
 - any step marked `secret=#true` whose bound value is shorter than 4
@@ -935,7 +949,9 @@ its workers, its WebSockets, and the address a tab it opens goes to,
 with each it is sent on to (`type=document`; not what that tab asks for
 next). In an attached browser, whose tabs are left alone, only the
 address the tab comes to stand at is heard, never one that was sent on,
-had no content or was a file (the record says how many tabs came to none). The browser
+had no content or was a file (the record says how many tabs came to none).
+A link that downloads is heard by the address its file came from, not by
+those it was sent on from. The browser
 tells of no request a page sends while it is left (a beacon on
 `pagehide`), the block takes none from a shared or a service worker, and
 the light engine tells of no WebSocket, loads no frame, asks for no
@@ -1001,7 +1017,8 @@ To compare one list with another, use the list checks rather than
 `expect`: `expect-same-set "${a}" "${b}"` holds when both lists carry
 the same items in any order, counting repeats, and `expect-ordered
 "${rows}" asc|desc [key=<field>] [strict=#true]` holds when the list is
-sorted, by one record field when `key=` names it (`strict=#true` also
+sorted, by the code points of its text (so `Banana` comes before `apple`
+and `Åke` after `Zeb`, whatever a language makes of them), by one record field when `key=` names it (`strict=#true` also
 refuses two equal neighbours). Neither is a list
 mode of `expect`, and there is no list `ne` or list `contains`: write
 the negative as its own check, for example `expect "${extra.count}"

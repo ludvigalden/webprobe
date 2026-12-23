@@ -21,6 +21,10 @@ values, and a check on made-up numbers would pass or fail by accident
 `style` and `box` take `all=#true` to read every match instead of
 exactly one.
 
+An element that is not displayed has no box: `box` and `overflow-x`
+read zeros from it, and a check that something is no wider than its
+container holds over them. Put `wait <locator> visible` first.
+
 `stability` needs no script from you: webprobe runs its own frame loop
 that compares every element's box between animation frames. Without a
 `stability-arm` step the window is the page's whole life; the read

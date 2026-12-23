@@ -27,12 +27,16 @@ guard console=fail page-error=fail csp-violation=warn external=block
 - A guard watches while the run lasts, and the run ends with its last
   step. An error the page raises later, from a timer or a late
   response, is not seen: wait for what the page does last before the
-  final check.
+  final check. That holds for an error raised just as a step leaves the
+  page too: whether the browser still tells of it is chance.
 - `external=block` fails the run (exit 1) the moment a request leaves
   the origins the run holds internal — every `serve` origin, the
   `base`, and each URL the run itself navigates to. Everything else is
   external: the guard observes the browser's own network events (both
   classes carry them), so a leak is a failure, never infrastructure.
+  A WebSocket belongs to the origin of the same host and port over
+  HTTP; the light engine tells of none, so check sockets on full. A
+  `data:` address asks no one, and a `blob:` one is its page's own.
   `record` runs with the gap declared as a limit, and `allow` lets
   requests through silently.
 - CSP violations cannot be observed on the light class: under
@@ -51,13 +55,13 @@ Wait on a condition, never on the clock:
 
 | Step                                | Holds until                                                                                                             |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable`; an empty element counts as visible, so wait for a message with `wait-text … ne ""` |
+| `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable`; an empty element counts as visible, so wait for a message with `wait-text … ne ""`; where nothing matches, only `hidden` and `detached` hold |
 | `wait-load`                         | a page load state is reached                                                                                            |
 | `wait-text <locator> <op> <expected>` | the element's text satisfies the comparison; an element not there yet is waited for |
 | `wait-url <op> <expected>`          | the URL satisfies the comparison                                                                                        |
 | `wait-network-idle quiet-ms=`       | no request has been in flight for the quiet window                                                                      |
 | `wait-animations-settled [within=]` | running animations have finished                                                                                        |
-| `wait-fonts`                        | web fonts have loaded                                                                                                   |
+| `wait-fonts`                        | web fonts have loaded; one the browser asked for and could not load ends the step, named                              |
 | `retry-until every-ms= max= { … }`  | the reads inside satisfy the `until` comparison, at most `max` times                                                    |
 
 `goto`, `reload`, `back` and `forward` take `wait-until=load` (the
