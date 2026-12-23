@@ -507,9 +507,10 @@ const SIGNED_IN: &str = "text \"css=h1\" as=who\n expect \"${who}\" eq \"signed 
 /// webprobe: a headless browser refuses by itself.
 const ASKED: &str = "eval \"Promise.race([new Promise(r => navigator.geolocation.getCurrentPosition(\
                      () => r('place'), e => r('refused ' + e.code + /native/.test(navigator.geolocation.getCurrentPosition)))), \
-                     new Promise(r => setTimeout(() => r('open'), 3000))])\" \
+                     new Promise(r => setTimeout(() => r('open'), 3000))]).then(place => new Promise(r => \
+                     navigator.webkitGetUserMedia({audio: true}, () => r('heard'), e => r(place + e.name))))\" \
                      as=place reason=\"the page asks where it is\"\n \
-                     expect \"${place}\" eq \"refused 1false\"";
+                     expect \"${place}\" eq \"refused 1falseNotAllowedError\"";
 
 /// A run in the person's browser: signed in as they are, its named
 /// context apart from them, its own popups closed, theirs left, and a

@@ -184,6 +184,7 @@ exec-provider-fail               mode=exec doc=provider-fail class=light exit=3 
 exec-provider-unknown            mode=exec doc=provider-unknown class=light exit=3 codes=provider-op-unknown providers=echo.kdl
 exec-provider-timeout            mode=exec doc=provider-timeout class=light exit=4 codes=provider-timeout providers=slow.kdl
 exec-provider-crash              mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash.kdl
+exec-provider-crash-key          mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash-key.kdl env=CRASH_KEY:key-of-the-inbox stdout-lacks=key-of-the-inbox stdout=what%20it%20wrote%20is%20in
 exec-provider-crash-mid-call     mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash-mid-call.kdl
 exec-provider-bad-json           mode=exec doc=provider-bad-json class=light exit=4 codes=provider-unreachable providers=bad-json.kdl
 exec-pass-ndjson                 mode=exec doc=pass class=light exit=0 format=ndjson
@@ -1572,3 +1573,4 @@ exec-told-typed-day-light mode=exec doc=told-typed-day page=told10.html exit=3 c
 exec-told-typed-shadow-light mode=exec doc=told-typed-shadow page=told10.html exit=3 codes=action-no-effect
 exec-told-typed-shadow-full mode=exec doc=told-typed-shadow page=told10.html class=full exit=0
 exec-told-broken-wait-light mode=exec doc=told-broken-wait page=told10.html exit=3 codes=pattern-invalid
+exec-told-frame-edge-full mode=exec doc=told-frame-edge page=told11.html class=full exit=0

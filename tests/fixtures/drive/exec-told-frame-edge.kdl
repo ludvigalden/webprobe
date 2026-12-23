@@ -1,0 +1,12 @@
+// What stands at a frame's lower edge is shot above its scrollbar.
+probe "told-frame-edge" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  page {
+    viewport 800 600
+    goto "/"
+    in-frame "css=#f" { screenshot target="css=#in" as=deep; }
+    pixels "${deep}" dominant as=color
+    expect "${color}" eq "rgb(0, 255, 0)"
+  }
+}
