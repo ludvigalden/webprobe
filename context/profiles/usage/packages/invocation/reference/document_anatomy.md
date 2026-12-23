@@ -557,7 +557,8 @@ it runs in every page of the context before the page's own scripts.
 `headers` (lower-case names), `bytes` (the body's length) and
 `head-hex` (its first 64 bytes as lower-case hex, for a signature
 check); `capture=#true` captures an answer outside 2xx instead of
-failing `http-failed`. A body that is not UTF-8 binds no `body`, so
+failing `http-failed`. No `Content-Encoding` is decoded. A body that is not UTF-8, a compressed
+one among them, binds no `body`, so
 reading it is an unset reference, and `save-body=#true` refuses it
 (`http-failed`): `fetch` keeps bytes. The step follows at most five
 redirects; `redirect=manual` binds the first answer instead, so a 301
@@ -749,6 +750,9 @@ download as=report show=path {
     click "css=#export"
 }
 ```
+
+A file the server names after a secret is kept as `redacted-N`, its
+extension with it.
 
 The 30 second default is for a click that brings nothing: a file on its
 way is given all the time it takes, before the server answers and after. A

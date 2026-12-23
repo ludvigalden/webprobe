@@ -327,7 +327,10 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
             version: object
                 .get("version")
                 .and_then(Value::as_u64)
-                .ok_or_else(|| "init names no version".to_owned())?,
+                .ok_or_else(|| match object.get("version") {
+                    Some(_) => "init.version must be the integer 1".to_owned(),
+                    None => "init names no version".to_owned(),
+                })?,
             class: text_of(object, "init", "class")?,
             reserve: match object.get("reserve") {
                 None => None,

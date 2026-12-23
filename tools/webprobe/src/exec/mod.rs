@@ -4149,6 +4149,17 @@ impl Interp<'_, '_> {
                 front: self.front,
             },
         ) {
+            // A redirect that names nowhere is no answer asked for: the
+            // transport fails the 4xx and 5xx alone.
+            Ok(answer)
+                if !*any_status && !*manual_redirect && (300..400).contains(&answer.status) =>
+            {
+                let why = format!("{method} {url}: HTTP status {}", answer.status);
+                if info.optional {
+                    return Ok(self.optional_miss(detail, Code::HttpFailed, why, started));
+                }
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(false));
+            }
             Ok(answer) => answer,
             Err(_) if cancel.tripped() => return Err(self.cancelled()),
             Err(HttpFailure::Status(why, _)) if info.optional => {
@@ -5035,9 +5046,19 @@ impl Interp<'_, '_> {
         if !self.vault.found_in_text(&name) {
             return path;
         }
-        let taken = |n: &usize| !path.with_file_name(format!("redacted-{n}")).exists();
-        let plain = (1..).find(taken).unwrap_or_default();
-        let plain = path.with_file_name(format!("redacted-{plain}"));
+        // A kind of file stays told where it gives nothing away.
+        let kind = path
+            .extension()
+            .map(|kind| format!(".{}", kind.to_string_lossy()))
+            .filter(|kind| {
+                kind.len() <= 9
+                    && kind[1..].chars().all(|c| c.is_ascii_alphanumeric())
+                    && !self.vault.found_in_text(kind)
+            })
+            .unwrap_or_default();
+        let named = |n: usize| path.with_file_name(format!("redacted-{n}{kind}"));
+        let free = (1..).find(|n| !named(*n).exists()).unwrap_or_default();
+        let plain = named(free);
         match std::fs::rename(&path, &plain) {
             Ok(()) => plain,
             Err(_) => path,

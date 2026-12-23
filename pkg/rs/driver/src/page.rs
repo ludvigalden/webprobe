@@ -949,6 +949,8 @@ struct Opening {
     stands: bool,
     /// It is there, or came to nothing.
     settled: bool,
+    /// The address the browser shows its own error page for.
+    unloaded: Option<String>,
 }
 
 impl Opening {
@@ -971,6 +973,9 @@ impl Opening {
             }
             "Page.frameNavigated" if coming.is_some() => {
                 self.stands |= named("/frame/loaderId") == coming;
+                if named("/frame/id") == Some(&page.target_id) {
+                    self.unloaded = named("/frame/unreachableUrl").map(str::to_owned);
+                }
             }
             "Page.domContentEventFired" => self.settled |= self.stands,
             // A page the server answered nothing for, none or a file for
@@ -988,6 +993,30 @@ impl Opening {
     }
 }
 
+/// Where a navigation to `url` had been sent on to, for one that failed:
+/// the address of `loader`'s last request, where it is another.
+fn led_to(sent: &Receiver<Event>, loader: Option<&str>, url: &str) -> String {
+    let named = |event: &Event, at: &str| {
+        event
+            .params
+            .pointer(at)
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+    let last = sent
+        .try_iter()
+        .filter(|event| {
+            named(event, "/loaderId").as_deref() == loader
+                && named(event, "/type").as_deref() == Some("Document")
+                && event.params.get("redirectResponse").is_some()
+        })
+        .last()
+        .and_then(|event| named(&event, "/request/url"));
+    last.filter(|last| last != url)
+        .map(|last| format!(" after a redirect to {last}"))
+        .unwrap_or_default()
+}
+
 /// The CDP page: the browser contexts the run or session holds — the
 /// unnamed default first among them, named contexts beside it — each
 /// context owning its jar, its parked pages and the settings its pages
@@ -1000,6 +1029,8 @@ pub struct CdpPage {
     pub(crate) current_name: Option<String>,
     /// What tells of a page the action in hand opens.
     opening: Option<Receiver<Event>>,
+    /// The page that action opened, where it did not load.
+    unloaded: Option<String>,
     /// The browser contexts, in the order they opened; `current` picks
     /// the one whose settings and parked pages the page operations
     /// address. The unnamed entry is the session's (or run's) default.
@@ -1185,6 +1216,7 @@ impl CdpPage {
             session: None,
             current_name: None,
             opening: None,
+            unloaded: None,
             contexts: Vec::new(),
             command_headers: Vec::new(),
             current: 0,
@@ -1360,6 +1392,7 @@ impl CdpPage {
         let landing = page.transport().subscribe_all(LANDING_EVENTS);
         let loads = page.subscribe(reached_by(until));
         let answers = page.subscribe("Network.responseReceived");
+        let sent = page.subscribe("Network.requestWillBeSent");
         if let Some(guard) = &self.host_guard {
             guard.begin_navigation();
         }
@@ -1417,7 +1450,8 @@ impl CdpPage {
                     }
                     other => other,
                 };
-                return Err(PageError::NavigationFailed(reason.to_owned()));
+                let led = led_to(&sent, self.gone_to.as_deref(), url);
+                return Err(PageError::NavigationFailed(format!("{reason}{led}")));
             }
         }
         // A same-document navigation (a fragment hop) answers without a
@@ -1433,7 +1467,15 @@ impl CdpPage {
         self.inspector_sheet = None;
         let left = timeout.saturating_sub(started.elapsed());
         let loader = answered.get("loaderId").and_then(Json::as_str);
-        self.await_landing(&landing, &loads, loader, until, left, url)?;
+        let what = format!("the load of {url}");
+        let led = |error| match error {
+            PageError::NavigationFailed(why) => {
+                PageError::NavigationFailed(format!("{why}{}", led_to(&sent, loader, url)))
+            }
+            other => other,
+        };
+        self.await_landing(&landing, &loads, loader, until, left, &what)
+            .map_err(led)?;
         // A challenge the document landed on is passed before its
         // status is judged, within what the step's own deadline left.
         self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
@@ -1445,7 +1487,7 @@ impl CdpPage {
         // address asked for, never the one landed on: a navigation
         // that failed may leave a blank page too.
         if !(self.light() && url == "about:blank") {
-            self.fail_on_landed_status(&answers, true)?;
+            self.fail_on_landed_status(&answers, true).map_err(led)?;
         }
         self.apply_text_zoom()
     }
@@ -3490,6 +3532,7 @@ impl BrowserDriver for CdpPage {
                 }
             }
             if opening.coming.is_none() || opening.settled {
+                self.unloaded = opening.unloaded;
                 return Ok(true);
             }
             let left = until.saturating_duration_since(Instant::now());
@@ -3568,8 +3611,15 @@ impl BrowserDriver for CdpPage {
     }
 
     fn take_refused(&mut self) -> Option<String> {
+        let unloaded = self
+            .unloaded
+            .take()
+            .map(|url| format!("; the page it opened did not load ({url})"));
         let page = self.session.as_ref()?;
-        page.transport().take_refused(&page.session_id)
+        match (page.transport().take_refused(&page.session_id), unloaded) {
+            (Some(refused), Some(unloaded)) => Some(refused + &unloaded),
+            (refused, unloaded) => refused.or(unloaded),
+        }
     }
 
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {

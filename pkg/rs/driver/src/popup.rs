@@ -342,10 +342,15 @@ impl CdpPage {
                 }
             }
             if Instant::now() >= deadline {
-                return Err(PageError::TimedOut(
-                    "the popup".to_owned(),
-                    timeout.as_millis() as u64,
-                ));
+                let what = match self.unprepared() {
+                    Some(target) => {
+                        let at = self.target_url(&target);
+                        let at = at.map_or_else(String::new, |url| format!(" at {url}"));
+                        format!("the load of the popup's page{at}, which had opened,")
+                    }
+                    None => "the popup".to_owned(),
+                };
+                return Err(PageError::TimedOut(what, timeout.as_millis() as u64));
             }
         }
     }
@@ -412,17 +417,11 @@ impl CdpPage {
         first.map_or(Ok(()), Err)
     }
 
-    /// Every popup no block wrapped, closed and reported once. A popup
-    /// the armed block's opener created before the bind is the block's
-    /// candidate, never a stray.
-    pub(crate) fn drain_stray_popups(&mut self) -> Vec<GuardEvent> {
+    /// The pages opened since the last look, with what opened each.
+    fn note_created(&mut self) {
         let owned = self.driver.owned();
-        let awaits = self.download.is_some();
-        if let Some(owned) = &owned {
-            owned.adopt_created();
-        }
         let Some(log) = self.popup_log.as_mut() else {
-            return Vec::new();
+            return;
         };
         while let Ok(event) = log.created.try_recv() {
             if event.session_id.is_some() {
@@ -447,6 +446,37 @@ impl CdpPage {
             }
             log.pending.push((target.to_owned(), opener.to_owned()));
         }
+    }
+
+    /// The armed block's popup where it opened and could not be prepared
+    /// in time: the block's own, to close and to name, not a stray.
+    fn unprepared(&mut self) -> Option<String> {
+        self.note_created();
+        let watch = self.popup.as_mut()?;
+        let log = self.popup_log.as_mut()?;
+        let at = log
+            .pending
+            .iter()
+            .position(|(_, opener)| *opener == watch.opener)?;
+        let (target, _) = log.pending.remove(at);
+        log.bound.insert(target.clone());
+        watch.target = Some(target.clone());
+        Some(target)
+    }
+
+    /// Every popup no block wrapped, closed and reported once. A popup
+    /// the armed block's opener created before the bind is the block's
+    /// candidate, never a stray.
+    pub(crate) fn drain_stray_popups(&mut self) -> Vec<GuardEvent> {
+        let owned = self.driver.owned();
+        let awaits = self.download.is_some();
+        if let Some(owned) = &owned {
+            owned.adopt_created();
+        }
+        self.note_created();
+        let Some(log) = self.popup_log.as_mut() else {
+            return Vec::new();
+        };
         let candidate = self
             .popup
             .as_ref()

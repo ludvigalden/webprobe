@@ -923,7 +923,8 @@ fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
         "in" => lowering.refuse(
             Code::ListCompareMode,
             at,
-            "`in` is not admitted; a list-typed actual compares under `count-eq` and `contains-any`"
+            "`in` is not admitted: for one of several values write `matches \"^(a|b)$\"`; a list \
+             compares under `count-eq` and `contains-any`"
                 .to_owned(),
         ),
         "count-eq" | "contains-any" => list_mode(lowering, at, &op),

@@ -95,6 +95,12 @@ check on light would pass or fail on made-up numbers. So:
   full. It opens a WebSocket and tells of none, to neither;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
+- a page whose script never ends can cost light some twenty seconds
+  beyond `run-ms` before the run ends `infra`;
+- light can tell of an error the page itself catches: a `response.json()`
+  that is no JSON raises `page-error: SyntaxError: failed to parse` though a
+  `catch` handles it, and the `catch` of `new Response(text).json()` never
+  runs. Judge such a page on full, or turn the guard off;
 - a script that names an element by its bare `id` can work on light and
   not in a browser people use, where the window's own property of that name
   wins (`status`, `name`, `top`): check a page people use on full;

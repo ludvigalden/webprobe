@@ -1636,3 +1636,7 @@ exec-told-patient-full mode=exec doc=told-patient page=told17.html class=full ex
 exec-told-unanswered-light mode=exec doc=told-unanswered page=told17.html hops=1 exit=3 codes=response-unmatched stdout=was%20sent%20and%20was%20not%20answered
 exec-told-unanswered-full mode=exec doc=told-unanswered page=told17.html class=full hops=1 exit=3 codes=response-unmatched stdout=was%20sent%20and%20was%20not%20answered
 exec-told-address-light mode=exec doc=told-address page=told17.html exit=3 codes=operand-invalid stdout=is%20no%20address%20a%20probe%20opens
+exec-told-popup-unanswered-full mode=exec doc=told-popup-unanswered page=told18.html class=full hops=1 exit=3 codes=step-timeout stdout=which%20had%20opened
+exec-told-lost-hop-full     mode=exec doc=told-lost-hop page=told18.html class=full hops=1 exit=3 codes=navigation-failed stdout=HTTP%20500%20after%20a%20redirect
+exec-told-lost-hop-light    mode=exec doc=told-lost-hop page=told18.html class=light hops=1 exit=3 codes=navigation-failed stdout=after%20a%20redirect
+exec-told-nowhere-full      mode=exec doc=told-nowhere page=told18.html class=full hops=1 exit=3 codes=http-failed stdout=HTTP%20status%20302

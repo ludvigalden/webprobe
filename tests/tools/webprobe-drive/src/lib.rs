@@ -1287,11 +1287,18 @@ impl Page {
                             "410 Gone"
                         } else if target == "/empty" {
                             "204 No Content"
+                        } else if target == "/broken" {
+                            "500 Internal Server Error"
+                        } else if target == "/nowhere" {
+                            // A redirect that names no address.
+                            "302 Found"
                         } else {
                             "200 OK"
                         };
                         let hop = if target.starts_with("/hop-host") || turned("hop") {
                             Some(format!("http://localhost:{port}/landed"))
+                        } else if target.starts_with("/hop-broken") {
+                            Some("/broken".to_owned())
                         } else if target.starts_with("/hop-private") {
                             Some("http://10.255.255.1/landed".to_owned())
                         } else if turned("sign-in") && target != "/sign-in" {

@@ -1,0 +1,8 @@
+probe "told-lost-hop" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/hop-broken"
+        expect "a" eq "a"
+    }
+}
