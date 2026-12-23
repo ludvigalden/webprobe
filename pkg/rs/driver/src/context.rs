@@ -901,8 +901,15 @@ impl CdpPage {
         if let Some(expires) = cookie.expires {
             params["expires"] = json!(expires);
         }
-        let written =
-            self.with_jar(|session| session.call("Network.setCookie", params).map_err(backend))?;
+        let written = self.with_jar(|session| {
+            let written = session.call("Network.setCookie", params);
+            written.map_err(|error| match error {
+                Error::Protocol(why) if why.contains("cookie") || why.contains("URL must") => {
+                    PageError::CookieWriteFailed(format!("{} ({why})", cookie.name))
+                }
+                error => backend(error),
+            })
+        })?;
         if written.get("success").and_then(Json::as_bool) != Some(true) {
             return Err(PageError::CookieWriteFailed(cookie.name.clone()));
         }
@@ -1053,6 +1060,19 @@ impl CdpPage {
         &mut self,
         headers: &[(String, String)],
     ) -> Result<(), PageError> {
+        let token = |name: &str| {
+            let plain =
+                |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);
+            !name.is_empty() && name.bytes().all(plain)
+        };
+        if let Some((name, _)) = headers
+            .iter()
+            .find(|(name, value)| !token(name) || value.contains(['\r', '\n', '\0']))
+        {
+            return Err(PageError::Unusable(format!(
+                "header {name:?}: a name is letters, digits and `-`, and a value one line"
+            )));
+        }
         self.gate(Capability::NetworkEvents)?;
         if let Some(context) = self.context_mut() {
             context.extra_headers = headers.to_vec();
@@ -1378,6 +1398,9 @@ impl CdpPage {
                     // A tab a page opened shares its opener's process, which
                     // has the context's locale already.
                     Error::Protocol(why) if again && why.contains("already in effect") => Ok(()),
+                    Error::Protocol(why) if why.contains("Invalid locale") => {
+                        Err(PageError::Unusable(format!("locale {locale:?}")))
+                    }
                     error => Err(backend(error)),
                 })?;
             observed.push(format!("locale={locale}"));
@@ -1388,7 +1411,12 @@ impl CdpPage {
                     "Emulation.setTimezoneOverride",
                     json!({ "timezoneId": timezone }),
                 )
-                .map_err(backend)?;
+                .map_err(|error| match error {
+                    Error::Protocol(why) if why.contains("Invalid timezone") => {
+                        PageError::Unusable(format!("time zone {timezone:?}"))
+                    }
+                    error => backend(error),
+                })?;
             self.zone = Some(timezone.to_owned());
             if self.driver.class() == webprobe_lease::Class::Light {
                 self.light_zone = self.zone.clone();

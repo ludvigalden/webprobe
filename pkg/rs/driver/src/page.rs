@@ -337,6 +337,9 @@ pub enum PageError {
     /// The browser gave up a font face of the document.
     #[error("the font {0} could not be loaded")]
     FontFailed(String),
+    /// What a step gives the browser to set is nothing it knows.
+    #[error("the browser takes no {0}")]
+    Unusable(String),
     #[error("no response matched {0:?}{1}")]
     ResponseUnmatched(String, String),
     /// An `in-frame` locator that matched an element of another kind.
@@ -1356,6 +1359,11 @@ impl CdpPage {
         let answered = match answered.map_err(|error| deadline(error, "the navigation", timeout)) {
             // The watch has its own word on how long a file may take.
             Err(PageError::TimedOut(..)) if self.awaits_file() => return Ok(()),
+            Err(PageError::Backend(Error::Protocol(why))) if why.contains("invalid URL") => {
+                return Err(PageError::NavigationFailed(format!(
+                    "{url:?} is no address a browser can go to"
+                )));
+            }
             answered => answered?,
         };
         if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
@@ -1722,6 +1730,36 @@ impl CdpPage {
         }
         let script = self.act_on(target, body)?;
         self.evaluate_json(&script)
+    }
+
+    /// Refuse text the light engine drops without a word: it types into no
+    /// field of a shadow root, nor into one that takes a date or a color.
+    fn types_on_light(&mut self, keys: &[String]) -> Result<(), PageError> {
+        let types = |chord: &String| {
+            let text = key_of(chord).ok().and_then(|key| key.text);
+            text.is_some_and(|text| !text.contains(char::is_control))
+        };
+        if !keys.iter().any(types) {
+            return Ok(());
+        }
+        let script = format!(
+            "(function(){{{OWN}const e=Focus({doc}).at(-1);if(!e)return '{{}}';\
+             const field=/^(input|textarea)$/i.test(P(e,'tagName'));\
+             return JSON.stringify({{s:field&&!!M(e,'getRootNode').host,\
+             t:field&&/^(date|time|month|week|datetime-local|color|range)$/.test(e.type)?e.type:null}});}})()",
+            doc = self.doc_expr(),
+        );
+        let read = self.evaluate_json(&script)?;
+        let what = if read.get("s").and_then(Json::as_bool) == Some(true) {
+            "a field in a shadow root".to_owned()
+        } else if let Some(kind) = read.get("t").and_then(Json::as_str) {
+            format!("a field of type {kind}")
+        } else {
+            return Ok(());
+        };
+        Err(PageError::NoEffect(format!(
+            "the light class types nothing into {what}: `fill` sets it, or class full types"
+        )))
     }
 
     /// Let the page draw once: the browser tells it of a wheel, a scroll and
@@ -2199,13 +2237,17 @@ impl CdpPage {
     /// a frame counts from the frame's content, so the frame's place, its
     /// border and padding and its scale are added up the frame chain.
     pub(crate) fn center(&mut self, target: &str) -> Result<(f64, f64), PageError> {
-        let read = self.act_eval(
-            target,
-            concat!(
-                "if(![e,...M(e,'querySelectorAll','*')].some(e=>M(e,'getClientRects').length))\
+        let mut read;
+        let mut again = 0;
+        loop {
+            read = self.act_eval(
+                target,
+                concat!(
+                    "if(!P(e,'isConnected'))return JSON.stringify({g:1});\
+                 if(![e,...M(e,'querySelectorAll','*')].some(e=>M(e,'getClientRects').length))\
                  return JSON.stringify({b:0});",
-                hit_point!(),
-                "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView,o=0;\
+                    hit_point!(),
+                    "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView,o=0;\
              const gone=()=>{if(x<0||y<0||x>=w.innerWidth||y>=w.innerHeight)o=1;};gone();\
              while(w&&w!==w.parent&&w.frameElement){\
              const k=w.frameElement,f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
@@ -2213,8 +2255,19 @@ impl CdpPage {
              y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*(f.height/k.offsetHeight||1);\
              w=w.parent;gone();}\
              return JSON.stringify({x:x,y:y,o:o});"
-            ),
-        )?;
+                ),
+            )?;
+            // The page may draw its elements anew as one is looked up.
+            if read.get("g").is_none() || again == 5 {
+                break;
+            }
+            again += 1;
+        }
+        if read.get("g").is_some() {
+            return Err(PageError::PageGone(format!(
+                "the page replaced {target} each time it was looked up"
+            )));
+        }
         self.resolved(target, &read)?;
         laid_out(target, &read)?;
         let at = |key: &str| {
@@ -2364,7 +2417,8 @@ const CLICKED: &str = "\
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
      v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
-     /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
+     /^(button|submit|reset|image|checkbox|radio|file)$/.test(e.type)),\
+     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
      d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined,\
      m:e.minLength>0?e.minLength:undefined});";
 
@@ -2445,6 +2499,11 @@ pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), Pag
             return Err(PageError::NoEffect(format!(
                 "{target} is an editable element, not a field: `fill` does not write one, `press` \
                  types into it"
+            )));
+        }
+        if is("f") {
+            return Err(PageError::NoEffect(format!(
+                "{target} is a file field: `upload` gives it a file"
             )));
         }
         return Err(PageError::NoEffect(format!(
@@ -3477,6 +3536,9 @@ impl BrowserDriver for CdpPage {
             self.focus(on)?;
         }
         let page = self.session()?.clone();
+        if self.light() {
+            self.types_on_light(keys)?;
+        }
         for chord in keys {
             let key = key_of(chord)?;
             let bits = modifier_bits(std::slice::from_ref(chord))?;

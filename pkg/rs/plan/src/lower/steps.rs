@@ -1020,6 +1020,17 @@ fn scalar_wait_op(lowering: &mut Lowering<'_, '_>, at: At, step: &str, arg: usiz
         .arg(arg)
         .and_then(Scalar::text)
         .unwrap_or("");
+    let expected = lowering.forest.node(at).arg(arg + 1);
+    if matches!(op, "matches" | "not-matches")
+        && let Some(pattern) = literal(expected)
+        && let Err(error) = regex::Regex::new(&pattern)
+    {
+        lowering.refuse(
+            Code::PatternInvalid,
+            at,
+            format!("the pattern {pattern:?} does not compile: {error}"),
+        );
+    }
     if matches!(op, "in" | "count-eq" | "contains-any") {
         lowering.refuse(
             Code::ListCompareMode,

@@ -2648,6 +2648,9 @@ impl Interp<'_, '_> {
                         return self.error_flow(detail, &info, Code::UnsetVariable, why);
                     }
                 };
+                if let Some(why) = broken_pattern(*op, &expected) {
+                    return self.error_flow(detail, &info, Code::PatternInvalid, why);
+                }
                 let mut last = None;
                 loop {
                     self.interrupted()?;
@@ -2707,6 +2710,9 @@ impl Interp<'_, '_> {
                     Ok(expected) => expected,
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
+                if let Some(why) = broken_pattern(*op, &expected) {
+                    return self.error_flow(detail, &info, Code::PatternInvalid, why);
+                }
                 let mut seen = String::new();
                 loop {
                     let held = match self.driver.page_url() {
@@ -8829,6 +8835,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::NoEffect(_) => Code::ActionNoEffect,
+        PageError::Unusable(_) => Code::OperandInvalid,
         PageError::TimedOut(_, _)
         | PageError::Silent(_)
         | PageError::Busy(_)
@@ -9505,6 +9512,14 @@ pub(crate) fn host_refusals(driver: &mut dyn BrowserDriver) -> Vec<(&'static str
 /// One URL's origin (`scheme://authority`). `None` names no origin the
 /// guard could whitelist, so the external guard counts the URL itself
 /// as a leak — never a silent allowance.
+/// Why a wait for a match can never hold: its pattern does not compile.
+fn broken_pattern(op: Op, pattern: &str) -> Option<String> {
+    let error = matches!(op, Op::Matches | Op::NotMatches)
+        .then(|| regex::Regex::new(pattern).err())
+        .flatten()?;
+    Some(pattern_failure(pattern, &error))
+}
+
 /// Whom a request asks, for the external guard: the origin of its address,
 /// or the address where it has none. What the page holds itself (`data:`) is
 /// asked of no one, a `blob:` of the origin that made it, and a socket
