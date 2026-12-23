@@ -1,0 +1,13 @@
+change serve-port-not-refused {
+    summary "`serve` never picks a port the browsers refuse to open"
+    category fixed
+    impact public
+    touches "pkg/rs/ext" "tests/tools/webprobe-drive"
+    commit "a8ccb45eafc982ac0158f1fff8bfd50675109a20"
+    commit "6bd5d235bb25efa5dbc44bd8a871b9bf516fd7e9"
+    detail """
+        About one run in 1,700 derived a port such as 6000 or 6667, and its page \
+        failed with `ERR_UNSAFE_PORT`. The ports the Fetch standard blocks are passed \
+        over.
+        """
+}

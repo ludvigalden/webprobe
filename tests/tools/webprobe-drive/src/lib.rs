@@ -857,6 +857,7 @@ fn drive(
             match mode {
                 "journey" => journey(&browser, fixtures, &dir),
                 "sigstop" => sigstop(&browser, &dir),
+                "serve-ports" => serve_ports(&browser, &dir),
                 "crashed-mid-connect" => crashed_mid_connect(&browser, &dir),
                 "crashed-mid-run" => crashed_mid_run(&browser, fixtures, &dir),
                 // The challenge pass on a real chromium, the vendor a
@@ -1871,6 +1872,85 @@ fn serve_readiness(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), Stri
         return Err(format!("scope {} outlived the release", scope.display()));
     }
     no_processes(&serve_pattern(binary))
+}
+
+/// No port a serve derives is one the browser refuses to open, and no
+/// port is passed over but those the browser refuses and the two the
+/// Fetch standard blocks that chromium opens. The browser is asked at a
+/// loopback address of the case's own, where nothing else listens.
+fn serve_ports(browser: &Browser, dir: &Path) -> Result<(), String> {
+    const ROOTS: u32 = 1_000_000;
+    let window = fs::read_to_string(PORT_RANGE).map_err(|e| format!("{PORT_RANGE}: {e}"))?;
+    let low = window
+        .split_whitespace()
+        .next()
+        .and_then(|first| first.parse::<u16>().ok())
+        .ok_or_else(|| format!("{PORT_RANGE} holds no lower bound"))?;
+    let mut derived = std::collections::BTreeSet::new();
+    for root in 0..ROOTS {
+        let port = webprobe_ext::serve::derived_port("grant", Path::new(&format!("/site/{root}")))
+            .map_err(|e| e.to_string())?;
+        derived.insert(port);
+    }
+    if derived.iter().any(|port| !(1024..low).contains(port)) {
+        return Err(format!("a derived port is outside 1024 to {low}"));
+    }
+    let (grant, scope) = granted(dir, browser.class)?;
+    let home = home(dir)?;
+    let driven = (|| -> Result<(), String> {
+        let mut driver = connect(&grant, browser, &home).map_err(|e| e.to_string())?;
+        let session = driver
+            .attach("about:blank", None)
+            .map_err(|e| e.to_string())?;
+        let tree = session
+            .call("Page.getFrameTree", json!({}))
+            .map_err(|e| e.to_string())?;
+        let frame = &tree["frameTree"]["frame"]["id"];
+        let mut refused = Vec::new();
+        for port in 1024..low {
+            let url = format!("http://127.77.0.1:{port}/");
+            let options = json!({ "disableCache": true, "includeCredentials": false });
+            let answer = session
+                .call(
+                    "Network.loadNetworkResource",
+                    json!({ "frameId": frame, "url": url, "options": options }),
+                )
+                .map_err(|e| e.to_string())?;
+            if answer["resource"]["netErrorName"] == json!("net::ERR_UNSAFE_PORT") {
+                refused.push(port);
+            }
+        }
+        if refused.is_empty() {
+            return Err("the browser refused no port, so nothing was judged".to_owned());
+        }
+        let given: Vec<_> = refused.iter().filter(|p| derived.contains(p)).collect();
+        if !given.is_empty() {
+            return Err(format!(
+                "a serve may get {given:?}, which the browser refuses"
+            ));
+        }
+        let lost: Vec<_> = (1024..low)
+            .filter(|port| !derived.contains(port) && !refused.contains(port))
+            .filter(|port| ![4190, 6679].contains(port))
+            .collect();
+        if !lost.is_empty() {
+            return Err(format!("no serve gets {lost:?}, which the browser opens"));
+        }
+        println!(
+            "  serve-ports: {} ports derived, none of them among the refused {refused:?}",
+            derived.len()
+        );
+        driver.close_target(&session).map_err(|e| e.to_string())?;
+        driver.close();
+        Ok(())
+    })();
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&browser.pattern())
 }
 
 /// A serve port must lie below the kernel's ephemeral window.

@@ -19,6 +19,7 @@ drive-unknown-light              mode=unknown-light
 serve-journey                    mode=serve
 serve-occupied                   mode=serve-occupied
 serve-readiness                  mode=serve-readiness
+serve-ports                      class=full mode=serve-ports
 solver-clear-page                class=full mode=solver-clear
 solver-challenge-passed          class=full mode=solver-passed
 solver-challenge-keeps-asking    class=full mode=solver-asking

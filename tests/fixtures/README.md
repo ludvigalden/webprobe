@@ -1090,7 +1090,10 @@ handshake stalls and one killed while a call waits, both failing
 matches no verified revision, run through `webprobe run` to exit 3 at
 its first navigation — an unreachable host the build either times out
 on or refuses outright — with the conservative light set and its note
-in `run.json`; any build newer than the manifest's pin serves. The exec cases run
+in `run.json`; any build newer than the manifest's pin serves. The
+`serve-*` cases place a static server without a document: its journey,
+an occupied port, a readiness bound of zero, and the ports a serve may
+derive, each asked of a real chromium, which must refuse none. The exec cases run
 whole documents
 through the real binary against loopback pages; the `witness=` rows
 are the exit-row census, one real-browser witness per reachable exit
