@@ -47,7 +47,16 @@ pub(crate) fn references(text: &str) -> Result<Vec<Reference>, (Code, String)> {
         head(body, whole, &mut found).ok_or_else(|| {
             (
                 Code::InterpolationMalformed,
-                format!("`${{{body}}}` in {text:?} is not a name with an optional path"),
+                match unquoted(body) {
+                    Some(quoted) => format!(
+                        "`${{{body}}}` in {text:?} names a field with characters the plain form \
+                         does not take; quote it: `${{{quoted}}}`, in a KDL string \
+                         `#\"${{{quoted}}}\"#`"
+                    ),
+                    None => {
+                        format!("`${{{body}}}` in {text:?} is not a name with an optional path")
+                    }
+                },
             )
         })?;
         at = close + 1;
@@ -139,6 +148,25 @@ fn head(body: &str, whole: bool, found: &mut Vec<Reference>) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// The reference with the fields the plain form does not take written
+/// quoted (`order.json.order_id` as `order.json["order_id"]`), where
+/// that makes it one.
+fn unquoted(body: &str) -> Option<String> {
+    let end = body.find('.')?;
+    let mut quoted = body[..end].to_owned();
+    for field in body[end + 1..].split('.') {
+        let (name, index) = field.split_at(field.find('[').unwrap_or(field.len()));
+        if is_field(name) {
+            quoted.push('.');
+            quoted.push_str(name);
+        } else {
+            quoted.push_str(&format!("[\"{name}\"]"));
+        }
+        quoted.push_str(index);
+    }
+    head(&quoted, false, &mut Vec::new()).map(|()| quoted)
 }
 
 /// A quoted field segment `"key"]` — the text after the `[` — as its key

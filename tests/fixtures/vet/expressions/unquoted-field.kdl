@@ -1,0 +1,8 @@
+// A JSON key holding `_` is written quoted, and the message shows how.
+probe "unquoted-field" {
+    class light
+    page {
+        http GET "http://127.0.0.1:1/order" as=order
+        expect "${order.json.order_id}" eq "1"
+    }
+}

@@ -633,8 +633,9 @@ fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
     let node = lowering.forest.node(at);
     let name = node.name.clone();
     for locator in locators(&name, node) {
-        if let Err((code, message)) = locator::parse(&locator) {
-            lowering.refuse(code, at, message);
+        match locator::parse(&locator) {
+            Err((code, message)) => lowering.refuse(code, at, message),
+            Ok(parsed) => locator_scope(lowering, at, &locator, &parsed),
         }
     }
     match name.as_str() {
@@ -782,6 +783,45 @@ pub(super) fn locator_needs(name: &str, node: &crate::tree::Node<'_>) -> Capabil
         .fold(Capabilities::EMPTY, |needs, parsed| {
             needs.union(of(&parsed))
         })
+}
+
+/// A list field's `of=` resolves inside its item and an `in-frame` step
+/// inside its frame, where the page-wide accessibility tree does not
+/// reach; nor does the text inventory reach inside an item.
+fn locator_scope(
+    lowering: &mut Lowering<'_, '_>,
+    at: At,
+    written: &str,
+    parsed: &locator::Locator,
+) {
+    use locator::Locator;
+    let parsed = match parsed {
+        Locator::FocusedWithin(inner) => inner,
+        other => other,
+    };
+    let tree = matches!(parsed, Locator::Role { .. } | Locator::Label { .. });
+    let name = lowering.forest.node(at).name.as_str();
+    let place = if name == "field" && (tree || matches!(parsed, Locator::Text { .. })) {
+        "a list field's `of=`"
+    } else if tree
+        && ancestors(lowering, at)
+            .iter()
+            .any(|name| name == "in-frame")
+    {
+        "an `in-frame` block"
+    } else {
+        return;
+    };
+    let there = if name == "field" {
+        "`css=` and `testid=` do"
+    } else {
+        "`css=`, `testid=` and `text=` do"
+    };
+    lowering.refuse(
+        Code::LocatorScope,
+        at,
+        format!("`{written}` does not resolve inside {place}: {there}"),
+    );
 }
 
 fn whole_reference(scalar: Option<&Scalar>) -> bool {
@@ -1041,6 +1081,23 @@ fn parent_name(lowering: &Lowering<'_, '_>, at: At) -> Option<String> {
         .map(|node| node.name.clone())
 }
 
+/// The names of the nodes around one, the nearest first, within its own
+/// document.
+fn ancestors(lowering: &Lowering<'_, '_>, at: At) -> Vec<String> {
+    let doc = &lowering.forest.docs[at.doc];
+    let mut found = Vec::new();
+    let mut child = at.node;
+    while let Some(parent) = doc
+        .nodes
+        .iter()
+        .position(|node| node.children.contains(&child))
+    {
+        found.push(doc.nodes[parent].name.clone());
+        child = parent;
+    }
+    found
+}
+
 /// A page step under a matrix that has no page around it has nowhere to
 /// run.
 fn pageless(lowering: &mut Lowering<'_, '_>, at: At) {
@@ -1049,23 +1106,14 @@ fn pageless(lowering: &mut Lowering<'_, '_>, at: At) {
     if node.name != "matrix" {
         return;
     }
-    let mut ancestors = Vec::new();
-    let mut child = at.node;
-    while let Some(parent) = doc
-        .nodes
+    let around = ancestors(lowering, at);
+    let in_page = around
         .iter()
-        .position(|node| node.children.contains(&child))
-    {
-        ancestors.push(doc.nodes[parent].name.as_str());
-        child = parent;
-    }
-    let in_page = ancestors
-        .iter()
-        .any(|name| matches!(*name, "page" | "fragment"));
+        .any(|name| matches!(name.as_str(), "page" | "fragment"));
     if in_page {
         return;
     }
-    let in_context = ancestors.contains(&"context");
+    let in_context = around.iter().any(|name| name == "context");
     let offenders: Vec<usize> = node
         .children
         .iter()

@@ -1,0 +1,21 @@
+// A locator where it cannot resolve: the accessibility tree is the
+// page's, so `role=` and `label=` reach neither into a list's item nor
+// into a frame, and `text=` not into an item. `text=` in a frame and any
+// locator beside one stand.
+probe "locator-scope" {
+    class full
+    page {
+        goto "https://a.test/"
+        list "css=li" as=rows {
+            field "name" text of="css=b"
+            field "link" text of="role=link"
+            field "note" text of="text=Note"
+        }
+        in-frame "css=iframe" {
+            click "text=Pay"
+            fill "label=Card" "1"
+        }
+        click "role=button"
+        expect "${rows}" count-eq 3
+    }
+}
