@@ -147,12 +147,15 @@ pub(crate) const OWN: &str = "const P=(e,k)=>\
 /// the `text=` locator's inventory share this one expression — one
 /// semantic, never two implementations of it.
 pub(crate) const TEXT_NORM: &str = "(function(e){let t='';\
-     const N=Node.prototype,E=Element.prototype;\
-     (function walk(n){for(const c of Reflect.get(N,'childNodes',n)){\
-     const y=Reflect.get(N,'nodeType',c);\
-     if(y===3){t+=c.data;}\
-     else if(y===1){const g=Reflect.get(E,'tagName',c).toUpperCase();\
-     if(g!=='SCRIPT'&&g!=='STYLE'){walk(c);}}}})(e);\
+     const N=Node.prototype,E=Element.prototype,G=Reflect.get;\
+     let n=G(N,'firstChild',e);\
+     while(n){const y=G(N,'nodeType',n);let d=null;\
+     if(y===3){t+=n.data;}\
+     else if(y===1){const g=G(E,'tagName',n).toUpperCase();\
+     if(g!=='SCRIPT'&&g!=='STYLE'){d=G(N,'firstChild',n);}}\
+     while(!d&&n){d=G(N,'nextSibling',n);\
+     if(!d){n=G(N,'parentNode',n);if(n===e)n=null;}}\
+     n=d;}\
      return t.replace(/\\s+/g,\" \").trim();})";
 
 /// One `css=`/`testid=` floor locator's pieces: the raw selector, its
@@ -807,8 +810,8 @@ pub trait BrowserDriver {
     fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
         (Vec::new(), None)
     }
-    /// Whether the document sets the next step's limit itself.
-    fn limit_written(&mut self, _written: bool) {}
+    /// The limit the document itself sets the next step, if it does.
+    fn limit_written(&mut self, _written: Option<Duration>) {}
     /// End a watch whose block ended before it was read: a later step is
     /// not to be judged by it.
     fn disarm(&mut self, _armed: Armed) {}
@@ -888,6 +891,7 @@ const OPENING_EVENTS: &[&str] = &[
 /// the order it happened.
 const LANDING_EVENTS: &[&str] = &[
     "Page.frameNavigated",
+    "Page.domContentEventFired",
     "Page.loadEventFired",
     "Network.loadingFailed",
 ];
@@ -1299,7 +1303,7 @@ impl CdpPage {
         self.end_hung_script();
         let page = self.page_mut()?.clone();
         let landing = page.transport().subscribe_all(LANDING_EVENTS);
-        let loads = page.subscribe("Page.loadEventFired");
+        let loads = page.subscribe(reached_by(until));
         let answers = page.subscribe("Network.responseReceived");
         if let Some(guard) = &self.host_guard {
             guard.begin_navigation();
@@ -1393,7 +1397,7 @@ impl CdpPage {
         match which {
             History::Reload => {
                 let landing = page.transport().subscribe_all(LANDING_EVENTS);
-                let loads = page.subscribe("Page.loadEventFired");
+                let loads = page.subscribe(reached_by(until));
                 let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
                 self.frames.clear();
                 self.inspector_sheet = None;
@@ -1408,11 +1412,6 @@ impl CdpPage {
                 self.refused_landing(&answer, timeout)?;
             }
             History::Back | History::Forward => {
-                if until == LoadState::Domcontentloaded {
-                    return Err(PageError::WaitUnsupported(
-                        "wait-until=domcontentloaded".to_owned(),
-                    ));
-                }
                 let history = call_settled(&page, "Page.getNavigationHistory", json!({}), timeout)?;
                 let entries = history
                     .get("entries")
@@ -1460,7 +1459,7 @@ impl CdpPage {
                 self.settle_history(&answer, to, &left, until, timeout)?;
                 // At `commit` the document has not loaded: there is
                 // nothing to judge yet.
-                if until == LoadState::Load {
+                if until != LoadState::Commit {
                     self.refused_landing(&answer, timeout)?;
                 }
             }
@@ -2583,8 +2582,8 @@ impl CdpPage {
         timeout: Duration,
         what: &str,
     ) -> Result<(), PageError> {
-        if self.light() || until != LoadState::Load {
-            return await_load(self.driver.transport(), loads, until, timeout, what);
+        if self.light() {
+            return await_load(self.driver.transport(), loads, timeout, what);
         }
         let page = self.page_mut()?.clone();
         let started = Instant::now();
@@ -2606,8 +2605,9 @@ impl CdpPage {
             if event.session_id.as_deref() != Some(&page.session_id) {
                 continue;
             }
-            if event.method == "Page.loadEventFired" {
-                if stands {
+            if event.method == "Page.loadEventFired" || event.method == "Page.domContentEventFired"
+            {
+                if stands && event.method == reached_by(until) {
                     return Ok(());
                 }
             } else if event.method == "Network.loadingFailed" {
@@ -2630,6 +2630,9 @@ impl CdpPage {
                 stands |= loader.is_none() || named.and_then(Json::as_str) == loader;
                 if loader.is_none() {
                     reading = named.and_then(Json::as_str).map(str::to_owned);
+                }
+                if stands && until == LoadState::Commit {
+                    return Ok(());
                 }
             }
         }
@@ -2659,14 +2662,18 @@ impl CdpPage {
                 .and_then(Json::as_str);
             // A document the browser could not load never reaches the
             // entry's address: its own error page stands there instead.
-            if committed && until == LoadState::Load {
+            if committed && until != LoadState::Commit {
                 self.refused_landing(answer, left)?;
             }
             // `commit` is the browser's own move to the entry: the
             // history's index names it, before the document has loaded.
             let reached = committed
                 && (until == LoadState::Commit
-                    || matches!(self.text("document.readyState").as_deref(), Ok("complete")))
+                    || match self.text("document.readyState").as_deref() {
+                        Ok("complete") => true,
+                        Ok("interactive") => until == LoadState::Domcontentloaded,
+                        _ => false,
+                    })
                 && match url {
                     Some(url) => {
                         matches!(self.text("location.href").as_deref(), Ok(href) if href == url)
@@ -3027,7 +3034,7 @@ impl BrowserDriver for CdpPage {
         if ready == "complete" || (state == LoadState::Domcontentloaded && ready != "loading") {
             return Ok(());
         }
-        await_load(self.driver.transport(), &loads, state, timeout, "the load")
+        await_load(self.driver.transport(), &loads, timeout, "the load")
     }
 
     fn page_url(&mut self) -> Result<String, PageError> {
@@ -3524,8 +3531,9 @@ impl BrowserDriver for CdpPage {
     fn blur(&mut self) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         self.evaluate_json(
-            "(function(){const a=document.activeElement;\
-             if(a&&a.blur)a.blur();return JSON.stringify({done:1});})()",
+            &"(function(){const a=(DOC).activeElement;\
+              if(a&&a.blur)a.blur();return JSON.stringify({done:1});})()"
+                .replacen("DOC", &self.doc_expr(), 1),
         )?;
         Ok("blurred the active element".to_owned())
     }
@@ -3812,17 +3820,17 @@ impl BrowserDriver for CdpPage {
         let held = match (target, within) {
             (Some(target), _) => self.focus_held_over(
                 target,
-                "return JSON.stringify({v:document.activeElement===e});",
+                "return JSON.stringify({v:P(e,'ownerDocument').activeElement===e});",
             )?,
             (None, Some(within)) => self.focus_held_over(
                 within,
-                "return JSON.stringify({v:M(e,'contains',document.activeElement)});",
+                "return JSON.stringify({v:M(e,'contains',P(e,'ownerDocument').activeElement)});",
             )?,
             (None, None) => self
-                .evaluate_json(
-                    "(function(){return JSON.stringify({v:document.activeElement\
-                     !==document.body});})()",
-                )?
+                .evaluate_json(&format!(
+                    "(function(){{const D={};return JSON.stringify({{v:D.activeElement!==D.body}});}})()",
+                    self.doc_expr()
+                ))?
                 .get("v")
                 .and_then(Json::as_bool)
                 .unwrap_or(false),
@@ -3831,10 +3839,12 @@ impl BrowserDriver for CdpPage {
     }
 
     fn focus_name(&mut self) -> String {
-        let name = "(function(){const h=document.activeElement;\
-             if(!h||h===document.body)return JSON.stringify({v:'no focus'});\
+        let name = "(function(){const D=DOC,h=D.activeElement;\
+             if(!h||h===D.body)return JSON.stringify({v:'no focus'});\
              return JSON.stringify({v:'the focus on '+h.localName+(h.id?'#'+h.id:h.classList.length?'.'+h.classList[0]:'')});})()";
-        let read = self.evaluate_json(name).ok();
+        let read = self
+            .evaluate_json(&name.replacen("DOC", &self.doc_expr(), 1))
+            .ok();
         let said = read.as_ref().and_then(|read| read.get("v")?.as_str());
         said.unwrap_or("the focus elsewhere").to_owned()
     }
@@ -4059,8 +4069,9 @@ impl BrowserDriver for CdpPage {
         self.keep_files_impl(dir);
     }
 
-    fn limit_written(&mut self, written: bool) {
-        self.limited = written;
+    fn limit_written(&mut self, written: Option<Duration>) {
+        self.limited = written.is_some();
+        self.driver.transport().limit(written);
     }
 
     fn disarm(&mut self, armed: Armed) {
@@ -4123,26 +4134,22 @@ pub(crate) fn deadline(error: Error, what: &str, timeout: Duration) -> PageError
     }
 }
 
+/// The event that says a page has come to `state`.
+fn reached_by(state: LoadState) -> &'static str {
+    match state {
+        LoadState::Load => "Page.loadEventFired",
+        LoadState::Domcontentloaded => "Page.domContentEventFired",
+        LoadState::Commit => "Page.frameNavigated",
+    }
+}
+
 /// Await one load event, naming the state it waited for.
 pub(crate) fn await_load(
     transport: &crate::transport::Transport,
     loads: &std::sync::mpsc::Receiver<crate::transport::Event>,
-    state: LoadState,
     timeout: Duration,
     what: &str,
 ) -> Result<(), PageError> {
-    match state {
-        LoadState::Load => {}
-        LoadState::Domcontentloaded | LoadState::Commit => {
-            return Err(PageError::WaitUnsupported(format!(
-                "wait-until={}",
-                match state {
-                    LoadState::Domcontentloaded => "domcontentloaded",
-                    _ => "commit",
-                }
-            )));
-        }
-    }
     transport
         .next(loads, timeout)
         .map(|_| ())

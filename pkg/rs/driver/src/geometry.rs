@@ -86,8 +86,9 @@ impl CdpPage {
                     ))
                 })?,
             None => serde_json::from_value(self.evaluate_json(
-                "(function(){const s=document.scrollingElement||document.documentElement;\
-                     return JSON.stringify([s.scrollWidth,s.clientWidth,s.scrollHeight,s.clientHeight]);})()",
+                &"(function(){const D=DOC,s=D.scrollingElement||D.documentElement;\
+                  return JSON.stringify([s.scrollWidth,s.clientWidth,s.scrollHeight,s.clientHeight]);})()"
+                    .replacen("DOC", &self.doc_expr(), 1),
             )?)
             .map_err(|error| {
                 PageError::Backend(Error::Protocol(format!("the overflow read: {error}")))

@@ -116,6 +116,8 @@ struct Shared {
     crashed: Mutex<BTreeSet<String>>,
     /// What ends a wait for a page's answer before its deadline.
     cancel: Mutex<Option<crate::cancel::Cancel>>,
+    /// When the step that runs is to end, where the document says so.
+    limit: Mutex<Option<Instant>>,
 }
 
 impl Shared {
@@ -178,8 +180,14 @@ impl Sent {
         }
     }
 
-    /// The command's reply, within `deadline` from now.
+    /// The command's reply, within `deadline` from now, or by shortly after
+    /// the end of a step whose limit the document sets.
     pub fn wait(self, deadline: Duration) -> Result<Value, Error> {
+        let limit = self.shared.limit.lock().unwrap().filter(|_| self.page);
+        let deadline = limit.map_or(deadline, |limit| {
+            let left = limit.saturating_duration_since(Instant::now());
+            deadline.min(left + CANCELLED_GRACE)
+        });
         let answer = self.answer(deadline);
         self.shared.slots.lock().unwrap().remove(&self.id);
         let method = self.method;
@@ -236,6 +244,7 @@ impl Transport {
             redact: Mutex::new(None),
             crashed: Mutex::new(BTreeSet::new()),
             cancel: Mutex::new(None),
+            limit: Mutex::new(None),
         });
         let watched = Arc::clone(&shared);
         // Joined on every normal close before the grant can be
@@ -268,6 +277,11 @@ impl Transport {
                 answer => return answer,
             }
         }
+    }
+
+    /// Hold what a page is asked from now on to a step's own limit.
+    pub(crate) fn limit(&self, within: Option<Duration>) {
+        *self.shared.limit.lock().unwrap() = within.map(|within| Instant::now() + within);
     }
 
     /// Have `cancel` end the wait for a page that does not answer.

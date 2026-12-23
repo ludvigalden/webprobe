@@ -50,6 +50,17 @@ pub(crate) const LISTEN: &str = "Object.hasOwn(globalThis,'wpHears')||(Object.de
      const u=a.href;wpSaves(JSON.stringify({u}));\
      setTimeout(()=>{if(v.defaultPrevented)wpSaves(JSON.stringify({u,no:1}));});},true))";
 
+/// Have a page be left without Chrome's question, which brings its tab
+/// before the person and is accepted anyway: what the page does as it is
+/// left still runs, and only the asking is taken from it. It must stand
+/// before the page's own listeners, in the page's world.
+const UNASKED: &str = "addEventListener('beforeunload',e=>{\
+     Object.defineProperty(e,'preventDefault',{value(){}});\
+     Object.defineProperty(e,'returnValue',{get(){return ''},set(){}});\
+     const h=onbeforeunload;if(typeof h!=='function')return;\
+     onbeforeunload=null;setTimeout(()=>{onbeforeunload??=h;});\
+     h.call(window,e);},true)";
+
 /// Whether a log entry says that Chrome let no download come of a click in
 /// a sandboxed page: nothing else ever tells of it.
 pub(crate) fn forbidden(entry: &Value) -> bool {
@@ -275,6 +286,10 @@ impl Files {
         session.call(
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": LISTEN, "worldName": WORLD }),
+        )?;
+        session.call_all(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": UNASKED }),
         )?;
         Ok(())
     }

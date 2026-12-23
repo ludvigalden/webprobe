@@ -357,11 +357,19 @@ impl CdpPage {
     /// every state probe runs, over the bound `e` — document-free, so
     /// the css floor's script and the AX read share it verbatim.
     const STATE_BODY: &'static str = "const w=P(e,'ownerDocument').defaultView,on=P(e,'isConnected'),cs=w.getComputedStyle(e);\
+             const up=n=>{if(!(n instanceof n.ownerDocument.defaultView.Element))return null;\
+             const s=n.assignedSlot;if(s)return s;\
+             const p=P(n,'parentNode');\
+             if(p&&p.host&&P(p,'nodeType')===11)return p.host;\
+             if(p&&P(p,'nodeType')===1)return p;\
+             try{return P(n,'ownerDocument').defaultView.frameElement;}catch(_){return null;}};\
              let v=on&&cs.display!=='none'\
              &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
-             for(let c=e,p=P(e,'parentElement');v&&p;c=p,p=P(p,'parentElement')){\
-             const s=w.getComputedStyle(p);\
-             if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'\
+             if(v&&cs.display!=='contents'&&typeof e.checkVisibility==='function'\
+             &&!M(e,'checkVisibility'))v=false;\
+             for(let c=e,p=up(e);v&&p;c=p,p=up(p)){\
+             const s=P(p,'ownerDocument').defaultView.getComputedStyle(p);\
+             if(P(p,'localName')==='canvas'||s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'\
              ||s.contentVisibility==='hidden'\
              ||(P(p,'localName')==='details'&&!M(p,'hasAttribute','open')\
              &&c!==[...P(p,'children')].find(k=>P(k,'localName')==='summary'))){v=false;break;}}\
@@ -526,8 +534,8 @@ impl CdpPage {
             return self.object_body(
                 &object,
                 1,
-                "if(!document.getAnimations)return JSON.stringify({s:1,n:0});\
-                 let a=document.getAnimations()\
+                "const D=P(e,'ownerDocument');if(!D.getAnimations)return JSON.stringify({s:1,n:0});\
+                 let a=D.getAnimations()\
                  .filter(function(x){return x.effect&&x.effect.target&&M(e,'contains',x.effect.target);});\
                  const s=a.every(function(x){const p=x.playState;return p==='finished'||p==='idle';});\
                  return JSON.stringify({s:s?1:0,n:a.length});",
@@ -543,11 +551,12 @@ impl CdpPage {
             None => "const W=null;".to_owned(),
         };
         let script = format!(
-            "(function(){{{OWN}{scope}if(!document.getAnimations)return JSON.stringify({{s:1,n:0}});\
-             let a=document.getAnimations();\
+            "(function(){{{OWN}{scope}const D={doc};if(!D.getAnimations)return JSON.stringify({{s:1,n:0}});\
+             let a=D.getAnimations();\
              if(W)a=a.filter(function(x){{return x.effect&&x.effect.target&&M(W,'contains',x.effect.target);}});\
              const s=a.every(function(x){{const p=x.playState;return p==='finished'||p==='idle';}});\
-             return JSON.stringify({{s:s?1:0,n:a.length}});}})()"
+             return JSON.stringify({{s:s?1:0,n:a.length}});}})()",
+            doc = self.doc_expr()
         );
         self.read_json(&script)
     }
@@ -563,8 +572,9 @@ impl CdpPage {
                 return Err(PageError::Cancelled);
             }
             let read = self.read_json(
-                "(function(){if(!document.fonts)return JSON.stringify({s:1});\
-                 return JSON.stringify({s:document.fonts.status==='loaded'?1:0});})()",
+                &"(function(){const D=DOC;if(!D.fonts)return JSON.stringify({s:1});\
+                  return JSON.stringify({s:D.fonts.status==='loaded'?1:0});})()"
+                    .replacen("DOC", &self.doc_expr(), 1),
             )?;
             if read.get("s").and_then(Json::as_i64) == Some(1) {
                 return Ok(elapsed_ms(started));

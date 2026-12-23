@@ -50,6 +50,9 @@ struct HttpAnswer {
     set_cookies: Vec<String>,
 }
 
+/// The most of a body an `http` step takes, as much as a `fetch`.
+const HTTP_BODY_MAX_BYTES: u64 = 128 << 20;
+
 /// Why an `http` request has no answer. Only an answer outside 2xx is
 /// the verb's own miss an `optional` may absorb; every other cause is
 /// a transport or request defect and always errors.
@@ -273,9 +276,17 @@ fn send_http(
     {
         use std::io::Read as _;
         let mut reader = head.body.into_with_config().reader();
+        let mut reader = (&mut reader).take(HTTP_BODY_MAX_BYTES + 1);
         reader.read_to_end(&mut raw).map_err(|error| {
             HttpFailure::Other(format!("{method} {url}: the body: {error}"), true)
         })?;
+        if raw.len() as u64 > HTTP_BODY_MAX_BYTES {
+            let most = HTTP_BODY_MAX_BYTES >> 20;
+            return Err(HttpFailure::Other(
+                format!("{method} {url}: the body is over {most} MiB"),
+                false,
+            ));
+        }
     }
     crate::meters::http_received((head.head_bytes + raw.len()) as u64);
     let head_hex = hex_head(&raw);
@@ -2216,11 +2227,14 @@ impl Interp<'_, '_> {
     /// something, and a run that only declared `purpose extract` is
     /// judged by that count.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
-        let written = info(step).timeout_ms.or(self.step_timeout_ms).is_some();
-        self.driver.limit_written(written);
-        let flow = self
-            .one_counted(step)
-            .map_err(|failure| self.placed(failure, step))?;
+        let written = info(step).timeout_ms.or(self.step_timeout_ms);
+        // A block's limit is its own wait's, not the steps' in it.
+        let written = written.filter(|_| step.children().is_none());
+        self.driver
+            .limit_written(written.map(Duration::from_millis));
+        let flow = self.one_counted(step);
+        self.driver.limit_written(None);
+        let flow = flow.map_err(|failure| self.placed(failure, step))?;
         if std::mem::take(&mut self.forced_abort) && matches!(flow, Flow::Next) {
             return Ok(Flow::Abort(Abort::Error));
         }
@@ -4641,6 +4655,7 @@ impl Interp<'_, '_> {
         let timeout = self.step_bound(&info);
         match self.driver.take_download(timeout, firm) {
             Ok(path) => {
+                let path = self.unnamed(path);
                 let mut detail = detail;
                 let shown = path.display().to_string();
                 detail.observed = Some(shown.clone());
@@ -4692,7 +4707,8 @@ impl Interp<'_, '_> {
     /// `download` step to take them: each one a record of its own.
     fn saved_files(&mut self) -> Result<(), Failure> {
         let (files, gone) = self.driver.settle_files();
-        for file in files {
+        for mut file in files {
+            file.kept = file.kept.map(|path| self.unnamed(path));
             let mut detail = Detail::default();
             detail.node = "download".to_owned();
             detail.path = "page/saved-file".to_owned();
@@ -4719,6 +4735,22 @@ impl Interp<'_, '_> {
             self.record(record.with_detail(detail).reporting());
         }
         gone.map_or(Ok(()), |error| Err(backend_failure(error)))
+    }
+
+    /// The file under a name that gives no secret away, where its own does:
+    /// the page chose it.
+    fn unnamed(&self, path: PathBuf) -> PathBuf {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if !self.vault.found_in_text(&name) {
+            return path;
+        }
+        let taken = |n: &usize| !path.with_file_name(format!("redacted-{n}")).exists();
+        let plain = (1..).find(taken).unwrap_or_default();
+        let plain = path.with_file_name(format!("redacted-{plain}"));
+        match std::fs::rename(&path, &plain) {
+            Ok(()) => plain,
+            Err(_) => path,
+        }
     }
 
     /// A file kept in the run's `downloads`, as an artifact.

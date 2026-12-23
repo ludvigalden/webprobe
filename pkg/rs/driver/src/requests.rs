@@ -33,6 +33,8 @@ pub(crate) struct RequestWatch {
     /// for the address it was opened at.
     heard: BTreeMap<String, (String, Option<String>)>,
     held: Option<Held>,
+    /// The addresses the page asked for since.
+    asked: BTreeSet<String>,
 }
 
 impl RequestWatch {
@@ -41,6 +43,7 @@ impl RequestWatch {
         let events = session.transport().subscribe_all(&[
             "Network.requestWillBeSent",
             "Network.webSocketCreated",
+            "Page.downloadWillBegin",
             "Target.attachedToTarget",
             "Target.targetCreated",
             "Target.targetInfoChanged",
@@ -51,6 +54,7 @@ impl RequestWatch {
             tabs: BTreeSet::new(),
             heard: BTreeMap::new(),
             held: tabs.then(|| Held::start(session)).transpose()?,
+            asked: BTreeSet::new(),
         })
     }
 
@@ -116,6 +120,19 @@ impl RequestWatch {
                     kind: "websocket".to_owned(),
                 });
             }
+            // The request of a `download` link is told by its file alone.
+            if event.method == "Page.downloadWillBegin" {
+                let url = said("/url");
+                if !url.starts_with("http") || self.asked.contains(&url) {
+                    continue;
+                }
+                return Some(Asked {
+                    url,
+                    method: "GET".to_owned(),
+                    kind: "document".to_owned(),
+                });
+            }
+            self.asked.insert(said("/request/url"));
             return Some(Asked {
                 url: said("/request/url"),
                 method: said("/request/method"),

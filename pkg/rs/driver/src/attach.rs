@@ -243,9 +243,37 @@ impl Owned {
         if closed {
             self.remove(target);
         }
+        self.give_front_back();
         *last = Some(Instant::now());
         strays.insert(target.to_owned(), (url.clone(), closed));
         (url, closed)
+    }
+
+    /// Put the tab the person used last in front again, after a page of the
+    /// run came there: the browser itself goes back to a tab of the same
+    /// window alone, which may not be the person's. It lists its tabs by
+    /// when each was last in front.
+    pub(crate) fn give_front_back(&self) {
+        const LIST_MAX: u64 = 8 << 20;
+        let Ok(body) = ask(self.endpoint, "/json/list", LIST_MAX) else {
+            return;
+        };
+        let Ok(Value::Array(tabs)) = serde_json::from_slice::<Value>(&body) else {
+            return;
+        };
+        self.adopt_created();
+        let text = |tab: &Value, key: &str| tab.get(key)?.as_str().map(str::to_owned);
+        let theirs = tabs
+            .iter()
+            .filter(|tab| text(tab, "type").as_deref() == Some("page"))
+            .filter_map(|tab| text(tab, "id"))
+            .find(|id| !self.opened(id));
+        if let Some(theirs) = theirs {
+            let asked = json!({ "targetId": theirs });
+            let _ = self
+                .transport
+                .call("Target.activateTarget", asked, None, RELEASE_CAP);
+        }
     }
 
     /// The context of the profile the run's unnamed pages open in.
@@ -554,7 +582,8 @@ fn discover(endpoint: Endpoint) -> Result<String, Error> {
              --remote-debugging-port and a --user-data-dir of its own"
         ))
     };
-    let body = ask(endpoint).map_err(|error| failed(error.to_string()))?;
+    let body =
+        ask(endpoint, "/json/version", DISCOVER_MAX).map_err(|error| failed(error.to_string()))?;
     let answer: Value = serde_json::from_slice(&body)
         .map_err(|_| failed("/json/version answered no JSON".to_owned()))?;
     let named = answer
@@ -576,16 +605,16 @@ fn discover(endpoint: Endpoint) -> Result<String, Error> {
     Ok(path.to_owned())
 }
 
-/// `GET /json/version`, bounded in time and size, on a socket of its
+/// `GET path`, bounded in time and size, on a socket of its
 /// own: no proxy of the environment's stands between.
-fn ask(endpoint: Endpoint) -> std::io::Result<Vec<u8>> {
+fn ask(endpoint: Endpoint, path: &str, most: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Error as IoError, ErrorKind};
     let until = Instant::now() + DISCOVER_CAP;
     let mut stream = TcpStream::connect_timeout(&endpoint.0, DISCOVER_CAP)?;
     stream.set_write_timeout(Some(DISCOVER_CAP))?;
     write!(
         stream,
-        "GET /json/version HTTP/1.1\r\nHost: {endpoint}\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {endpoint}\r\nConnection: close\r\n\r\n"
     )?;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 4096];
@@ -606,7 +635,7 @@ fn ask(endpoint: Endpoint) -> std::io::Result<Vec<u8>> {
             ));
         }
         bytes.extend_from_slice(&chunk[..read]);
-        if bytes.len() as u64 > DISCOVER_MAX {
+        if bytes.len() as u64 > most {
             return Err(IoError::new(
                 ErrorKind::InvalidData,
                 "the answer is too long",
@@ -627,13 +656,13 @@ fn body_of(bytes: &[u8]) -> std::io::Result<Option<Vec<u8>>> {
     let mut lines = head.split("\r\n");
     let status = lines.next().unwrap_or_default();
     if status.split(' ').nth(1) != Some("200") {
-        return Err(bad(format!("/json/version answered {status:?}")));
+        return Err(bad(format!("it answered {status:?}")));
     }
     let length = lines
         .filter_map(|line| line.split_once(':'))
         .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
         .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-        .ok_or_else(|| bad("/json/version named no length".to_owned()))?;
+        .ok_or_else(|| bad("the answer named no length".to_owned()))?;
     let body = &bytes[at + 4..];
     Ok((body.len() >= length).then(|| body[..length].to_vec()))
 }

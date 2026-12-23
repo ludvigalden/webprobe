@@ -6,7 +6,6 @@
 use std::time::Duration;
 
 use serde_json::{Value as Json, json};
-use webprobe_kdl::types::LoadState;
 use webprobe_lease::Class;
 use webprobe_solver::{Found, Kind, Site, Solution, Task};
 
@@ -207,7 +206,6 @@ impl Site for CdpPage {
         crate::page::await_load(
             self.driver.transport(),
             &loads,
-            LoadState::Load,
             crate::session::CALL_TIMEOUT,
             "the reload after a solve",
         )

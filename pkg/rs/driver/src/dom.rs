@@ -8,7 +8,7 @@ use webprobe_plan::{Locator, Match};
 
 use crate::Error;
 use crate::ax::{kind_of, name_matches};
-use crate::page::{CdpPage, PageError, TEXT_NORM};
+use crate::page::{CdpPage, PageError};
 
 /// A parsed `text=` or `focused` target. A `focused within` keeps its
 /// inner locator's own spelling; the recursion resolves it.
@@ -51,15 +51,25 @@ impl CdpPage {
     /// exclusion, so a locator cannot land on code. Nor does the head:
     /// a title spelled as the heading is no second place on the page.
     fn text_inventory(&mut self) -> Result<Vec<Option<String>>, PageError> {
+        // One walk of the document, each element's text a stretch of the
+        // whole: a deep page is read once, not once an element.
         let script = format!(
-            "(function(){{const D={doc};const out=[];\
-             const head=Reflect.get(Document.prototype,'head',D);\
-             for(const e of D.querySelectorAll('*')){{\
-             const g=Reflect.get(Element.prototype,'tagName',e),code=g==='SCRIPT'||g==='STYLE';\
-             out.push(code||(head&&Node.prototype.contains.call(head,e))?null:({norm})(e));}}\
-             return JSON.stringify(out);}})()",
+            "(function(){{const D={doc},N=Node.prototype,E=Element.prototype,V=Document.prototype,G=Reflect.get;\
+             const root=G(V,'documentElement',D),head=G(V,'head',D),out=[],open=[];\
+             let t='',mute=false,skip=false,n=root;\
+             const shut=()=>{{const [i,from,m,k]=open.pop();\
+             if(!skip)out[i]=[from,t.length];mute=m;skip=k;}};\
+             while(n){{const y=G(N,'nodeType',n);let d=null;\
+             if(y===3){{if(!mute)t+=n.data;}}\
+             else if(y===1){{const g=G(E,'tagName',n).toUpperCase(),code=g==='SCRIPT'||g==='STYLE';\
+             open.push([out.length,t.length,mute,skip]);out.push(null);\
+             if(code)mute=true;if(code||n===head)skip=true;\
+             d=G(N,'firstChild',n);if(!d)shut();}}\
+             while(!d&&n){{if(n===root){{n=null;break;}}\
+             d=G(N,'nextSibling',n);if(!d){{n=G(N,'parentNode',n);shut();}}}}\
+             n=d;}}\
+             return JSON.stringify(out.map(x=>x&&t.slice(x[0],x[1]).replace(/\\s+/g,\" \").trim()));}})()",
             doc = self.doc_expr(),
-            norm = TEXT_NORM,
         );
         let texts = self.read_json(&script)?;
         texts
