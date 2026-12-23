@@ -61,6 +61,34 @@ const UNASKED: &str = "addEventListener('beforeunload',e=>{\
      onbeforeunload=null;setTimeout(()=>{onbeforeunload??=h;});\
      h.call(window,e);},true)";
 
+/// What Chrome would ask the person on a tab they do not see: whether the
+/// page may notify, locate, read what was copied, print. Left open, the
+/// question counts as ignored as the page goes, and after a few Chrome
+/// blocks the site for the person. So it is not asked, and the page hears
+/// what it does when someone closes the question. What they allowed or
+/// blocked before is as they left it.
+const UNPROMPTED: &str = "(()=>{const N=()=>new DOMException('Permission dismissed','NotAllowedError'),\
+     Q=navigator.permissions,ask=Q&&Q.query.bind(Q),\
+     open=async(n,o)=>{try{return (await ask({name:n,...o})).state==='prompt'}catch(e){return false}},\
+     put=(o,k,names,no,more)=>{const own=o&&Object.getOwnPropertyDescriptor(o,k);if(!own||typeof own.value!=='function')return;\
+     const f={[k](...a){const t=this;return (async()=>{for(const n of names(a))if(await open(n,more))return no(a);\
+     return own.value.apply(t,a);})();}}[k];Object.defineProperty(o,k,{...own,value:f});},\
+     of=k=>globalThis[k]&&globalThis[k].prototype,refuse=()=>{throw N()};if(!ask)return;\
+     put(globalThis.Notification,'requestPermission',()=>['notifications'],a=>{typeof a[0]==='function'&&a[0]('default');return 'default'});\
+     let geo;ask({name:'geolocation'}).then(s=>{geo=s.state;s.onchange=()=>{geo=s.state};},()=>{});\
+     for(const k of ['getCurrentPosition','watchPosition']){const G=of('Geolocation'),own=G&&G[k];if(!own)continue;\
+     const f={[k](yes,no,o){const t=this;if(geo&&geo!=='prompt')return own.call(t,yes,no,o);open('geolocation').then(q=>{if(!q)own.call(t,yes,no,o);\
+     else if(typeof no==='function')no({code:1,message:'User denied Geolocation',PERMISSION_DENIED:1,POSITION_UNAVAILABLE:2,TIMEOUT:3});});\
+     return k==='watchPosition'?0:undefined;}}[k];\
+     Object.defineProperty(G,k,{configurable:true,enumerable:true,writable:true,value:f});}\
+     for(const k of ['read','readText'])put(of('Clipboard'),k,()=>['clipboard-read'],refuse);\
+     put(of('MediaDevices'),'getUserMedia',([o])=>[o&&o.audio&&'microphone',o&&o.video&&'camera'].filter(Boolean),refuse);\
+     put(of('Navigator'),'requestMIDIAccess',()=>['midi'],refuse,{sysex:true});\
+     put(globalThis,'getScreenDetails',()=>['window-management'],refuse);\
+     put(globalThis,'queryLocalFonts',()=>['local-fonts'],refuse);\
+     put(globalThis.IdleDetector,'requestPermission',()=>['idle-detection'],()=>'denied');\
+     globalThis.print=function print(){dispatchEvent(new Event('beforeprint'));dispatchEvent(new Event('afterprint'));};})()";
+
 /// Whether a log entry says that Chrome let no download come of a click in
 /// a sandboxed page: nothing else ever tells of it.
 pub(crate) fn forbidden(entry: &Value) -> bool {
@@ -142,6 +170,10 @@ enum Leaving {
     Started,
 }
 
+/// Why the run lacks a file nothing came of.
+const UNANSWERED: &str = "the server had not answered when its page ended; the browser may still \
+                          save it in its own download folder";
+
 /// The part of an address that names its site.
 fn origin(url: &str) -> &str {
     let host = url.find("://").map_or(0, |at| at + 3);
@@ -178,12 +210,10 @@ impl Inner {
             if let Some(url) = asked.url {
                 let name = url.split(['?', '#']).next().unwrap_or_default();
                 let name = name.rsplit('/').next().unwrap_or_default().to_owned();
-                let why = "the server had not answered when its page ended; the browser may still \
-                           save it in its own download folder";
                 let file = SavedFile {
                     name,
                     url: Some(url),
-                    kept: Err(why.to_owned()),
+                    kept: Err(UNANSWERED.to_owned()),
                 };
                 self.done.push_back((asked.order, file));
             }
@@ -249,7 +279,9 @@ impl Files {
         let Some(dir) = self.arriving() else {
             return Ok(());
         };
-        std::fs::create_dir_all(&dir)
+        // The browser takes no path that goes up on its way.
+        let dir = std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::canonicalize(&dir))
             .map_err(|error| Error::Protocol(format!("{}: {error}", dir.display())))?;
         let params = json!({
             "behavior": "allowAndName",
@@ -290,6 +322,10 @@ impl Files {
         session.call_all(
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": UNASKED }),
+        )?;
+        session.call_all(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": UNPROMPTED }),
         )?;
         Ok(())
     }

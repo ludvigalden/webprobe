@@ -177,7 +177,8 @@ fn cpu_drift(dir: &Path, quota_us: u64) -> Result<Option<String>, String> {
         Ok(None)
     } else {
         Ok(Some(format!(
-            "{} holds cfs quota {quota:?} over period {period:?}, not {quota_us} over {CPU_PERIOD_US}",
+            "{} holds cfs quota {quota:?} over period {period:?}, not {quota_us} over {CPU_PERIOD_US} \
+             (another webprobe on this host may run on another WEBPROBE_BUDGET_CPU_PERCENT)",
             dir.display()
         )))
     }

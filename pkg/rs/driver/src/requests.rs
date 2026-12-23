@@ -35,6 +35,8 @@ pub(crate) struct RequestWatch {
     held: Option<Held>,
     /// The addresses the page asked for since.
     asked: BTreeSet<String>,
+    /// The addresses forms were sent to, whose answers are yet to come.
+    sent: BTreeSet<String>,
 }
 
 impl RequestWatch {
@@ -55,6 +57,7 @@ impl RequestWatch {
             heard: BTreeMap::new(),
             held: tabs.then(|| Held::start(session)).transpose()?,
             asked: BTreeSet::new(),
+            sent: BTreeSet::new(),
         })
     }
 
@@ -123,7 +126,8 @@ impl RequestWatch {
             // The request of a `download` link is told by its file alone.
             if event.method == "Page.downloadWillBegin" {
                 let url = said("/url");
-                if !url.starts_with("http") || self.asked.contains(&url) {
+                // What a form sent brings its answer, and asks for nothing.
+                if !url.starts_with("http") || self.asked.contains(&url) || self.sent.remove(&url) {
                     continue;
                 }
                 return Some(Asked {
@@ -134,6 +138,8 @@ impl RequestWatch {
             }
             if said("/request/method") == "GET" {
                 self.asked.insert(said("/request/url"));
+            } else if said("/type") == "Document" {
+                self.sent.insert(said("/request/url"));
             }
             return Some(Asked {
                 url: said("/request/url"),

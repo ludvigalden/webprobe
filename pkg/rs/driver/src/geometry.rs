@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, OWN, Overflow, PageError};
+use crate::page::{CdpPage, OWN, Overflow, PageError, picked_list};
 
 /// One screenshot request: exactly one scope, as the plan's one-of
 /// refusal already guarantees. A rect is page coordinates.
@@ -182,8 +182,13 @@ impl CdpPage {
                     matched.push(object);
                 }
             } else {
-                let (_, quoted, _) = self.parts(locator)?;
-                selectors.push_str(&format!("{quoted},"));
+                match self.parts(locator)? {
+                    (_, quoted, None) => selectors.push_str(&format!("{quoted},")),
+                    (_, quoted, Some(at)) => matched.extend(self.object_of(&format!(
+                        "document.querySelectorAll({quoted})[{}]||null",
+                        at - 1
+                    ))?),
+                }
             }
         }
         Ok((format!("[{selectors}]"), matched))
@@ -319,7 +324,8 @@ impl CdpPage {
     }
 
     /// Give the page back the scrollbar a capture past its window took:
-    /// the browser leaves it off until the window's size changes.
+    /// the browser leaves it off until the window's size changes. Its
+    /// height, since a page's layouts turn on the width.
     pub(crate) fn settle_window(&mut self) -> Result<(), PageError> {
         if !std::mem::take(&mut self.beyond) {
             return Ok(());
@@ -336,7 +342,7 @@ impl CdpPage {
         };
         match viewport {
             Some((width, height, dpr)) => {
-                set(width + 1, height, dpr.as_deref())?;
+                set(width, height + 1, dpr.as_deref())?;
                 set(width, height, dpr.as_deref())?;
             }
             None => {
@@ -348,7 +354,7 @@ impl CdpPage {
                     read.pointer(&at).and_then(Json::as_u64)
                 };
                 if let (Some(width), Some(height)) = (size("clientWidth"), size("clientHeight")) {
-                    set(width + 1, height, None)?;
+                    set(width, height + 1, None)?;
                     session
                         .call("Emulation.clearDeviceMetricsOverride", json!({}))
                         .map_err(backend)?;
@@ -417,23 +423,38 @@ impl CdpPage {
         &mut self,
         target: &str,
         all: bool,
+        from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
         self.gate(Capability::Layout)?;
-        // One element is brought into view where a box of its own scrolls it
-        // out: at its place there lies something else.
-        let show = "for(let c=P(e,'parentElement');c&&c!==document.scrollingElement&&c!==document.body\
-                    &&c!==document.documentElement;c=P(c,'parentElement')){\
-                    const o=getComputedStyle(c);if(o.overflowX==='visible'&&o.overflowY==='visible')continue;\
-                    const r=M(e,'getBoundingClientRect'),b=M(c,'getBoundingClientRect');\
-                    const by=(a,z,from,size)=>z-a<=size+1?(a<from-1?a-from:z>from+size+1?z-from-size:0)\
+        // One element is brought into view where a box or a frame of its own
+        // scrolls it out: at its place there lies something else.
+        let show = "const by=(a,z,from,size)=>z-a<=size+1?(a<from-1?a-from:z>from+size+1?z-from-size:0)\
                     :z<=from||a>=from+size?a-from:0;\
+                    for(let n=e;n;){const d=P(n,'ownerDocument'),w=d.defaultView,s=d.scrollingElement;\
+                    for(let c=P(n,'parentElement');c&&c!==s&&c!==d.body&&c!==d.documentElement;c=P(c,'parentElement')){\
+                    const o=w.getComputedStyle(c);if(o.overflowX==='visible'&&o.overflowY==='visible')continue;\
+                    const r=M(n,'getBoundingClientRect'),b=M(c,'getBoundingClientRect');\
                     const x=by(r.left,r.right,b.left+P(c,'clientLeft'),P(c,'clientWidth')),\
                     y=by(r.top,r.bottom,b.top+P(c,'clientTop'),P(c,'clientHeight'));\
-                    if(x||y)M(c,'scrollBy',{left:x,top:y,behavior:'instant'});}";
+                    if(x||y)M(c,'scrollBy',{left:x,top:y,behavior:'instant'});}\
+                    const k=w!==w.parent&&w.frameElement;if(!k)break;const r=M(n,'getBoundingClientRect');\
+                    w.scrollBy({left:by(r.left,r.right,0,d.documentElement.clientWidth),\
+                    top:by(r.top,r.bottom,0,w.innerHeight),behavior:'instant'});n=k;}";
         let show = if all { "" } else { show };
-        let body = "const r=M(e,'getBoundingClientRect');const s=window.scrollX||0,t=window.scrollY||0;\
-                    return [r.x+s,r.y+t,r.width,r.height];";
-        self.over_matches(target, &format!("{show}{body}"), all)
+        // A frame counts from its own content: its place, border, padding and
+        // scale are added up the frame chain.
+        let place = "const r=M(e,'getBoundingClientRect');let x=r.x,y=r.y,W=r.width,H=r.height,\
+                     w=P(e,'ownerDocument').defaultView;\
+                     while(w!==w.parent&&w.frameElement){const k=w.frameElement,f=k.getBoundingClientRect(),\
+                     c=w.parent.getComputedStyle(k),sx=f.width/k.offsetWidth||1,sy=f.height/k.offsetHeight||1;\
+                     x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*sx;\
+                     y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*sy;W*=sx;H*=sy;w=w.parent;}";
+        let end = if from_window {
+            "return [x,y,W,H];"
+        } else {
+            "return [x+(window.scrollX||0),y+(window.scrollY||0),W,H];"
+        };
+        self.over_matches(target, &format!("{show}{place}{end}"), all)
     }
 
     /// `eval`: run one script and answer its JSON text. The size bound
@@ -575,14 +596,14 @@ impl CdpPage {
         let script = format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});const N=l.length;\
              if(N===0)return JSON.stringify({{z:1,n:N}});\
-             if(!{all}&&N>1)return JSON.stringify({{a:1,n:N}});\
-             if(!{all}&&N<{at})return JSON.stringify({{z:1,n:N}});\
-             {OWN}const out=[];const howMany={all}?N:1;\
-             for(let i=0;i<howMany;i++){{const e=l[i];const n=N;\
+             if({one}&&N>1)return JSON.stringify({{a:1,n:N}});\
+             if(N<{at})return JSON.stringify({{z:1,n:N}});\
+             {OWN}const out=[];for(const e of {list}){{const n=N;\
              out.push((function(){{{body}}})(e));}}\
              return JSON.stringify({{v:out,n:N}});}})()",
             doc = self.doc_expr(),
-            all = all,
+            one = !all && ordinal.is_none(),
+            list = picked_list("l", ordinal),
             at = ordinal.unwrap_or(1),
         );
         let read = self.evaluate_json(&script)?;

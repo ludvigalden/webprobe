@@ -374,7 +374,8 @@ impl CdpPage {
              &&!M(e,'checkVisibility'))v=false;\
              for(let c=e,p=up(e);v&&p;c=p,p=up(p)){\
              const s=P(p,'ownerDocument').defaultView.getComputedStyle(p);\
-             if(P(p,'localName')==='canvas'||s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'\
+             if(P(p,'localName')==='canvas'||s.display==='none'\
+             ||(P(p,'ownerDocument')!==P(c,'ownerDocument')&&/hidden|collapse/.test(s.visibility))\
              ||s.contentVisibility==='hidden'\
              ||(P(p,'localName')==='details'&&!M(p,'hasAttribute','open')\
              &&c!==[...P(p,'children')].find(k=>P(k,'localName')==='summary'))){v=false;break;}}\

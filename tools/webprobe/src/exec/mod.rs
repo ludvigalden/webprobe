@@ -800,7 +800,7 @@ pub(crate) struct SessionScope {
 impl SessionScope {
     /// Whether the external guard holds `url` internal.
     pub(crate) fn holds(&self, url: &str) -> bool {
-        origin_of(url).is_some_and(|origin| self.allowed.contains(&origin))
+        asked_of(url).is_none_or(|origin| self.allowed.contains(&origin))
     }
 
     pub(crate) fn new() -> Self {
@@ -2940,18 +2940,9 @@ impl Interp<'_, '_> {
         };
         if matches!(self.guards.external, ExternalMode::Block) {
             for url in urls {
-                // What the page holds itself is asked of no one.
-                if url.starts_with("data:") {
+                let Some(origin) = asked_of(&url) else {
                     continue;
-                }
-                // A socket belongs to the origin of the pages it serves.
-                let of = url.strip_prefix("blob:").unwrap_or(&url);
-                let of = match of.split_once("://") {
-                    Some(("ws", rest)) => format!("http://{rest}"),
-                    Some(("wss", rest)) => format!("https://{rest}"),
-                    _ => of.to_owned(),
                 };
-                let origin = origin_of(&of).unwrap_or_else(|| url.clone());
                 if self.external_allow.contains(&origin) || flood.past("external", Status::Fail) {
                     continue;
                 }
@@ -4951,7 +4942,7 @@ impl Interp<'_, '_> {
         // the page out for the picture: then it is taken where it is now.
         if let Some(target) = target
             && let Ok(target) = self.interp(target)
-            && let Ok(boxes) = self.driver.read_page_box(&target, false)
+            && let Ok(boxes) = self.driver.read_page_box(&target, false, false)
             && let Some(&(x, y, width, height)) = boxes.first()
             && let Shot::Rect(was_x, was_y, was_width, was_height) = shot
             && [
@@ -4982,11 +4973,7 @@ impl Interp<'_, '_> {
                     Ok(resolved) => resolved,
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
-                let boxes = if viewport_space {
-                    self.driver.read_box(&resolved, true)
-                } else {
-                    self.driver.read_page_box(&resolved, true)
-                };
+                let boxes = self.driver.read_page_box(&resolved, true, viewport_space);
                 match boxes {
                     Ok(boxes) => rects.extend(boxes),
                     Err(error) => return self.failed(error, &info, detail, started),
@@ -5111,7 +5098,7 @@ impl Interp<'_, '_> {
             };
             let (x, y, width, height) = match self
                 .driver
-                .read_page_box(&resolved, false)
+                .read_page_box(&resolved, false, false)
                 .map(|boxes| boxes.first().copied())
             {
                 Ok(Some(boxed)) => boxed,
@@ -7295,7 +7282,9 @@ impl Interp<'_, '_> {
                 } else {
                     let lost = match &error {
                         PageError::LocatorZero(_) => true,
-                        PageError::TimedOut(what, _) => what.starts_with("the download"),
+                        PageError::TimedOut(what, _) => {
+                            what.starts_with("the download") || what.contains("nothing matched it")
+                        }
                         _ => false,
                     };
                     let moved = lost.then(|| self.moved_on()).flatten().unwrap_or_default();
@@ -9516,6 +9505,23 @@ pub(crate) fn host_refusals(driver: &mut dyn BrowserDriver) -> Vec<(&'static str
 /// One URL's origin (`scheme://authority`). `None` names no origin the
 /// guard could whitelist, so the external guard counts the URL itself
 /// as a leak — never a silent allowance.
+/// Whom a request asks, for the external guard: the origin of its address,
+/// or the address where it has none. What the page holds itself (`data:`) is
+/// asked of no one, a `blob:` of the origin that made it, and a socket
+/// belongs to the origin of the pages its host serves.
+fn asked_of(url: &str) -> Option<String> {
+    if url.starts_with("data:") {
+        return None;
+    }
+    let of = url.strip_prefix("blob:").unwrap_or(url);
+    let of = match of.split_once("://") {
+        Some(("ws", rest)) => format!("http://{rest}"),
+        Some(("wss", rest)) => format!("https://{rest}"),
+        _ => of.to_owned(),
+    };
+    Some(origin_of(&of).unwrap_or_else(|| url.to_owned()))
+}
+
 pub(crate) fn origin_of(url: &str) -> Option<String> {
     let uri: ureq::http::Uri = url.parse().ok()?;
     let scheme = uri.scheme_str()?;

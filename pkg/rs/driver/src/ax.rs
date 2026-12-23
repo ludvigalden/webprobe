@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::{Locator, Match};
 
 use crate::Error;
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, PageError, picked_of};
 
 /// The labellable role set of the grammar: `label=` answers these
 /// roles only, so a name another role carries never matches.
@@ -326,11 +326,10 @@ impl CdpPage {
     /// Every match of a target: several is normal, zero is the error
     /// the all-matching reads name.
     pub(crate) fn ax_every(&mut self, target: &str) -> Result<(Vec<i64>, u64), PageError> {
-        let (matched, _) = self.ax_backends(target)?;
+        let (matched, count) = self.ax_soft(target)?;
         if matched.is_empty() {
             return Err(PageError::LocatorZero(target.to_owned()));
         }
-        let count = matched.len() as u64;
         Ok((matched, count))
     }
 
@@ -338,9 +337,9 @@ impl CdpPage {
     /// zero is a value (`count`, `list`) and the polls that wait
     /// through it.
     pub(crate) fn ax_soft(&mut self, target: &str) -> Result<(Vec<i64>, u64), PageError> {
-        let (matched, _) = self.ax_backends(target)?;
+        let (matched, ordinal) = self.ax_backends(target)?;
         let count = matched.len() as u64;
-        Ok((matched, count))
+        Ok((picked_of(matched, ordinal), count))
     }
 
     /// The remote object of one matched backend node.

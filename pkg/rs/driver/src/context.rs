@@ -544,6 +544,7 @@ impl CdpPage {
                 one.locale.as_deref(),
                 one.timezone.as_deref(),
                 None,
+                true,
             )?;
         }
         Ok(())
@@ -1261,7 +1262,8 @@ impl CdpPage {
         self.set_inspector_sheet(&rule)
     }
 
-    /// The static and media emulation forms, gated per property.
+    /// The static and media emulation forms, gated per property; `again`
+    /// where a page takes what its context was given.
     #[allow(clippy::too_many_arguments)] // one parameter per emulation property
     pub(crate) fn emulate_impl(
         &mut self,
@@ -1273,6 +1275,7 @@ impl CdpPage {
         locale: Option<&str>,
         timezone: Option<&str>,
         text_zoom: Option<u64>,
+        again: bool,
     ) -> Result<String, PageError> {
         let mut observed = Vec::new();
         if color_scheme.is_some() || reduced_motion.is_some() || media.is_some() {
@@ -1370,7 +1373,13 @@ impl CdpPage {
         if let Some(locale) = locale {
             self.page_mut()?
                 .call_all("Emulation.setLocaleOverride", json!({ "locale": locale }))
-                .map_err(backend)?;
+                .map(|_| ())
+                .or_else(|error| match error {
+                    // A tab a page opened shares its opener's process, which
+                    // has the context's locale already.
+                    Error::Protocol(why) if again && why.contains("already in effect") => Ok(()),
+                    error => Err(backend(error)),
+                })?;
             observed.push(format!("locale={locale}"));
         }
         if let Some(timezone) = timezone {
@@ -1651,6 +1660,14 @@ impl CdpPage {
     /// Begin watching for a download into `dir` on the current page.
     pub(crate) fn arm_download_impl(&mut self, into: std::path::PathBuf) -> Result<(), PageError> {
         self.gate(Capability::Downloads)?;
+        // Chromium drops without a word what a page saves after ten files
+        // within a second.
+        if self.downloads.len() == 10
+            && let Some(first) = self.downloads.pop_front()
+        {
+            std::thread::sleep(Duration::from_millis(1200).saturating_sub(first.elapsed()));
+        }
+        self.downloads.push_back(Instant::now());
         // A file may come by way of a tab the page opens.
         self.watch_popups()?;
         // The browser writes over a file of the same name, so each watch
@@ -1675,6 +1692,7 @@ impl CdpPage {
         });
         let dir = arrivals
             .next()
+            .and_then(std::fs::canonicalize)
             .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", into.display())))?;
         // Asked by the page, chromium tells nothing of a tab's download.
         let asks = light.then_some(session.session_id.as_str());
@@ -2231,6 +2249,8 @@ struct Bound {
     started: Instant,
     /// When something was last on its way.
     last: Instant,
+    /// When the wait was last told of.
+    told: Instant,
 }
 
 impl Bound {
@@ -2245,12 +2265,20 @@ impl Bound {
             firm,
             started,
             last: started,
+            told: started,
         }
     }
 
     fn over(&mut self, on_its_way: bool) -> bool {
         if on_its_way {
             self.last = Instant::now();
+            if !self.firm && self.told.elapsed() >= Duration::from_secs(30) {
+                self.told = Instant::now();
+                eprintln!(
+                    "still waiting for the file a `download` step asked for; its `timeout-ms`, \
+                     `timeout run-ms` or an interrupt ends it"
+                );
+            }
         }
         self.started.elapsed() >= self.timeout && (self.firm || self.last.elapsed() >= Self::GAP)
     }
@@ -2707,6 +2735,39 @@ fn spawn_router(
                     );
                     continue;
                 }
+            }
+            // The question a browser asks another origin first is answered
+            // for the request that a mock then answers.
+            let asks = |name: &str| {
+                let headers = event.params.pointer("/request/headers")?.as_object()?;
+                let mut headers = headers.iter();
+                let of = headers.find(|(key, _)| key.eq_ignore_ascii_case(name));
+                of.and_then(|(_, value)| value.as_str())
+            };
+            if method == "OPTIONS"
+                && let Some(wants) = asks("Access-Control-Request-Method")
+                && rule_for(&rules.lock().unwrap(), url, wants)
+                    .is_some_and(|rule| matches!(rule.action, RouteAction::Fulfill))
+            {
+                let given = [
+                    ("Access-Control-Allow-Origin", asks("Origin").unwrap_or("*")),
+                    ("Access-Control-Allow-Credentials", "true"),
+                    ("Access-Control-Allow-Methods", wants),
+                    (
+                        "Access-Control-Allow-Headers",
+                        asks("Access-Control-Request-Headers").unwrap_or("content-type"),
+                    ),
+                ];
+                let headers: Vec<Json> = given
+                    .iter()
+                    .map(|(name, value)| json!({ "name": name, "value": value }))
+                    .collect();
+                let _ = session.answer(
+                    &event,
+                    "Fetch.fulfillRequest",
+                    json!({ "requestId": id, "responseCode": 204, "responseHeaders": headers }),
+                );
+                continue;
             }
             let matched = rule_for(&rules.lock().unwrap(), url, method).cloned();
             let answer = match &matched {

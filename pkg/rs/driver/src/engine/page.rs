@@ -16,7 +16,7 @@ use crate::engine::wk::Wk;
 use crate::launch::Teardown;
 use crate::page::{
     AxeViolation, BrowserDriver, ContextPolicy, ListField, OWN, Overflow, PageError, Scroll,
-    StabilityJump, TEXT_NORM, frame_expr, locator_parts,
+    StabilityJump, TEXT_NORM, frame_expr, locator_parts, picked_list,
 };
 
 /// The wait poll's slice and the waits' own bound.
@@ -551,10 +551,11 @@ impl BrowserDriver for EnginePage {
 
     fn count(&mut self, locator: &str) -> Result<u64, PageError> {
         self.gate(Capability::Dom)?;
-        let (_, selector, _) = locator_parts(locator)?;
+        let (_, selector, ordinal) = locator_parts(locator)?;
+        let list = format!("{}.querySelectorAll({selector})", self.doc_expr());
         let script = format!(
-            "(function(){{return JSON.stringify({{n:{doc}.querySelectorAll({selector}).length}});}})()",
-            doc = self.doc_expr(),
+            "(function(){{return JSON.stringify({{n:{list}.length}});}})()",
+            list = picked_list(&list, ordinal),
         );
         let read = self.evaluate_json(&script)?;
         Ok(read.get("n").and_then(Json::as_u64).unwrap_or_default())
@@ -683,7 +684,8 @@ impl BrowserDriver for EnginePage {
         if fields.iter().any(|field| field.kind == FieldKind::Style) {
             return Err(PageError::CapabilityRefused(Capability::Layout.spelling()));
         }
-        let (_, selector, _) = locator_parts(locator)?;
+        let (_, selector, ordinal) = locator_parts(locator)?;
+        let list = format!("{}.querySelectorAll({selector})", self.doc_expr());
         // One expression answers every row: each field's extractor as
         // a function of the element, `null` an absent field.
         let mut extractors = Vec::new();
@@ -710,11 +712,11 @@ impl BrowserDriver for EnginePage {
         }
         let bound = limit.unwrap_or(u64::MAX).min(10_000);
         let script = format!(
-            "(function(){{const l={doc}.querySelectorAll({selector});const out=[];\
+            "(function(){{const l={list};const out=[];\
              for(let i=0;i<l.length&&i<{bound};i++){{const e=l[i];const row=[];\
              {rows}\
              out.push(row);}}return JSON.stringify(out);}})()",
-            doc = self.doc_expr(),
+            list = picked_list(&list, ordinal),
             rows = extractors
                 .iter()
                 .map(|extractor| format!("row.push((function(e){{return {extractor};}})(e));"))
@@ -768,6 +770,7 @@ impl BrowserDriver for EnginePage {
         &mut self,
         _target: &str,
         _all: bool,
+        _from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
     }
@@ -1151,11 +1154,11 @@ impl BrowserDriver for EnginePage {
                 }
             } else {
                 // Attached asks the count; detached inverts it.
-                let (_, selector, _) = locator_parts(target)?;
+                let (_, selector, ordinal) = locator_parts(target)?;
+                let list = format!("{}.querySelectorAll({selector})", self.doc_expr());
                 let script = format!(
-                    "(function(){{return \
-                     JSON.stringify({{n:{doc}.querySelectorAll({selector}).length}});}})()",
-                    doc = self.doc_expr(),
+                    "(function(){{return JSON.stringify({{n:{list}.length}});}})()",
+                    list = picked_list(&list, ordinal),
                 );
                 let read = self.evaluate_json(&script)?;
                 let n = read.get("n").and_then(Json::as_u64).unwrap_or_default();

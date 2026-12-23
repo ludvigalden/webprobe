@@ -3,7 +3,7 @@
 //! selectors, role=/label= through the AX tree, text=/focused through
 //! the document's inventory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -166,6 +166,27 @@ pub(crate) const TEXT_NORM: &str = "(function(e){let t='';\
 /// JSON-quoted spelling for scripts, and the ordinal a raw ordinal
 /// carried. Other kinds are outside the floor — the class driver and
 /// the engines' page agree on that refusal.
+/// What a read of every match takes: all of them, or the one that a
+/// trailing `~<n>` names, if there are so many.
+pub(crate) fn picked_of<T>(matched: Vec<T>, ordinal: Option<u64>) -> Vec<T> {
+    match ordinal {
+        None => matched,
+        Some(at) => matched
+            .into_iter()
+            .nth(at as usize - 1)
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// The same of a script's list expression.
+pub(crate) fn picked_list(list: &str, ordinal: Option<u64>) -> String {
+    match ordinal {
+        None => format!("[...{list}]"),
+        Some(at) => format!("[...{list}].slice({},{at})", at - 1),
+    }
+}
+
 pub(crate) fn locator_parts(locator: &str) -> Result<(String, String, Option<u64>), PageError> {
     let kind = locator.split('=').next().unwrap_or_default();
     match parse_locator(locator) {
@@ -569,12 +590,14 @@ pub trait BrowserDriver {
     /// when `all`, else the one match.
     fn read_box(&mut self, target: &str, all: bool)
     -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
-    /// The same boxes in page coordinates: viewport boxes plus the
-    /// scroll offsets, the space a clip captures in.
+    /// The same boxes in page coordinates, the space a clip captures in:
+    /// viewport boxes plus the scroll offsets, and a frame's place added.
+    /// With `from_window`, as they lie in the window.
     fn read_page_box(
         &mut self,
         target: &str,
         all: bool,
+        from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
     /// `overflow-x`: scroll and client extents of the page, or of the
     /// one scroll container `within` names.
@@ -1023,6 +1046,8 @@ pub struct CdpPage {
     doubtful: bool,
     /// Whether a capture past the window took the page's scrollbar.
     pub(crate) beyond: bool,
+    /// When the last few `download` steps began.
+    pub(crate) downloads: VecDeque<Instant>,
     /// Whether the page left a step without an answer, by a script that
     /// may run without end.
     pub(crate) unanswered: bool,
@@ -1167,6 +1192,7 @@ impl CdpPage {
             pointer: (0.0, 0.0),
             doubtful: false,
             beyond: false,
+            downloads: VecDeque::new(),
             unanswered: false,
             watch: Vec::new(),
             console: Vec::new(),
@@ -2479,8 +2505,9 @@ impl CdpPage {
         for field in fields {
             let scope = match &field.of {
                 Some(of) => {
-                    let (_, inner, _) = self.parts(of)?;
-                    format!("e=>M(e,'querySelector',{inner})")
+                    let (_, inner, ordinal) = self.parts(of)?;
+                    let at = ordinal.unwrap_or(1) - 1;
+                    format!("e=>M(e,'querySelectorAll',{inner})[{at}]||null")
                 }
                 None => "e=>e".to_owned(),
             };
@@ -3023,9 +3050,10 @@ impl BrowserDriver for CdpPage {
         if self.is_dom(locator) {
             return self.dom_count(locator);
         }
-        let (selector, _) = self.selector(locator)?;
+        let (selector, ordinal) = self.selector(locator)?;
+        let list = picked_list(&format!("D.querySelectorAll({selector})"), ordinal);
         let script = format!(
-            "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
+            "(function(){{const D={doc};const l={list};\
              return JSON.stringify({{n:l.length}});}})()",
             doc = self.doc_expr(),
         );
@@ -3170,12 +3198,13 @@ impl BrowserDriver for CdpPage {
             }
             return Ok(rows);
         }
-        let (_, root, _) = self.parts(locator)?;
+        let (_, root, ordinal) = self.parts(locator)?;
+        let list = picked_list(&format!("D.querySelectorAll({root})"), ordinal);
         let cells = self.list_cells(fields)?;
         let limit = limit.map_or_else(|| "Infinity".to_owned(), |limit| limit.to_string());
         let script = format!(
             "(function(){{{OWN}const own=globalThis.__webprobeOwn=[];\
-             const D={doc};const l=D.querySelectorAll({root});const out=[];\
+             const D={doc};const l={list};const out=[];\
              const n=Math.min(l.length,{limit});\
              for(let i=0;i<n;i++){{const item=l[i];const row=[];{cells}out.push(row);}}\
              return JSON.stringify(out);}})()",
@@ -3212,8 +3241,9 @@ impl BrowserDriver for CdpPage {
         &mut self,
         target: &str,
         all: bool,
+        from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
-        self.read_page_box(target, all)
+        self.read_page_box(target, all, from_window)
     }
 
     fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError> {
@@ -4007,6 +4037,7 @@ impl BrowserDriver for CdpPage {
             locale,
             timezone,
             text_zoom,
+            false,
         )
     }
 

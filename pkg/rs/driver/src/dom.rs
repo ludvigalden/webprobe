@@ -8,7 +8,7 @@ use webprobe_plan::{Locator, Match};
 
 use crate::Error;
 use crate::ax::{kind_of, name_matches};
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, PageError, picked_of};
 
 /// A parsed `text=` or `focused` target. A `focused within` keeps its
 /// inner locator's own spelling; the recursion resolves it.
@@ -221,9 +221,9 @@ impl CdpPage {
     /// all-matching reads see every match.
     pub(crate) fn dom_soft_objects(&mut self, target: &str) -> Result<Vec<String>, PageError> {
         match self.dom_of(target)? {
-            DomLocator::Text { text, .. } => {
+            DomLocator::Text { text, ordinal } => {
                 let mut objects = Vec::new();
-                for index in self.text_indices(&text)? {
+                for index in picked_of(self.text_indices(&text)?, ordinal) {
                     objects.push(self.picked(index)?);
                 }
                 Ok(objects)
@@ -239,7 +239,9 @@ impl CdpPage {
     /// The count of a dom-kinded target: zero is a value.
     pub(crate) fn dom_count(&mut self, target: &str) -> Result<u64, PageError> {
         match self.dom_of(target)? {
-            DomLocator::Text { text, .. } => Ok(self.text_indices(&text)?.len() as u64),
+            DomLocator::Text { text, ordinal } => {
+                Ok(picked_of(self.text_indices(&text)?, ordinal).len() as u64)
+            }
             DomLocator::Focused => Ok(u64::from(self.object_of(&self.active_expr())?.is_some())),
             DomLocator::FocusedWithin { inner } => Ok(match self.soft_container(&inner, true)? {
                 Some(container) => u64::from(self.contained_active(&container)?.is_some()),
