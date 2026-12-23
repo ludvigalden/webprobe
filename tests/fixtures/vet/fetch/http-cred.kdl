@@ -1,0 +1,19 @@
+// A session-bearing `http` behind a redirect: the document sets a
+// cookie in the context's jar, then fetches a path the stub server
+// answers with a redirect. The path is a param, so one document serves
+// a redirect that stays on the host and one that changes host; the
+// stub's request record says what each hop carried.
+probe "http-cred" {
+    class light
+    param origin "http://127.0.0.1:9"
+    param path "/redir/302/echo"
+    context site {
+        set-cookie "wiki_session" "fixture-fetch-session-copper-beech" url="${origin}/"
+        http GET "${origin}${path}" as=answer {
+            header "Authorization" "Bearer fixture-fetch-credential-copper-lantern"
+            header "X-Custom" "fixture-fetch-custom-copper-meadow"
+        }
+        print "${answer.status} ${answer.url}"
+        expect "${answer.status}" eq 200
+    }
+}

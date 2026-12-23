@@ -293,7 +293,8 @@ impl CdpPage {
         target: &str,
     ) -> Result<(Vec<i64>, Option<u64>), PageError> {
         let parsed = self.ax_target(target)?;
-        let nodes = self.session()?.ax_inventory().map_err(PageError::Backend)?;
+        let nodes =
+            self.reread(|page| page.session()?.ax_inventory().map_err(PageError::Backend))?;
         let matched = backends(&nodes, &parsed)?;
         Ok((matched, parsed.ordinal))
     }

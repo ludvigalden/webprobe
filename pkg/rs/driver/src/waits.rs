@@ -287,7 +287,14 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let mut read = self.state_probe(target)?;
+            let mut read = match self.state_probe(target) {
+                // The page left under the probe: the next one is asked.
+                Err(error) if crate::page::left_behind(&error) && started.elapsed() < timeout => {
+                    std::thread::sleep(POLL);
+                    continue;
+                }
+                read => read?,
+            };
             // A custom element's `disabled` is its page's.
             if read.get("cu").and_then(Json::as_u64) == Some(1)
                 && matches!(state, ElementState::Enabled | ElementState::Disabled)

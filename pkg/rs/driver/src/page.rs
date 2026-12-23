@@ -57,6 +57,9 @@ pub(crate) fn stale_node(error: &Error) -> bool {
             message.contains("ode with given id")
                 || message.contains("NodeNotFound")
                 || message.contains("UnknownNode")
+                // An object of a document that is gone by now.
+                || message.contains("UnwrapFailed")
+                || message.contains("callFunctionOn: Invalid parameters")
         }
         _ => false,
     }
@@ -67,7 +70,7 @@ const REREADS: usize = 5;
 
 /// Whether a navigation took the document away under a script: the script
 /// answers nothing, whatever it did.
-pub(crate) fn left_behind(error: &PageError) -> bool {
+pub fn left_behind(error: &PageError) -> bool {
     let PageError::Backend(error) = error else {
         return false;
     };
@@ -2425,6 +2428,7 @@ pub(crate) fn box_took(
 const CLICKED: &str = "\
      let h=false;for(let p=e;p&&!h;p=P(p,'parentElement'))\
      h=P(p,'ownerDocument').defaultView.getComputedStyle(p).display==='none';\
+     h=h||P(e,'ownerDocument').defaultView.getComputedStyle(e).visibility!=='visible';\
      const b=M(e,'closest','button,input'),o=b&&/^(submit|image)$/.test(b.type)&&b.form;\
      const i=o&&!M(o,'hasAttribute','novalidate')&&!M(b,'hasAttribute','formnovalidate')\
      &&M(o,'querySelector','input:invalid,select:invalid,textarea:invalid');\
@@ -3038,11 +3042,7 @@ impl BrowserDriver for CdpPage {
             {
                 return PageError::PageGone("the page closed itself".into());
             }
-            if any(&[
-                "Execution context was destroyed",
-                "Inspected target navigated or closed",
-                "Cannot find context with specified id",
-            ]) {
+            if left_behind(&error) {
                 return PageError::PageGone(
                     "the page left for another while the step worked on it: wait for what the \
                      last page shows before this step"

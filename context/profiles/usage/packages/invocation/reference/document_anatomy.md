@@ -562,6 +562,8 @@ reading it is an unset reference, and `save-body=#true` refuses it
 (`http-failed`): `fetch` keeps bytes. The step follows at most five
 redirects; `redirect=manual` binds the first answer instead, so a 301
 is told from a 302 and `${r.headers.location}` reads where it points.
+As in a `fetch`, `Authorization` and `Cookie` follow a redirect within the
+site alone, and any other header you declare to the same origin alone.
 `body=` is what the request sends, and a `header` child each header:
 
 ```kdl
@@ -616,11 +618,14 @@ what an earlier one emulates and changes only what it names.
 `response "<pattern>" as=<name> [method=<M>] { <steps> }` binds the first
 matching answer to a request its steps cause: `status`, `url`, `headers`,
 `body` and, where the body parses, `json`. An answer whose body the
-browser could not give (one the page may not read, one it dropped, one cut
+browser could not give (one it dropped, one cut
 off) binds the rest without `body`, and the line says why. So does one
 whose body never ends: on full that is also one no script of the page reads
 (`fetch(…).then(r => r.ok)`), which the step waits out, so give it a short
-`timeout-ms` there. The question a
+`timeout-ms` there. An answer another origin's CORS rules keep from the
+page is told of as no answer, and the step ends `response-unmatched`. A
+block's `timeout-ms` counts its own wait: a `click` inside keeps its own
+time, so give it one too where the page may never answer. The question a
 browser asks another origin before a request (`OPTIONS`) is passed over
 unless `method="OPTIONS"` asks for it. A redirect is an answer too: the
 303 to a sign-in form binds with its `status` and `headers` (`location`),

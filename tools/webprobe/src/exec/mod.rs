@@ -367,7 +367,7 @@ fn send_http(
     any_status: bool,
     routes: Routes<'_>,
 ) -> Result<HttpAnswer, HttpFailure> {
-    let head = open_http(method, url, headers, body, bound, any_status, routes)?;
+    let head = followed(method, url, headers, body, bound, any_status, routes)?;
     let url = head.url.clone();
     let mut raw = Vec::new();
     {
@@ -397,6 +397,75 @@ fn send_http(
         headers: head.headers,
         set_cookies: head.set_cookies,
     })
+}
+
+/// One exchange and the redirects it is sent on by, at most
+/// `bound.redirects` of them, judged hop by hop as a `fetch`'s are:
+/// `Authorization` and `Cookie` follow within the site, any other declared
+/// header to the same origin alone. A 303, and a 301 or 302 to a `POST`,
+/// ask again with `GET` and no body.
+fn followed(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    bound: Bound<'_>,
+    any_status: bool,
+    routes: Routes<'_>,
+) -> Result<HttpHead, HttpFailure> {
+    let until = Instant::now() + bound.left();
+    let most = bound.redirects;
+    let (mut current, mut method, mut body) = (url.to_owned(), method, body);
+    let mut sent = headers.to_vec();
+    for hops in 0.. {
+        let head = open_http(
+            method,
+            &current,
+            &sent,
+            body,
+            Bound {
+                step: until.saturating_duration_since(Instant::now()),
+                run: None,
+                redirects: 0,
+                cancel: bound.cancel,
+            },
+            any_status,
+            routes,
+        )?;
+        let location = head
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+            .map(|(_, value)| value.clone());
+        let status = head.status;
+        let Some(location) =
+            location.filter(|_| most > 0 && matches!(status, 301 | 302 | 303 | 307 | 308))
+        else {
+            return Ok(head);
+        };
+        if hops == most {
+            let why = format!("{method} {url}: redirected more than {most} times");
+            return Err(HttpFailure::Other(why, false));
+        }
+        current = resolve_location(&current, &location).map_err(|why| {
+            let why = format!("{method} {current}: the redirect's Location {location:?} {why}");
+            HttpFailure::Other(why, false)
+        })?;
+        if (status == 303 && method != "HEAD") || (matches!(status, 301 | 302) && method == "POST")
+        {
+            method = "GET";
+            body = None;
+            sent.retain(|(name, _)| !name.to_ascii_lowercase().starts_with("content-"));
+        }
+        let (same_origin, same_site) = hop_relation(url, &current);
+        sent.retain(|(name, _)| {
+            let signs_in = ["authorization", "cookie"]
+                .iter()
+                .any(|held| name.eq_ignore_ascii_case(held));
+            if signs_in { same_site } else { same_origin }
+        });
+    }
+    unreachable!("the loop returns by the last hop")
 }
 
 /// An answer whose head is read and whose body is not: what an `http`
@@ -2838,6 +2907,13 @@ impl Interp<'_, '_> {
                         // An element that is not there yet, or has no
                         // text yet, is what the wait is for.
                         Err(PageError::LocatorZero(_) | PageError::ValueAbsent(_)) => Ok(false),
+                        // The page left under the read: the next is read.
+                        Err(error)
+                            if webprobe_driver::left_behind(&error)
+                                && started.elapsed() < timeout =>
+                        {
+                            Ok(false)
+                        }
                         Err(error) => Err(error),
                     };
                     match held {
@@ -3825,16 +3901,20 @@ impl Interp<'_, '_> {
                 name,
                 value,
                 ..
-            } => match (self.interp(target), self.interp(value)) {
-                (Ok(target), Ok(value)) => self.driver.set_attr(&target, name, &value),
-                (Err(why), _) | (_, Err(why)) => {
+            } => match (self.interp(target), self.interp(name), self.interp(value)) {
+                (Ok(target), Ok(name), Ok(value)) => self.driver.set_attr(&target, &name, &value),
+                (Err(why), _, _) | (_, Err(why), _) | (_, _, Err(why)) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
             },
-            Step::RemoveAttr { target, name, .. } => match self.interp(target) {
-                Ok(target) => self.driver.remove_attr(&target, name),
-                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
-            },
+            Step::RemoveAttr { target, name, .. } => {
+                match (self.interp(target), self.interp(name)) {
+                    (Ok(target), Ok(name)) => self.driver.remove_attr(&target, &name),
+                    (Err(why), _) | (_, Err(why)) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                }
+            }
             _ => return Ok(Flow::Next),
         };
         let attempted = attempted.and_then(|observed| {
@@ -6054,8 +6134,12 @@ impl Interp<'_, '_> {
                     },
                     None => None,
                 };
+                let name = match self.interp(name) {
+                    Ok(name) => name,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
                 self.driver.write_cookie(&webprobe_driver::CookieWrite {
-                    name: name.clone(),
+                    name,
                     value: resolved,
                     url,
                     domain: domain.clone(),
@@ -9130,6 +9214,12 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
             ));
         }
         PageError::PageGone(_) => Code::PageGone,
+        // What the page makes of itself is too large for a picture.
+        PageError::Backend(webprobe_driver::Error::Protocol(why))
+            if why.starts_with("Page.captureScreenshot") =>
+        {
+            Code::ScreenshotFailed
+        }
         PageError::EvalFailed(_) | PageError::PageThrew(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {
             return Some((
@@ -10176,6 +10266,16 @@ fn resolve_location(base: &str, location: &str) -> Result<String, String> {
         .authority()
         .map(|authority| authority.as_str().to_owned());
     let reference = location.split('#').next().unwrap_or_default().trim();
+    // A space or a letter of another alphabet is sent percent-encoded, as
+    // a browser sends it.
+    let reference: String = reference
+        .bytes()
+        .map(|byte| match byte {
+            0x21..=0x7e => char::from(byte).to_string(),
+            byte => format!("%{byte:02X}"),
+        })
+        .collect();
+    let reference = reference.as_str();
     let merged = if let Some(rest) = reference.strip_prefix("//") {
         format!("{}://{rest}", scheme.as_deref().unwrap_or_default())
     } else if reference.starts_with('/') {
@@ -10185,11 +10285,7 @@ fn resolve_location(base: &str, location: &str) -> Result<String, String> {
             authority.as_deref().unwrap_or_default()
         )
     } else if reference.is_empty() || reference.starts_with('?') {
-        let path = base.path();
-        let kept = match path.rfind('/') {
-            Some(at) => &path[..=at],
-            None => "/",
-        };
+        let kept = base.path();
         format!(
             "{}://{}{kept}{reference}",
             scheme.as_deref().unwrap_or_default(),
