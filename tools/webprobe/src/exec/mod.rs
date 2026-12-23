@@ -3196,15 +3196,25 @@ impl Interp<'_, '_> {
                 limit,
                 ..
             } => {
-                let wanted: Vec<webprobe_driver::ListField> = fields
+                let filled =
+                    |text: &Option<String>| text.as_ref().map(|text| self.interp(text)).transpose();
+                let wanted = fields
                     .iter()
-                    .map(|field| webprobe_driver::ListField {
-                        name: field.name.clone(),
-                        kind: field.kind,
-                        of: field.of.clone(),
-                        attr_name: field.attr_name.clone(),
+                    .map(|field| {
+                        Ok(webprobe_driver::ListField {
+                            name: field.name.clone(),
+                            kind: field.kind,
+                            of: filled(&field.of)?,
+                            attr_name: filled(&field.attr_name)?,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, _>>();
+                let wanted = match wanted {
+                    Ok(wanted) => wanted,
+                    Err(why) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                };
                 match self.interp(target) {
                     Ok(target) => self.driver.read_list(&target, &wanted, *limit).map(|rows| {
                         Val::List(rows.into_iter().map(|row| list_row(&wanted, row)).collect())

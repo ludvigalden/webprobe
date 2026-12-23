@@ -231,7 +231,8 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("stdout="))
                 .unwrap_or_default()
-                .replace("%20", " "),
+                .replace("%20", " ")
+                .replace("%25", "%"),
             stdout_lacks: row
                 .options
                 .iter()

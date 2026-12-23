@@ -279,8 +279,8 @@ exec-secret-spellings mode=exec doc=secret-spellings page=secret-spellings.html 
 # The `${name|url}` filter: the encoded term reaches the navigation on
 # both classes, and a secret encoded through it never leaves a byte —
 # literal or encoded — in any output.
-exec-url-filter-light            mode=exec doc=url-filter class=light exit=0 stdout=encoded=a%2Bb%20c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
-exec-url-filter-full             mode=exec doc=url-filter class=full exit=0 stdout=encoded=a%2Bb%20c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
+exec-url-filter-light            mode=exec doc=url-filter class=light exit=0 stdout=encoded=a%2Bb%2520c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
+exec-url-filter-full             mode=exec doc=url-filter class=full exit=0 stdout=encoded=a%2Bb%2520c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
 # The interaction verbs: the form journey and the DOM mutators run on
 # both classes (node-addressed LP.* dispatch on light, trusted input on
 # full); the F-W9 counter-case document declares light while holding
@@ -1486,3 +1486,4 @@ exec-told-taken-back-full mode=exec doc=told-taken-back page=told2.html class=fu
 exec-told-flood-light mode=exec doc=told-flood page=told2.html exit=1 stdout=and%201950%20more
 exec-told-flood-full mode=exec doc=told-flood page=told2.html class=full exit=1 stdout=and%201950%20more
 exec-told-closed-full mode=exec doc=told-closed page=told2.html class=full exit=3 codes=page-gone stdout=the%20page%20closed%20itself
+exec-list-filled-light           mode=exec doc=list-filled exit=0 page=text.html

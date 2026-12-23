@@ -1,0 +1,17 @@
+// A list field's `of=` and attribute name take variables.
+probe "exec-list-filled" {
+    class light
+    base "{{BASE}}"
+    param leaf "css=li"
+    param named "id"
+    page {
+        goto "/"
+        list "css=body" as=rows {
+            field "leaf" text of="${leaf}"
+            field "named" attr "${named}" of="css=ul"
+        }
+        each "${rows}" as=row limit=2 {
+            expect "${row.leaf} ${row.named}" eq "alpha items"
+        }
+    }
+}
