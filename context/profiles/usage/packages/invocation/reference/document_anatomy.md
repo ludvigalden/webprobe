@@ -88,7 +88,10 @@ page itself. No guard hears a shared or a service worker. `page-error`
 trips on what no script caught: an error the page handles itself, a
 `window.onerror` that returns true or a listener that calls
 `preventDefault()` included, is none to the browser. A named page
-the run has left is heard until its context closes.
+the run has left is heard until its context closes. Past 50 of one kind at
+one step, a guard gives the number of the rest in one line; a `console`
+read holds them all. Of a long message the output shows the first 512
+bytes.
 
 `allow-hosts` names the only hosts a page of the run may send a
 request to: a host (`en.wikipedia.org`), a host with one more label
@@ -634,14 +637,22 @@ script that sets `location`. Where the server has not answered within the
 step's bound the action still ends `ok`, says so, and the next step meets
 the wait. Where the page first does something of its
 own, as a `fetch` before it moves on, wait for what the next page shows
-(`wait-url`, `wait-text`). On firefox and webkit always do.
+(`wait-url`, `wait-text`). On firefox and webkit always do. On the light
+class the page left behind can still be read until the next one answers:
+after a click that says `the page it opens has not come`, wait for the
+next page before a read.
+
+A page that closes itself under a step, or goes on to another before the
+step is done, ends the step as `page-gone` (exit 3).
 
 On the light class a `click` also reaches an element that is not shown,
 which no person could click; the step ends `ok` and says so. On the full
 class one that sends a form names the field that keeps the browser from
 sending it (`the browser does not send its form while input[name=email]
 is not valid`). A `goto` the server sends to another address says where it
-`ended at`.
+`ended at`. Where the page covers or replaces the target between the
+press and the release, the element gets no click and the step says that
+too. Firefox and webkit say none of this.
 
 `wait-text <locator> <op> <expected>` and `wait-url <op> <expected>` take
 the operators of `expect`; a wait that runs out names what it saw last:
@@ -662,7 +673,7 @@ viewport 1280 800                                   // width, then height
 screenshot as=page scope=full                       // the whole page; `viewport` is what the window shows
 screenshot as=card target="css=.card" show=path     // one element
 style "css=h1" as=look { props "color" "font-size" }  // then ${look.color}, ${look.font-size}
-upload "css=#file" "a.pdf" "b.pdf"                  // files beside the working directory
+upload "css=#file" "a.pdf" "b.pdf"                  // one or more files
 ```
 
 A `download` block holds the step that starts the file:
@@ -1095,7 +1106,10 @@ defaults to substring, is covered in the testing profile's
 and `label=` do. Inside `in-frame` only `css=`, `testid=` and `text=`
 resolve, and in a list field's `of=` only `css=` and `testid=`; vet refuses
 the others there (`locator-scope`). A frame itself is `css=iframe`:
-`role=iframe` finds none on the full class. The two classes compute an accessible name each in its own way:
+`role=iframe` finds none on the full class. The block stays in the frame
+it entered when another comes to match the locator, and once that frame
+is gone its steps end as `locator-zero`, unless the page put one other in
+its place. The two classes compute an accessible name each in its own way:
 where hidden parts, pictures or line breaks make up a name, `~=` or
 `testid=` holds on both. Which elements have a role differs at the edges
 too: a button marked `role="presentation"` counts as one on full alone, a
