@@ -1550,6 +1550,8 @@ impl CdpPage {
         // how many came from others, the last by name.
         let mut near: Option<String> = None;
         let mut last: Option<(usize, String)> = None;
+        // The request asked for, sent and not answered yet.
+        let mut sent_off: Option<(String, String)> = None;
         // A redirect is told of by the request that follows it.
         let mut hop: Option<(f64, ResponseRecord)> = None;
         let at = |event: &Event| {
@@ -1567,15 +1569,21 @@ impl CdpPage {
                 }
                 let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
                 let asks = "/request/headers/Access-Control-Request-Method";
+                let id = said("/requestId").unwrap_or_default();
                 if said("/type") == Some("Preflight") || said(asks).is_some() {
-                    preflights.extend(said("/requestId").map(str::to_owned));
+                    preflights.insert(id.to_owned());
+                } else if let Some(url) = said("/request/url")
+                    && let Some(how) = said("/request/method")
+                    && method.is_none_or(|method| method == how)
+                    && glob_match(pattern, url)
+                {
+                    sent_off = Some((id.to_owned(), format!("{how} {url}")));
                 }
                 if let Some(answer) = event.params.get("redirectResponse")
                     && hop.is_none()
                     && let Some(url) = answer.get("url").and_then(Json::as_str)
                     && glob_match(pattern, url)
                 {
-                    let id = said("/requestId").unwrap_or_default();
                     let sent = methods.iter().rfind(|(request, _)| request == id);
                     let sent = sent.map(|(_, sent)| sent.clone());
                     if method.is_none() || sent.as_deref() == method {
@@ -1699,6 +1707,16 @@ impl CdpPage {
                 return Ok(hop);
             }
             if started.elapsed() >= timeout {
+                if let Some((id, sent)) = sent_off {
+                    let how = match settled(&watch, &session, &id, &mut ended) {
+                        Some(Err(why)) => format!("got no answer: {why}"),
+                        _ => format!("was not answered within {} ms", timeout.as_millis()),
+                    };
+                    return Err(PageError::ResponseUnmatched(
+                        pattern.to_owned(),
+                        format!("; {sent} was sent and {how}"),
+                    ));
+                }
                 let note = match (near, last) {
                     (Some(other), _) => format!(
                         " with the method {}: a {other} answer did",
@@ -1889,7 +1907,7 @@ impl CdpPage {
             let error = if self.cancel.tripped() {
                 Some(PageError::Cancelled)
             } else if bound.over(on_its_way) {
-                Some(late_download(&answers, bound.timeout))
+                Some(late_download(&answers, on_its_way, bound.timeout))
             } else if on_its_way {
                 None
             } else {
@@ -2065,7 +2083,7 @@ impl CdpPage {
             }
             let on_its_way = coming.read() || name.is_some();
             if bound.over(on_its_way) {
-                return Err(late_download(&answers, bound.timeout));
+                return Err(late_download(&answers, on_its_way, bound.timeout));
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -2148,8 +2166,13 @@ impl CdpPage {
                 return Err(unanswered(status));
             }
             if bound.over(transfers.open() || candidate.is_some()) {
+                let what = if transfers.open() || candidate.is_some() {
+                    BEGUN
+                } else {
+                    NO_FILE
+                };
                 return Err(PageError::TimedOut(
-                    "the download to complete".to_owned(),
+                    what.to_owned(),
                     bound.timeout.as_millis() as u64,
                 ));
             }
@@ -2277,9 +2300,14 @@ fn refused(event: &Event, frame: &str) -> Option<u64> {
     error_status(event).filter(|status| own && *status != 503)
 }
 
+/// What a `download` waited for that no file ever came to.
+const NO_FILE: &str = "a download (no file had begun to come)";
+/// The same, of a file on its way.
+const BEGUN: &str = "the end of the download, which had begun,";
+
 /// No file came in time; a document answered with an error status is
 /// likely why.
-fn late_download(answers: &[Event], timeout: Duration) -> PageError {
+fn late_download(answers: &[Event], begun: bool, timeout: Duration) -> PageError {
     let status = answers
         .iter()
         .rev()
@@ -2289,7 +2317,7 @@ fn late_download(answers: &[Event], timeout: Duration) -> PageError {
         format!(" (a document it asked for was answered HTTP {status})")
     });
     PageError::TimedOut(
-        format!("the download to complete{why}"),
+        format!("{}{why}", if begun { BEGUN } else { NO_FILE }),
         timeout.as_millis() as u64,
     )
 }

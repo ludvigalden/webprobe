@@ -189,6 +189,21 @@ pub fn origin_of(url: &str) -> String {
             Some(port) => format!("{}://{}:{port}", target.scheme, target.host),
             None => format!("{}://{}", target.scheme, target.host),
         },
+        // An address of version 6 stands in brackets: `http://[::1]:9222`.
+        None if let Some((scheme, rest)) = url.trim().split_once("://[")
+            && let Some((host, after)) = rest.split_once(']')
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b":.".contains(&b))
+            && scheme.bytes().all(|b| b.is_ascii_alphabetic()) =>
+        {
+            let port: String = after
+                .chars()
+                .take(6)
+                .take_while(|c| *c == ':' || c.is_ascii_digit())
+                .collect();
+            format!("{}://[{host}]{port}", scheme.to_ascii_lowercase())
+        }
         None => match url.trim().split_once(':') {
             Some((scheme, _))
                 if !scheme.is_empty()

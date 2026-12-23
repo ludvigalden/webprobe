@@ -348,7 +348,7 @@ impl CdpPage {
         // The world's number may be another's by now, the page's own even:
         // the object says whose it is, and stays so.
         let resolve = || {
-            let world = page.world(crate::session::CALL_TIMEOUT)?;
+            let world = page.world(page.patience())?;
             let resolved = page.call(
                 "DOM.resolveNode",
                 json!({ "backendNodeId": backend, "executionContextId": world }),

@@ -126,11 +126,11 @@ impl CdpPage {
     /// The objectId one element expression names, or none when it
     /// answered null — no element there.
     pub(crate) fn object_of(&mut self, expression: &str) -> Result<Option<String>, PageError> {
-        let out = self
-            .session()?
+        let page = self.session()?;
+        let out = page
             .evaluate_in_world(
                 json!({ "expression": expression, "returnByValue": false }),
-                crate::session::CALL_TIMEOUT,
+                page.patience(),
             )
             .map_err(PageError::Backend)?;
         thrown(&out, "the element expression")?;

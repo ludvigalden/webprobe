@@ -851,8 +851,8 @@ pub trait BrowserDriver {
     fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
         (Vec::new(), None)
     }
-    /// The limit the document itself sets the next step, if it does.
-    fn limit_written(&mut self, _written: Option<Duration>) {}
+    /// The time the next step has, and whether the document itself sets it.
+    fn limit_step(&mut self, _bound: Option<Duration>, _written: bool) {}
     /// End a watch whose block ended before it was read: a later step is
     /// not to be judged by it.
     fn disarm(&mut self, _armed: Armed) {}
@@ -1871,7 +1871,7 @@ impl CdpPage {
                     "returnByValue": false,
                     "objectGroup": GROUP,
                 }),
-                CALL_TIMEOUT,
+                page.patience(),
             )?;
             let Some(kept) = kept.pointer("/result/objectId") else {
                 return Ok(Vec::new());
@@ -2099,7 +2099,7 @@ impl CdpPage {
         let out = page
             .evaluate_in_world(
                 json!({ "expression": expression, "returnByValue": false }),
-                CALL_TIMEOUT,
+                page.patience(),
             )
             .map_err(backend)?;
         // The page took the element away since it was counted.
@@ -4203,9 +4203,9 @@ impl BrowserDriver for CdpPage {
         self.keep_files_impl(dir);
     }
 
-    fn limit_written(&mut self, written: Option<Duration>) {
-        self.limited = written.is_some();
-        self.driver.transport().limit(written);
+    fn limit_step(&mut self, bound: Option<Duration>, written: bool) {
+        self.limited = written;
+        self.driver.transport().limit(bound, written);
     }
 
     fn disarm(&mut self, armed: Armed) {

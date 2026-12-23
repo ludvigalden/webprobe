@@ -425,12 +425,14 @@ What webprobe does there:
   that tab from yours.
 - A `goto` takes `http`, `https`, `data:` and `about:blank` addresses
   alone, and none on the debugging port's number, whatever the host:
-  there an address by itself closes or lists tabs. Any other fails
-  `host-refused` (exit 3), whatever variable it came through. A site
+  there an address by itself closes or lists tabs. One of those that is
+  not taken fails `host-refused`, another kind of address (`file:`,
+  `chrome:`) `operand-invalid`, as in any run (exit 3), whatever variable
+  it came through. A site
   that redirects the page to that port, or a script or link that takes
-  it there, is stopped before the request is sent, and the run fails;
-  what the page itself loads from there (an image, a `fetch`, a frame) is
-  stopped with a warning. Where else they lead is not checked.
+  it there, is stopped before the request is sent, and the run fails, as
+  it does for a frame; what else the page loads from there (an image, a
+  `fetch`) is stopped with a warning. Where else they lead is not checked.
 - The lease is taken as for any run, so attached runs queue with the
   others, but the browser runs outside it: nothing measures, limits or
   ends it. The record says so as the `attached-browser` limitation and
@@ -477,7 +479,8 @@ A file is given all the time it takes: a page stays open until the server
 has answered a click on a `download` link, and the run until each file is
 whole. `timeout run-ms`, a session's own limits and an interrupt end the
 wait. A file still coming then is ended, and a `warn` record with
-`download-failed` names the file the run lacks; so does one the browser
+`download-failed` names the file the run lacks, except after an interrupt,
+which ends the run's record; so does one the browser
 holds until the person says whether to keep it. While it waits, the run
 says so on standard error every 30 seconds. A file can stay in the
 person's folder all the same where the run is killed, or ends in one of

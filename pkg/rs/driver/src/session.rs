@@ -157,7 +157,12 @@ impl Session {
     /// One session-scoped command with the default deadline.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
         self.transport
-            .call(method, params, Some(&self.session_id), CALL_TIMEOUT)
+            .call(method, params, Some(&self.session_id), self.patience())
+    }
+
+    /// How long the page may take over one answer.
+    pub(crate) fn patience(&self) -> Duration {
+        self.transport.patience()
     }
 
     /// One session-scoped command with the caller's deadline.
@@ -302,7 +307,7 @@ impl Session {
     /// The same, with what the expression threw where it threw.
     pub(crate) fn outcome(&self, expression: &str) -> Result<Result<Value, String>, Error> {
         let params = json!({ "expression": expression, "returnByValue": true });
-        value_of(&self.evaluate_in_world(params, CALL_TIMEOUT)?)
+        value_of(&self.evaluate_in_world(params, self.patience())?)
     }
 
     /// Evaluate an expression in the page's own world, which the page

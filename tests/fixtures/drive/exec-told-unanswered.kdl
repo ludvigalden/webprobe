@@ -1,0 +1,11 @@
+probe "told-unanswered" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        response "**/pause/*" as=answer timeout-ms=1500 {
+            click "css=#ask"
+        }
+        expect "${answer.status}" eq 200
+    }
+}

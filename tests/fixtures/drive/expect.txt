@@ -1631,3 +1631,8 @@ exec-told-hop-again-full mode=exec doc=told-hop-again page=told16.html class=ful
 # A popup with an address of its own is bound once it is whole.
 exec-told-popup-slow-full mode=exec doc=told-popup-slow page=told16.html class=full hops=1 exit=0
 exec-told-behind-light mode=exec doc=told-behind page=told16.html exit=0 stdout=behind%20an%20open%20modal%20dialog
+exec-told-patient-light mode=exec doc=told-patient page=told17.html exit=0
+exec-told-patient-full mode=exec doc=told-patient page=told17.html class=full exit=0
+exec-told-unanswered-light mode=exec doc=told-unanswered page=told17.html hops=1 exit=3 codes=response-unmatched stdout=was%20sent%20and%20was%20not%20answered
+exec-told-unanswered-full mode=exec doc=told-unanswered page=told17.html class=full hops=1 exit=3 codes=response-unmatched stdout=was%20sent%20and%20was%20not%20answered
+exec-told-address-light mode=exec doc=told-address page=told17.html exit=3 codes=operand-invalid stdout=is%20no%20address%20a%20probe%20opens

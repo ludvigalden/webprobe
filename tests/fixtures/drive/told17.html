@@ -1,0 +1,4 @@
+<!doctype html><title>told17</title>
+<button id="busy" onclick="setTimeout(() => { const t = Date.now(); while (Date.now() - t < 7000); document.getElementById('st').textContent = 'Done' }, 100)">Work</button>
+<button id="ask" onclick="fetch('/pause/20000')">Ask</button>
+<p id="st"></p>

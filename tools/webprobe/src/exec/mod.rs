@@ -2383,11 +2383,12 @@ impl Interp<'_, '_> {
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
         let written = info(step).timeout_ms.or(self.step_timeout_ms);
         // A block's limit is its own wait's, not the steps' in it.
-        let written = written.filter(|_| step.children().is_none());
+        let single = step.children().is_none();
+        let bound = Duration::from_millis(written.unwrap_or(DEFAULT_TIMEOUT_MS));
         self.driver
-            .limit_written(written.map(Duration::from_millis));
+            .limit_step(single.then_some(bound), single && written.is_some());
         let flow = self.one_counted(step);
-        self.driver.limit_written(None);
+        self.driver.limit_step(None, false);
         let flow = flow.map_err(|failure| self.placed(failure, step))?;
         if std::mem::take(&mut self.forced_abort) && matches!(flow, Flow::Next) {
             return Ok(Flow::Abort(Abort::Error));
@@ -2692,8 +2693,8 @@ impl Interp<'_, '_> {
                     asked = Some((KdlValue::String(url.clone()), address));
                     went
                 }
-                Err(why) => {
-                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                Err((code, why)) => {
+                    return self.error_flow(detail, &info, code, why);
                 }
             },
             Step::History {
@@ -4013,7 +4014,7 @@ impl Interp<'_, '_> {
         let mut detail = self.detail(&info);
         let url = match self.resolve_url(url) {
             Ok(url) => url,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let mut sent: Vec<(String, String)> = Vec::new();
         for (name, value) in headers {
@@ -4214,7 +4215,7 @@ impl Interp<'_, '_> {
         let mut detail = self.detail(&info);
         let url = match self.resolve_url(url) {
             Ok(url) => url,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let mut declared: Vec<(String, String)> = Vec::new();
         for (name, value) in headers {
@@ -5899,7 +5900,7 @@ impl Interp<'_, '_> {
         };
         let target = match self.resolve_url(url) {
             Ok(url) => url,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let deadline = external::run_bound(*timeout_ms);
         let report = external::lighthouse(spawner, &target, categories, &browser, deadline)?;
@@ -8094,10 +8095,11 @@ impl Interp<'_, '_> {
 
     /// One navigation URL: resolved against the header's `base`, whose
     /// own references resolve first.
-    fn resolve_url(&self, template: &str) -> Result<String, String> {
-        let resolved = self.interp(template)?;
+    fn resolve_url(&self, template: &str) -> Result<String, (Code, String)> {
+        let unset = |why| (Code::UnsetVariable, why);
+        let resolved = self.interp(template).map_err(unset)?;
         let base = match &self.base {
-            Some(base) => Some(self.interp(base)?),
+            Some(base) => Some(self.interp(base).map_err(unset)?),
             None => None,
         };
         resolve_url(base.as_deref(), &resolved)
@@ -9277,16 +9279,36 @@ fn reference_path(text: &str) -> &str {
 
 /// Resolve one navigation URL against the header's `base`. The
 /// references inside both have already resolved.
-fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
-    let absolute = template.starts_with("http://")
-        || template.starts_with("https://")
-        || template.starts_with("about:")
-        || template.starts_with("data:");
-    if absolute {
+fn resolve_url(base: Option<&str>, template: &str) -> Result<String, (Code, String)> {
+    let begins = |scheme: &str| {
+        let head = template.get(..scheme.len());
+        head.is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+    };
+    if ["http://", "https://", "about:", "data:"]
+        .into_iter()
+        .any(begins)
+    {
         return Ok(template.to_owned());
     }
+    // A whole address of another kind is no path beneath the base.
+    let scheme = template.split_once("://").map(|(scheme, _)| scheme);
+    let named = scheme.is_some_and(|scheme| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    if named
+        || ["javascript:", "view-source:", "blob:", "file:"]
+            .into_iter()
+            .any(begins)
+    {
+        let why = "no address a probe opens: write one of `http`, `https`, `data:` or `about:`";
+        return Err((Code::OperandInvalid, format!("{template:?} is {why}")));
+    }
     let base = base.ok_or_else(|| {
-        format!("{template:?} is relative and no `base` is declared: write the whole address")
+        let why = "is relative and no `base` is declared: write the whole address";
+        (Code::UnsetVariable, format!("{template:?} {why}"))
     })?;
     Ok(format!(
         "{}/{}",

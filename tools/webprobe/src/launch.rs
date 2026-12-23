@@ -122,7 +122,10 @@ pub(crate) fn drive(
 /// A lost connection to an attached browser, said as what it is most
 /// often: the person closed it.
 fn gone(failure: Failure) -> Failure {
-    if failure.code != Some(webprobe_report::Code::BackendCrashed) {
+    // A tab's own process may end while the browser goes on.
+    let whole = failure.code == Some(webprobe_report::Code::BackendCrashed)
+        && !failure.message.contains("the page's own process ended");
+    if !whole {
         return failure;
     }
     Failure {
