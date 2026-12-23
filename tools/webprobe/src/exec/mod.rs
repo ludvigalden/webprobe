@@ -543,6 +543,16 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
+/// What a check over each item of a list saw where there is none: a page
+/// that lost its list must not read as a pass.
+const NO_ITEMS: &str = "an empty list, so nothing to judge";
+
+/// The widest picture made, in pixels: past what a browser draws.
+const WIDEST_SHOT: u64 = 1 << 16;
+
+/// An element's place: left, top, width and height.
+type PageBox = (f64, f64, f64, f64);
+
 /// What a miss on a page that never went anywhere says of it.
 const UNOPENED: &str = "the page has opened no address, so it is blank (a `page` without a name \
                         closes at its block's end)";
@@ -799,10 +809,26 @@ pub(crate) struct SessionScope {
     capture_seq: u64,
     /// The capture files the latest segment's read-back withheld.
     pub(crate) withheld: Vec<String>,
+    /// The last numbers of the shots, audits and bodies, whose files the
+    /// commands write into one directory each.
+    file_seqs: (u64, u64, u64),
+    /// Which shots hold several pixels to a CSS pixel, and how many.
+    shot_scales: BTreeMap<PathBuf, f64>,
+    /// Whether a document went to the blank page on purpose.
+    blank_meant: bool,
     /// The events of a segment that ended without a verdict of its own.
     pub(crate) walked: Vec<Event>,
     /// The step such a segment ended in, by its name and line.
-    pub(crate) stopped: Option<(String, u32)>,
+    pub(crate) stopped: Option<Stopped>,
+}
+
+/// The step a segment ended in: its node, its line, and the document the
+/// line counts in.
+#[derive(Clone)]
+pub(crate) struct Stopped {
+    pub(crate) node: String,
+    pub(crate) line: u32,
+    pub(crate) of: String,
 }
 
 impl SessionScope {
@@ -905,6 +931,7 @@ pub(crate) fn execute(
         unset_params: BTreeMap::new(),
         placed: false,
         stopped: None,
+        blank_meant: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1098,6 +1125,7 @@ pub(crate) fn execute_segment(
         unset_params: BTreeMap::new(),
         placed: false,
         stopped: None,
+        blank_meant: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1142,6 +1170,9 @@ pub(crate) fn execute_segment(
         capture_next: scope.capture_seq,
         resolved: BTreeMap::new(),
     };
+    (interp.shot_seq, interp.audit_seq, interp.body_seq) = scope.file_seqs;
+    interp.shot_scales.clone_from(&scope.shot_scales);
+    interp.blank_meant = scope.blank_meant;
     interp.report.set_purpose(*purpose);
     // The session's browser keeps the solver its first command armed.
     interp.arm_solver(program)?;
@@ -1188,6 +1219,9 @@ pub(crate) fn execute_segment(
     let walked = walked.and_then(|flow| saved.map(|()| flow));
     interp.harvest(scope);
     scope.capture_seq = interp.capture_next;
+    scope.file_seqs = (interp.shot_seq, interp.audit_seq, interp.body_seq);
+    scope.shot_scales = std::mem::take(&mut interp.shot_scales);
+    scope.blank_meant = interp.blank_meant;
     if walked.is_err() {
         // The withheld files are the session's to apply, whichever way
         // the command ended; a read-back that fails is the failure.
@@ -1236,7 +1270,9 @@ struct Interp<'a, 'p> {
     /// Where the last navigation step left its page.
     landed: Option<String>,
     /// The step a session's segment ended in without a verdict.
-    stopped: Option<(String, u32)>,
+    stopped: Option<Stopped>,
+    /// Whether a step went to the blank page on purpose.
+    blank_meant: bool,
     /// The params the caller gave no value and the header no default,
     /// and whether each is secret.
     unset_params: BTreeMap<String, bool>,
@@ -2267,7 +2303,12 @@ impl Interp<'_, '_> {
     /// writes lines of its own around a command, says it itself.
     fn placed(&mut self, mut failure: Failure, step: &Step) -> Failure {
         if self.session.is_some() && self.stopped.is_none() {
-            self.stopped = Some((name_of(step).to_owned(), site_of(step).line));
+            let site = site_of(step);
+            self.stopped = Some(Stopped {
+                node: name_of(step).to_owned(),
+                line: site.line,
+                of: site.path.clone(),
+            });
         }
         if failure.exit == Exit::Infra
             && self.session.is_none()
@@ -2570,6 +2611,7 @@ impl Interp<'_, '_> {
         match attempted {
             Ok(()) => {
                 self.landed = self.driver.page_url().ok();
+                self.blank_meant |= self.landed.as_deref() == Some("about:blank");
                 if let Step::Goto {
                     capture: Some(into),
                     ..
@@ -4650,16 +4692,16 @@ impl Interp<'_, '_> {
         detail.observed = Some(match &seen {
             Some(request) => format!("{} {}", request.method, request.url),
             None if tabs > 0 => format!(
-                "none; {tabs} tab(s) the page opened came to no address, and an attached \
-                 browser does not tell which they went to"
+                "none ({tabs} tab(s) the page opened came to no address, and an attached \
+                 browser does not tell which they went to)"
             ),
             None if frames > 0 => {
-                format!("none; light loads no frame, and the page has {frames}: run it on full")
+                format!("none (light loads no frame, and the page has {frames}: run it on full)")
             }
             // No light page asks for these, so none is no news.
             None if self.class == "light" && unasked_on_light(kind.as_deref()) => {
-                "none; light asks for no image, stylesheet or font and sends no beacon: run it on \
-                 full if one is meant"
+                "none (light asks for no image, stylesheet or font and sends no beacon: run it on \
+                 full if one is meant)"
                     .to_owned()
             }
             None => "none".to_owned(),
@@ -4849,8 +4891,10 @@ impl Interp<'_, '_> {
         if let Err(error) = self.driver.arm_popup() {
             return self.failed(error, &info, detail, started);
         }
+        let opener = self.landed.clone();
         let walked = self.popup_body(name, children, &info, detail, started);
         let closed = self.driver.close_popup();
+        self.landed = opener;
         match (walked, closed) {
             (Ok(flow), Ok(())) => Ok(flow),
             (Ok(_), Err(error)) => Err(backend_failure(error)),
@@ -4944,10 +4988,70 @@ impl Interp<'_, '_> {
     /// `shots/`. A gate or write failure is a persistence failure: the
     /// run never claims a shot it cannot show.
     fn screenshot_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let freeze =
+            matches!(step, Step::Screenshot { animations, .. } if animations == "disabled");
+        if freeze && let Err(error) = self.driver.freeze(true) {
+            let info = info(step);
+            let detail = self.detail(&info);
+            return self.failed(error, &info, detail, Instant::now());
+        }
         let flow = self.take_screenshot(step);
-        // A page that is gone has no layout to give back.
+        // Withdrawn on every way out, so that no failed capture leaves the
+        // page frozen. A page that is gone has nothing to let go, nor a
+        // layout to give back.
+        let released = if freeze {
+            self.driver.freeze(false)
+        } else {
+            Ok(())
+        };
         let _ = self.driver.settle_window();
-        flow
+        match released {
+            Err(error) if flow.is_ok() && step_error(&error).is_none() => {
+                Err(backend_failure(error))
+            }
+            _ => flow,
+        }
+    }
+
+    /// Where what a shot masks stands now, by locator.
+    fn mask_boxes(
+        &mut self,
+        hidden: &[String],
+        viewport_space: bool,
+    ) -> Result<Vec<Vec<PageBox>>, PageError> {
+        hidden
+            .iter()
+            .map(|locator| self.driver.read_page_box(locator, true, viewport_space))
+            .collect()
+    }
+
+    /// Take the picture, and say what in it the masks cover. What has moved
+    /// since it was asked for, once, as the browser laid the page out for
+    /// the picture, or by a script, is not where either look found it: the
+    /// picture is taken again. What never stands still is covered on all
+    /// its way.
+    fn masked_shot(
+        &mut self,
+        shot: &Shot,
+        hidden: &[String],
+        viewport_space: bool,
+    ) -> Result<(Vec<u8>, Vec<PageBox>), PageError> {
+        const LOOKS: usize = 4;
+        let mut seen = vec![self.mask_boxes(hidden, viewport_space).unwrap_or_default()];
+        loop {
+            let captured = self.driver.screenshot(shot)?;
+            if hidden.is_empty() {
+                return Ok((captured, Vec::new()));
+            }
+            let now = self.mask_boxes(hidden, viewport_space)?;
+            if seen.last() == Some(&now) {
+                return Ok((captured, now.into_iter().flatten().collect()));
+            }
+            seen.push(now);
+            if seen.len() > LOOKS {
+                return Ok((captured, ways(&seen)));
+            }
+        }
     }
 
     fn take_screenshot(&mut self, step: &Step) -> Result<Flow, Failure> {
@@ -4956,13 +5060,11 @@ impl Interp<'_, '_> {
             target,
             rect,
             mask,
-            animations,
             ..
         } = step
         else {
             return Ok(Flow::Next);
         };
-        let freeze_animations = animations == "disabled";
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
@@ -4982,12 +5084,6 @@ impl Interp<'_, '_> {
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             }
         }
-        // Where what is masked was before the picture, should it move.
-        let mut before = Vec::new();
-        for locator in &hidden {
-            let boxes = self.driver.read_page_box(locator, true, viewport_space);
-            before.push(boxes.unwrap_or_default());
-        }
         if let Shot::Rect(x, _, width, _) = shot
             && x < 0.0
             && (x + width <= 0.0 || self.driver.runs_left())
@@ -4997,8 +5093,9 @@ impl Interp<'_, '_> {
             return self.error_flow(detail, &info, Code::ScreenshotFailed, why.to_owned());
         }
         let (shot, mut left) = within_page(shot);
-        let mut captured = match self.driver.screenshot(&shot, freeze_animations) {
-            Ok(bytes) => bytes,
+        let taken = self.masked_shot(&shot, &hidden, viewport_space);
+        let (mut captured, mut rects) = match taken {
+            Ok(taken) => taken,
             Err(error) => return self.failed(error, &info, detail, started),
         };
         // An element past the window may have moved as the browser laid
@@ -5017,9 +5114,9 @@ impl Interp<'_, '_> {
             .iter()
             .any(|(now, was)| (now - was).abs() >= 0.5)
             && let (moved, cut) = within_page(Shot::Rect(x, y, width, height))
-            && let Ok(again) = self.driver.screenshot(&moved, freeze_animations)
+            && let Ok(again) = self.masked_shot(&moved, &hidden, viewport_space)
         {
-            captured = again;
+            (captured, rects) = again;
             left = cut;
             origin = Some((x, y));
         }
@@ -5032,39 +5129,14 @@ impl Interp<'_, '_> {
         let scale = self.driver.pixel_ratio();
         image = image.at_scale(scale);
         let missing = (left * scale).round() as u64;
+        if missing + image.width > WIDEST_SHOT {
+            let why = format!("the area is {} pixels wide", missing + image.width);
+            return self.error_flow(detail, &info, Code::ScreenshotFailed, why);
+        }
         if missing > 0 {
             image.pad_left(missing);
         }
         if !mask.is_empty() {
-            let mut rects = Vec::new();
-            for (locator, before) in hidden.iter().zip(before) {
-                let boxes = match self.driver.read_page_box(locator, true, viewport_space) {
-                    Ok(boxes) => boxes,
-                    Err(error) => return self.failed(error, &info, detail, started),
-                };
-                if boxes == before || before.is_empty() {
-                    rects.extend(boxes);
-                    continue;
-                }
-                // It moved: once, as the browser laid the page out for the
-                // picture, or all the time, and then all its way is covered.
-                std::thread::sleep(Duration::from_millis(40));
-                let later = self.driver.read_page_box(locator, true, viewport_space);
-                let later = later.unwrap_or_default();
-                if later == boxes {
-                    rects.extend(boxes);
-                } else if later.len() == boxes.len() && before.len() == boxes.len() {
-                    // The picture may be a frame older than the first look.
-                    let ways = boxes.iter().zip(before).zip(later);
-                    rects.extend(ways.map(|((now, was), then)| {
-                        let (x, y, width, height) = around(&[was, *now, then]);
-                        let (dx, dy) = ((then.0 - now.0).abs(), (then.1 - now.1).abs());
-                        (x - dx, y - dy, width + 2.0 * dx, height + 2.0 * dy)
-                    }));
-                } else {
-                    rects.extend(boxes.into_iter().chain(before).chain(later));
-                }
-            }
             for (x, y, width, height) in rects {
                 let (x, y) = match origin {
                     Some((origin_x, origin_y)) => (x - origin_x, y - origin_y),
@@ -6877,12 +6949,15 @@ impl Interp<'_, '_> {
                 for row in rows {
                     let started = Instant::now();
                     let mut row_info = info.clone();
-                    row_info.label = Some(row.name.clone());
+                    row_info.label = Some(match &info.label {
+                        Some(label) => format!("{label}: {}", row.name),
+                        None => row.name.clone(),
+                    });
                     // The row holds when every item's field satisfies
                     // it; the first violating value is what shows.
                     let judged = (|| -> Result<Option<String>, (Code, String)> {
                         let expected = self.scalar_operand(&row.expected)?;
-                        let mut violating = None;
+                        let mut violating = records.is_empty().then(|| NO_ITEMS.to_owned());
                         for captured in &records {
                             let value = captured.field(&row.name).ok_or_else(|| {
                                 (
@@ -6919,7 +6994,9 @@ impl Interp<'_, '_> {
                             };
                             let mut detail = detail;
                             detail.observed = violating.map(|value| self.shown(&[actual], value));
-                            if let Ok(expected) = self.scalar(&row.expected) {
+                            if !records.is_empty()
+                                && let Ok(expected) = self.scalar(&row.expected)
+                            {
                                 detail.expected = Some(Expected::new(
                                     op_spelling(row.op),
                                     self.shown(&[&row.expected], expected.render()),
@@ -6960,6 +7037,10 @@ impl Interp<'_, '_> {
                         hollow(&rows, "expect-ordered")
                             .and(items.map_err(|why| (Code::OperandInvalid, why)))
                             .map(|items| {
+                                if items.is_empty() {
+                                    detail.observed = Some(NO_ITEMS.to_owned());
+                                    return false;
+                                }
                                 let broken = disorder(&items, *asc, *strict);
                                 if let Some(at) = broken {
                                     detail.observed = Some(format!(
@@ -7388,7 +7469,9 @@ impl Interp<'_, '_> {
         let url = self.driver.page_url().ok()?;
         let moved = match &self.landed {
             Some(landed) => other_document(landed, &url),
-            None if url == "about:blank" => return Some(format!("; {UNOPENED}")),
+            None if url == "about:blank" && !self.blank_meant => {
+                return Some(format!("; {UNOPENED}"));
+            }
             None => !url.starts_with("about:"),
         };
         let since = self.landed.as_ref().map_or("", |_| " by now");
@@ -7406,8 +7489,13 @@ impl Interp<'_, '_> {
     /// of the page the document means.
     fn unopened(&mut self) -> bool {
         self.landed.is_none()
+            && !self.blank_meant
             && self.driver.page_url().is_ok_and(|url| url == "about:blank")
             && matches!(self.driver.count("css=body *"), Ok(0))
+            && !self
+                .driver
+                .read_element("css=body", ElementKind::Text)
+                .is_ok_and(|text| !text.is_empty())
     }
 
     /// A secret under the floor, refused before it binds. An
@@ -9277,6 +9365,33 @@ fn within_page(shot: Shot) -> (Shot, f64) {
     }
 }
 
+/// The ways of elements that each look found elsewhere: around every place
+/// each stood at, and as far again as it moved, since the picture may be
+/// older or newer than a look. Where their number changed, every place.
+fn ways(seen: &[Vec<Vec<PageBox>>]) -> Vec<PageBox> {
+    let looks: Vec<Vec<PageBox>> = seen.iter().map(|look| look.concat()).collect();
+    let Some(last) = looks.last() else {
+        return Vec::new();
+    };
+    if looks.iter().any(|look| look.len() != last.len()) {
+        return looks.concat();
+    }
+    (0..last.len())
+        .map(|at| {
+            let places: Vec<PageBox> = looks.iter().map(|look| look[at]).collect();
+            let (x, y, width, height) = around(&places);
+            let far = |of: fn(&PageBox) -> f64| {
+                let steps = places
+                    .windows(2)
+                    .map(|two| (of(&two[1]) - of(&two[0])).abs());
+                steps.fold(0.0, f64::max)
+            };
+            let (dx, dy) = (far(|b| b.0), far(|b| b.1));
+            (x - dx, y - dy, width + 2.0 * dx, height + 2.0 * dy)
+        })
+        .collect()
+}
+
 /// The smallest box around several.
 fn around(boxes: &[(f64, f64, f64, f64)]) -> (f64, f64, f64, f64) {
     let least =
@@ -9528,19 +9643,17 @@ fn unmatched<'a>(of: &'a [String], other: &[String]) -> Vec<&'a String> {
 }
 
 /// Where the items first break their order, numeric when every item is a
-/// number: the index of the pair's first.
+/// number, else by their text: the index of the pair's first.
 fn disorder(items: &[String], asc: bool, strict: bool) -> Option<usize> {
     enum Key<'a> {
         Num(f64, &'a str),
         Text(&'a str),
     }
-    let keys: Vec<Key> = items
+    let numbers: Option<Vec<Key>> = items
         .iter()
-        .map(|item| match number_of(item) {
-            Some(number) => Key::Num(number, item),
-            None => Key::Text(item),
-        })
+        .map(|item| Some(Key::Num(number_of(item)?, item)))
         .collect();
+    let keys = numbers.unwrap_or_else(|| items.iter().map(|item| Key::Text(item)).collect());
     keys.windows(2)
         .position(|pair| !match (&pair[0], &pair[1]) {
             (Key::Num(left, left_text), Key::Num(right, right_text)) => {

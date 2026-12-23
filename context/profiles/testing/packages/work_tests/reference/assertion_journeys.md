@@ -51,7 +51,7 @@ about arranging it into a test.
    per `is` row. Its operand can be one record (a named `cookies`
    read, a single `style` read, an `http` answer's
    `${req.headers}`) or a list of records, where every record must
-   hold each row. `expect-focused` asserts the active element,
+   hold each row; an empty list fails. `expect-focused` asserts the active element,
    `expect-ordered` and `expect-same-set` compare lists. All are
    checks; a plain capture never is.
 7. **Collect, do not bail.** Inside a page, every check runs and

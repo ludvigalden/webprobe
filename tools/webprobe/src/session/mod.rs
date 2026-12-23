@@ -743,6 +743,7 @@ fn run_session(
         command_headers: Vec::new(),
         command_reset: false,
         wrap_lines: 0,
+        segment: String::new(),
         hosts: None,
         is_run: false,
         deadline_ms: None,

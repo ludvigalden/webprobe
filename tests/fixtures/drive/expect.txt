@@ -1594,3 +1594,10 @@ exec-told-stored-key-light mode=exec doc=told-stored-key page=told.html exit=3 s
 # it ended in.
 session-deadline-steps-light mode=session doc=deadline-steps exit=3 codes=command-timeout statuses=error stdout="observed":"Exec%20fixture"
 session-deadline-steps-full mode=session doc=deadline-steps class=full exit=3 codes=command-timeout statuses=error stdout=in%20`wait`%20at%20line%204
+exec-told-frozen-full mode=exec doc=told-frozen page=told12.html class=full exit=0
+exec-told-no-items-light mode=exec doc=told-no-items page=told.html exit=1 stdout=each%20has%20a%20name:%20name%20::%20an%20empty%20list
+exec-told-order-light mode=exec doc=told-order page=told.html exit=1 stdout=9%20before%20120.5
+exec-told-wide-full mode=exec doc=told-wide page=told12.html class=full exit=3 codes=screenshot-failed
+# A shot an earlier command took is read in CSS pixels all the same, and
+# a later one does not take its file.
+session-dense-shot-full mode=session doc=dense-shot class=full exit=0 statuses=pass,pass

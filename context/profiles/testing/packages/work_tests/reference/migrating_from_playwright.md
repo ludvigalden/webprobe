@@ -11,6 +11,11 @@ at the first lookup that relied on the loose default. That is
 deliberate: the migration makes every implicit substring an explicit
 choice.
 
+Nor does a step wait. Playwright's `click` and `fill` wait for their
+element; webprobe's end `locator-zero` at once when it is not there yet,
+whatever `timeout-ms` says. Where the page draws the element after its
+load, put `wait <locator> visible` before the step.
+
 ## The mapping
 
 | Playwright                                                | webprobe                         | Note                                   |

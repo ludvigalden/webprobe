@@ -198,6 +198,8 @@ pub(super) struct Runner<'a> {
     /// The lines the wrapper adds before the segment's first, which a
     /// step's `line` counts and a host's segment does not.
     pub(super) wrap_lines: u32,
+    /// The name the running command's own document goes by.
+    pub(super) segment: String,
     pub(super) is_run: bool,
     /// The command in hand's own `deadline_ms`, when it set one.
     pub(super) deadline_ms: Option<u64>,
@@ -869,6 +871,7 @@ impl Runner<'_> {
         // session's root, shown as its persisted name, so its imports
         // resolve there and no read copy is written.
         let shown = format!("session/{name}");
+        self.segment.clone_from(&shown);
         let reading = crate::document::read_text(&wrapper, &shown, &self.root);
         let reading = match reading {
             Ok(reading) => reading,
@@ -1304,10 +1307,16 @@ impl Runner<'_> {
                     self.tell(id, event, !cancelled);
                 }
                 let mut message = failure.message.clone();
-                if let Some((node, line)) = self.scope.stopped.take() {
-                    message = format!("{message}, in `{node}`");
-                    if let Some(line) = line.checked_sub(self.wrap_lines).filter(|line| *line > 0) {
-                        message = format!("{message} at line {line}");
+                if let Some(at) = self.scope.stopped.take() {
+                    // The lines put around the host's are none of its own.
+                    let line = at.line.checked_sub(self.wrap_lines);
+                    if at.of != self.segment {
+                        message = format!(
+                            "{message}, in `{}` at line {} of {}",
+                            at.node, at.line, at.of
+                        );
+                    } else if let Some(line) = line.filter(|line| *line > 0) {
+                        message = format!("{message}, in `{}` at line {line}", at.node);
                     }
                 }
                 let mut extra = json!({

@@ -57,8 +57,9 @@ expect "${jumps.count}" eq 0 label="nothing jumped but the caption box"
 - **Design-token colours.** Compare the computed `color` or
   `background-color` against the exact string the browser reports,
   such as `"rgb(31, 95, 153)"`.
-- **Sizes.** Lengths are compared as numbers with the unit stripped.
-  Use `approx` with `tol=` where sub-pixel rounding is expected:
+- **Sizes.** `box` binds bare numbers, in CSS pixels; `style` binds what the
+  browser says, unit and all, so compare that text (`expect
+  "${s.font-size}" eq "16px"`). Use `approx` with `tol=` where sub-pixel rounding is expected:
   ```kdl
   box "role=button[name=\"Save\"]" as=b
   expect "${b.height}" approx 44 tol=0.5 label="save button height"

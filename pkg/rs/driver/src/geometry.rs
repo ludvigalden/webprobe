@@ -289,26 +289,21 @@ impl CdpPage {
     /// are page coordinates; the caller masks and gates the bytes.
     /// With `freeze_animations`, the freeze rule rides the driver
     /// sheet for the capture and withdraws after it.
-    pub(crate) fn screenshot(
-        &mut self,
-        shot: &Shot,
-        freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError> {
+    pub(crate) fn screenshot(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
         self.gate(Capability::Paint)?;
-        if freeze_animations {
-            self.gate(Capability::Animations)?;
-            let mut text = self.zoom_rule();
+        self.capture(shot)
+    }
+
+    /// Hold the page's animations and transitions at their non-animated
+    /// state, or let them go again.
+    pub(crate) fn freeze(&mut self, hold: bool) -> Result<(), PageError> {
+        self.gate(Capability::Paint)?;
+        self.gate(Capability::Animations)?;
+        let mut text = self.zoom_rule();
+        if hold {
             text.push_str(Self::FREEZE_RULE);
-            self.set_inspector_sheet(&text)?;
         }
-        let captured = self.capture(shot);
-        if freeze_animations {
-            // Withdraw the freeze on every way out, so a failed capture
-            // never leaves the page frozen; the withdrawal's own error,
-            // if one comes, is the louder one.
-            self.set_inspector_sheet(&self.zoom_rule())?;
-        }
-        captured
+        self.set_inspector_sheet(&text)
     }
 
     /// Whether an area in page coordinates lies whole in the window.

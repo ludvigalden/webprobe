@@ -635,15 +635,14 @@ pub trait BrowserDriver {
         tags: &[String],
         timeout: Duration,
     ) -> Result<Vec<AxeViolation>, PageError>;
-    /// `screenshot`: the PNG bytes of exactly one scope. With
-    /// `freeze_animations`, CSS animations and transitions hold their
-    /// non-animated state for the capture and are released after it,
-    /// on the channel `emulate text-zoom` rides.
-    fn screenshot(
-        &mut self,
-        shot: &crate::geometry::Shot,
-        freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError>;
+    /// `screenshot`: the PNG bytes of exactly one scope.
+    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError>;
+
+    /// Hold the page's CSS animations and transitions at their
+    /// non-animated state, or let them go again: a picture and the places
+    /// read for it are of one state then. On the channel `emulate
+    /// text-zoom` rides.
+    fn freeze(&mut self, hold: bool) -> Result<(), PageError>;
     /// Once a `screenshot` and what is read for it are done: the page as
     /// it was laid out before.
     fn settle_window(&mut self) -> Result<(), PageError> {
@@ -3361,12 +3360,12 @@ impl BrowserDriver for CdpPage {
         self.run_axe(bundle, scope, tags, timeout)
     }
 
-    fn screenshot(
-        &mut self,
-        shot: &crate::geometry::Shot,
-        freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError> {
-        self.screenshot(shot, freeze_animations)
+    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError> {
+        self.screenshot(shot)
+    }
+
+    fn freeze(&mut self, hold: bool) -> Result<(), PageError> {
+        self.freeze(hold)
     }
 
     fn settle_window(&mut self) -> Result<(), PageError> {
@@ -3813,9 +3812,9 @@ impl BrowserDriver for CdpPage {
                 files.len()
             )));
         }
-        if is("w") && !self.light() && !files.iter().any(|path| path.is_dir()) {
+        if is("w") && !self.light() {
             return Err(PageError::NoEffect(format!(
-                "{target} asks for a folder, and a file leaves it empty"
+                "{target} asks for a folder, and an `upload` gives files, which leave it empty"
             )));
         }
         // Read last: a read of the page's tree puts new ids on its nodes.

@@ -122,13 +122,14 @@ holds:
 ```kdl
 repeat 5 {
     click "role=button[name=\"Submit\"]"
-    wait "role=status" visible
+    wait-text "role=status" ne "" timeout-ms=10000
     text "role=status" as=status
     until "${status}" contains "Saved"
 }
 ```
 
-Bound every pass with a condition wait rather than a duration wait,
+An empty element counts as visible, so what the pass waits for is the
+element's text. Bound every pass with a condition wait rather than a duration wait,
 so a slow answer is waited for and a missing one exhausts the count as
 `bound-exhausted` rather than passing. Unlike `retry-until`, a read in
 a `repeat` body that misses its target is an execution error, not a

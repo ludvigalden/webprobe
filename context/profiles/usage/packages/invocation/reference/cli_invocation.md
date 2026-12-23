@@ -408,6 +408,9 @@ What webprobe does there:
 - With several profiles open, the pages open in the one whose window was
   used last as the run began. Go over to another's while it runs, and the
   next page is not opened there: the run ends (exit 4).
+- A person who has zoomed the browser on a site has zoomed the run's page
+  there too, and a `target=` or `rect` shot then shows the wrong place: take
+  `scope=viewport`.
 - The browser's extensions work on a page outside a named `context` too:
   what they add to it is read with it, and their errors and requests count
   for the guards. So does the zoom the person set for a site: at 200 %, a

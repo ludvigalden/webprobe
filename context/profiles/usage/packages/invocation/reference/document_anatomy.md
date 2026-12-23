@@ -473,6 +473,11 @@ A popup no block wraps is closed as soon as it is seen and recorded as a
 | Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                                    |
 | Opaque script | `eval`, `init-script`                                                                                                                                                                       |
 
+No step but a wait waits for its element: a `click`, `fill` or read whose
+locator matches nothing at that moment is `locator-zero` at once, whatever
+its `timeout-ms`. On a page that draws itself after its load, put `wait
+<locator> visible` before it.
+
 Wait states are `visible`, `hidden`, `attached`, `detached`, `enabled`,
 `disabled`, `focused`, `not-focused` and `stable`. Every wait is bound
 by a condition except `wait-at-least`, which needs a reason, is capped
@@ -533,6 +538,9 @@ window, which is narrow on full: the managed chromium opens at about
 780 × 437 CSS pixels, below the width where many sites switch to their
 mobile layout. A desktop journey that does not set its width tests the
 mobile layout without saying so. Write a `viewport` step, such as
+`init-script "<js>" reason="…"` (or `file=`) is a context's, not a page's:
+it runs in every page of the context before the page's own scripts.
+
 `viewport 1280 800`, before the first `goto` of every page whose layout
 matters, or drive the widths from a `matrix` (see the testing
 profile's `viewport_matrices.md`).
@@ -545,7 +553,17 @@ failing `http-failed`. A body that is not UTF-8 binds no `body`, so
 reading it is an unset reference, and `save-body=#true` refuses it
 (`http-failed`): `fetch` keeps bytes. The step follows at most five
 redirects; `redirect=manual` binds the first answer instead, so a 301
-is told from a 302 and `${r.headers.location}` reads where it points. A body that parses as JSON is also
+is told from a 302 and `${r.headers.location}` reads where it points.
+`body=` is what the request sends, and a `header` child each header:
+
+```kdl
+http POST "/api/orders" as=made body=#"{"sku": "a1", "count": 2}"# {
+    header "Content-Type" "application/json"
+}
+expect "${made.status}" eq 201
+```
+
+A body that parses as JSON is also
 bound as `json`, so its fields read as `${account.json.user.name}` or
 `${account.json.roles[0]}`; a non-JSON body leaves `json` unbound, and a
 field read of it is an error. `save-body=#true` writes the body to the
@@ -911,7 +929,8 @@ scalar or a list; equality follows `eq`'s scalar semantics). A record
 equals no value, so a list of them (`list` with fields) is refused there
 too: judge one field in an `each`, or read the values alone with `html …
 all=#true`. Anything
-else over a list-typed operand, including `in`, is refused — at `vet`
+else over a list-typed operand is refused, and `in` everywhere (write
+`matches "^(a|b)$"`) — at `vet`
 when the document shows it statically, otherwise at run time — by the
 code `list-compare-mode`. The same holds for a record: a scalar operator
 over a bare record reference is refused, so compare one of its fields
@@ -1033,9 +1052,11 @@ To compare one list with another, use the list checks rather than
 `expect`: `expect-same-set "${a}" "${b}"` holds when both lists carry
 the same items in any order, counting repeats, and `expect-ordered
 "${rows}" asc|desc [key=<field>] [strict=#true]` holds when the list is
-sorted, by the code points of its text (so `Banana` comes before `apple`
-and `Åke` after `Zeb`, whatever a language makes of them), by one record field when `key=` names it (`strict=#true` also
-refuses two equal neighbours). Neither is a list
+sorted: as numbers when every item is one, else all by the code points of
+their text (so `Banana` comes before `apple`, `Åke` after `Zeb` and `10`
+before `9`, whatever a language makes of them), by one record field when `key=` names it (`strict=#true` also
+refuses two equal neighbours). An empty list fails, as it does under
+`expect-fields`: there is nothing to judge. Neither is a list
 mode of `expect`, and there is no list `ne` or list `contains`: write
 the negative as its own check, for example `expect "${extra.count}"
 eq 0` over a list read of the items that must not be there.

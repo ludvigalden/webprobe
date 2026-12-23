@@ -203,8 +203,8 @@ impl<'l> Subprocess<'l> {
             .map_err(|why| format!("the provider `{name}` broke the protocol: {why}"))?;
         if hello.provider != name {
             return Err(format!(
-                "the provider `{name}` announced itself as {:?}",
-                hello.provider
+                "the provider `{name}` announced itself under another name{}",
+                wrote(&log_path)
             ));
         }
         running.ops = hello.ops;

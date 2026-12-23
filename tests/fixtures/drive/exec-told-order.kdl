@@ -1,0 +1,14 @@
+// Numbers are ordered as numbers, and a list with one text among them by
+// the text of all.
+probe "told-order" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        eval reason="two lists" "['9', '120.5', '1200']" as=sums
+        eval reason="two lists" "['1001', '1002', 'A17']" as=codes
+        expect-ordered "${sums}" asc
+        expect-ordered "${codes}" asc
+        expect-ordered "${sums}" desc
+    }
+}

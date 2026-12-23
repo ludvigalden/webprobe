@@ -305,9 +305,10 @@ fn tail(bytes: &[u8]) -> String {
     if cut == 0 {
         return text.to_owned();
     }
-    text[cut..]
-        .split_once(char::is_whitespace)
-        .map_or_else(String::new, |(_, whole)| whole.to_owned())
+    text[cut..].split_once(char::is_whitespace).map_or_else(
+        || format!("(a word of {} bytes, left out)", text.len()),
+        |(_, whole)| whole.to_owned(),
+    )
 }
 
 /// Resolve the pinned axe-core bundle text through the toolchain. The

@@ -1,0 +1,15 @@
+// What a shot holds still is masked, and pictured, where it is held.
+probe "told-frozen" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        viewport 700 300
+        goto "/"
+        screenshot as=shot scope=viewport animations=disabled { mask "css=#slides"; }
+        pixels "${shot}" sample at="50,250" as=covered
+        expect "${covered}" eq "rgb(0, 0, 0)"
+        screenshot as=one target="css=#slides" animations=disabled
+        pixels "${one}" sample at="30,30" as=pictured
+        expect "${pictured}" eq "rgb(255, 0, 0)"
+    }
+}

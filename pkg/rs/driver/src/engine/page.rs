@@ -819,11 +819,11 @@ impl BrowserDriver for EnginePage {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
     }
 
-    fn screenshot(
-        &mut self,
-        _shot: &crate::geometry::Shot,
-        _freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError> {
+    fn screenshot(&mut self, _shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Paint.spelling()))
+    }
+
+    fn freeze(&mut self, _hold: bool) -> Result<(), PageError> {
         Err(PageError::CapabilityRefused(Capability::Paint.spelling()))
     }
 

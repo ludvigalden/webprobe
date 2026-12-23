@@ -25,9 +25,11 @@ only while the page stands at its top: a click may have scrolled it. For one
 element use `target=`, which is right wherever the page stands.
 
 - **Mask what changes.** A `mask <locator>…` child covers volatile
-  regions (timestamps, avatars) in the image. What a script moves without
-  end is covered where it was before the picture and after it, and all
-  between; hold a CSS animation with `animations=disabled`. In a frame the
+  regions (timestamps, avatars) in the image. What moves
+  as the picture is taken is pictured again, and what a script moves without
+  end is covered where it was each time, and all between; one that jumps
+  away and back within a picture can still show, so stop such a script, or
+  `hide` the element. Hold a CSS animation with `animations=disabled`. In a frame the
   page has rotated, neither a mask nor `target=` finds its place.
 - **Freeze what animates.** `animations=disabled` holds CSS animations
   and transitions at their non-animated state for the capture and
@@ -60,7 +62,8 @@ element use `target=`, which is right wherever the page stands.
 shot: `sample` reads a colour, `contrast` computes a WCAG contrast ratio,
 `dominant` finds the most common colour, and `luminance` reads the WCAG
 relative luminance (0 black to 1 white). `at=` is the sampled point as
-`x,y` in CSS pixels, whatever `dpr` the shot was taken at; `fg=` and `bg=` (for `contrast`) are colours spelled
+`x,y` in CSS pixels, whatever `dpr` the shot was taken at (an image of
+another run is read by its own pixels); `fg=` and `bg=` (for `contrast`) are colours spelled
 `#rgb`, `#rrggbb` or `rgb(r, g, b)`. Assert on the result with `expect` —
 `sample` answers `rgb(r, g, b)`, `contrast` the ratio, `luminance` a
 number with four decimals.

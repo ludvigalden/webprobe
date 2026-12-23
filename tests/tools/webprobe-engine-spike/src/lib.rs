@@ -247,7 +247,7 @@ fn leg_refusals(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
             Err(webprobe_driver::PageError::CapabilityRefused(name)) => Ok(name),
             other => Err(format!("the style read answered {other:?}")),
         },
-        match page.screenshot(&webprobe_driver::Shot::Viewport, false) {
+        match page.screenshot(&webprobe_driver::Shot::Viewport) {
             Err(webprobe_driver::PageError::CapabilityRefused(name)) => Ok(name),
             other => Err(format!("the screenshot answered {other:?}")),
         },
