@@ -268,6 +268,15 @@ impl Step {
     pub(crate) fn observed_shown(&self) -> Option<std::borrow::Cow<'_, str>> {
         let observed = self.detail.observed.as_deref()?;
         Some(match self.check.filter(|_| self.status != Status::Error) {
+            Some(Check::Expect)
+                if self
+                    .detail
+                    .expected
+                    .as_ref()
+                    .is_some_and(|expected| expected.op == "ends-with") =>
+            {
+                crate::record::operand_tail(observed)
+            }
             Some(
                 Check::Expect
                 | Check::ExpectFieldsRow

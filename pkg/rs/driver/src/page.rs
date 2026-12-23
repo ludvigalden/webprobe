@@ -306,8 +306,11 @@ pub enum PageError {
     CookieUnmatched(String, usize),
     #[error("the browser refused to store the cookie {0:?}")]
     CookieWriteFailed(String),
-    #[error("no response matched {0:?}")]
-    ResponseUnmatched(String),
+    #[error("no response matched {0:?}{1}")]
+    ResponseUnmatched(String, String),
+    /// An `in-frame` locator that matched an element of another kind.
+    #[error("the element {0:?} matched is no frame")]
+    NotAFrame(String),
     #[error("the download failed: {0}")]
     DownloadFailed(String),
     #[error("the main document's response body is unavailable: {0}")]
@@ -598,6 +601,11 @@ pub trait BrowserDriver {
         shot: &crate::geometry::Shot,
         freeze_animations: bool,
     ) -> Result<Vec<u8>, PageError>;
+    /// Once a `screenshot` and what is read for it are done: the page as
+    /// it was laid out before.
+    fn settle_window(&mut self) -> Result<(), PageError> {
+        Ok(())
+    }
     /// `eval`: run one script, answer its JSON text, within the bound.
     fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError>;
     /// `init-script`: install on every page the context opens from here
@@ -999,6 +1007,8 @@ pub struct CdpPage {
     pub(crate) pointer: (f64, f64),
     /// Whether the last action did what a person could not have.
     doubtful: bool,
+    /// Whether a capture past the window took the page's scrollbar.
+    pub(crate) beyond: bool,
     /// Whether the page left a step without an answer, by a script that
     /// may run without end.
     pub(crate) unanswered: bool,
@@ -1141,6 +1151,7 @@ impl CdpPage {
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             doubtful: false,
+            beyond: false,
             unanswered: false,
             watch: Vec::new(),
             console: Vec::new(),
@@ -2114,9 +2125,8 @@ impl CdpPage {
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&!own(h))g.wpDown.lost=h.nodeType===1?name(h):'the page';};\
              const down={off:()=>{w.removeEventListener('mousedown',heard,true);\
-             w.removeEventListener('click',came,true);w.removeEventListener('invalid',held,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
+             w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
              Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
-             const held=v=>{if(v.isTrusted)g.wpDown.held=1;};w.addEventListener('invalid',held,true);\
              w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
              const h=at(hit(e));\
              if(!h||own(h))return JSON.stringify({done:1});\
@@ -2136,14 +2146,11 @@ impl CdpPage {
     /// What got the click just dispatched, where the target moved from
     /// under it after [`Self::over`] had looked: a clause as there. A page
     /// the click has left says nothing.
-    ///
-    /// And whether the browser held a form back, which it tells the field
-    /// that is not valid.
-    fn missed(&mut self, target: &str, button: Button) -> (String, bool) {
+    fn missed(&mut self, target: &str, button: Button) -> String {
         let read = self.session().and_then(|page| {
             page.evaluate_in_world(
                 json!({
-                    "expression": "(d=>{if(d)d.off();return d?(d.held?'v':' ')+(d.got||(d.lost?'!'+d.lost:'')):'';})(Object.hasOwn(globalThis,'wpDown')&&globalThis.wpDown)",
+                    "expression": "(d=>{if(d)d.off();return d?d.got||(d.lost?'!'+d.lost:''):'';})(Object.hasOwn(globalThis,'wpDown')&&globalThis.wpDown)",
                     "returnByValue": true,
                 }),
                 OPENING_ROUND,
@@ -2155,27 +2162,40 @@ impl CdpPage {
             .as_ref()
             .and_then(|out| out.pointer("/result/value")?.as_str())
             .unwrap_or_default();
-        let held = told.starts_with('v');
-        let said = told
-            .get(1..)
-            .and_then(|name| {
-                Some(match name.strip_prefix('!') {
-                    // Another button's click has other names.
-                    Some(_) if button != Button::Left => return None,
-                    Some("nothing") => format!(
-                        "; the page took {target} away as it was pressed, and no click on it was seen"
-                    ),
-                    // The press was the target's, and the page changed
-                    // before the release.
-                    Some(lost) => format!(
-                        "; the page covered or replaced {target} as it was pressed: {lost} got the click"
-                    ),
-                    None if name.is_empty() => return None,
-                    None => format!("; {target} moved as it was clicked: {name} got the click"),
-                })
-            })
-            .unwrap_or_default();
-        (said, held)
+        match told.strip_prefix('!') {
+            // Another button's click has other names.
+            Some(_) if button != Button::Left => String::new(),
+            Some("nothing") => format!(
+                "; the page took {target} away as it was pressed, and no click on it was seen"
+            ),
+            // The press was the target's, and the page changed before the
+            // release.
+            Some(lost) => format!(
+                "; the page covered or replaced {target} as it was pressed: {lost} got the click"
+            ),
+            None if told.is_empty() => String::new(),
+            None => format!("; {target} moved as it was clicked: {told} got the click"),
+        }
+    }
+
+    /// That the browser kept a form back for a field that is not valid,
+    /// which it tells that field and a person, where the click of `read`
+    /// was to send one.
+    fn held_form(&mut self, read: &Json) -> Option<String> {
+        let field = read.get("f").and_then(Json::as_str)?;
+        let told = self
+            .session()
+            .ok()?
+            .evaluate_in_world(
+                json!({
+                    "expression": "Object.hasOwn(globalThis,'wpHeld')&&globalThis.wpHeld()",
+                    "returnByValue": true,
+                }),
+                OPENING_ROUND,
+            )
+            .ok()?;
+        (told.pointer("/result/value").and_then(Json::as_bool) == Some(true))
+            .then(|| format!("; the browser does not send its form while {field} is not valid"))
     }
 
     /// Where a pointer meets the one element a locator matches (its
@@ -2338,6 +2358,10 @@ const CLICKED: &str = "\
      const b=M(e,'closest','button,input'),o=b&&/^(submit|image)$/.test(b.type)&&b.form;\
      const i=o&&!M(o,'hasAttribute','novalidate')&&!M(b,'hasAttribute','formnovalidate')\
      &&M(o,'querySelector','input:invalid,select:invalid,textarea:invalid');\
+     if(i){const w=P(e,'ownerDocument').defaultView;let held=false;\
+     const told=v=>{if(v.isTrusted)held=true;};w.addEventListener('invalid',told,true);\
+     Object.defineProperty(globalThis,'wpHeld',{configurable:true,\
+     value:()=>{w.removeEventListener('invalid',told,true);return held;}});}\
      return JSON.stringify({d:!!M(e,'closest',':disabled'),h:h,\
      f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
 
@@ -2475,7 +2499,7 @@ fn no_frame(target: &str, read: &Json) -> PageError {
     if read.get("w").and_then(Json::as_bool) == Some(true) {
         return PageError::FrameElsewhere(target.to_owned());
     }
-    PageError::LocatorZero(format!("{target} as a frame"))
+    PageError::NotAFrame(target.to_owned())
 }
 
 /// The per-item cell extractors of a list read, as one script
@@ -3253,6 +3277,10 @@ impl BrowserDriver for CdpPage {
         self.screenshot(shot, freeze_animations)
     }
 
+    fn settle_window(&mut self) -> Result<(), PageError> {
+        self.settle_window()
+    }
+
     fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError> {
         self.eval_script(script, timeout)
     }
@@ -3288,6 +3316,7 @@ impl BrowserDriver for CdpPage {
         };
         if light {
             let said = self.click_node(target)?;
+            off.push_str(&self.held_form(&read).unwrap_or_default());
             self.doubtful = !off.is_empty();
             Ok(format!("{said}{off}"))
         } else {
@@ -3295,13 +3324,8 @@ impl BrowserDriver for CdpPage {
             let (x, y) = self.center(target)?;
             let mut over = self.over(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
-            let (missed, held) = self.missed(target, button);
-            // The browser keeps such a form back and tells only a person why.
-            if held && let Some(field) = read.get("f").and_then(Json::as_str) {
-                off.push_str(&format!(
-                    "; the browser does not send its form while {field} is not valid"
-                ));
-            }
+            let missed = self.missed(target, button);
+            off.push_str(&self.held_form(&read).unwrap_or_default());
             if over.is_empty() {
                 over = missed;
             }

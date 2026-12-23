@@ -676,6 +676,63 @@ impl NetWatch {
     }
 }
 
+/// What a page gave one console call, as a console shows it: the values
+/// in order, those a format string asks for in their places. An object is
+/// its kind alone.
+fn console_words(args: &[Json]) -> String {
+    let word = |arg: &Json| -> String {
+        let held = |key: &str| arg.get(key).filter(|held| !held.is_null());
+        match (
+            held("value"),
+            held("unserializableValue"),
+            held("description"),
+        ) {
+            (Some(Json::String(text)), ..) => text.clone(),
+            (Some(Json::Object(_) | Json::Array(_)), _, Some(Json::String(kind))) => kind.clone(),
+            (Some(value), ..) => value.to_string(),
+            (_, Some(Json::String(text)), _) | (.., Some(Json::String(text))) => text.clone(),
+            _ if arg.get("subtype").and_then(Json::as_str) == Some("null") => "null".to_owned(),
+            _ => arg
+                .get("type")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    };
+    let mut rest = args.iter();
+    let mut words = Vec::new();
+    if let Some(first) = rest.next() {
+        let format = word(first);
+        let formats = args.len() > 1 && first.get("value").is_some_and(Json::is_string);
+        let mut filled = String::new();
+        let mut signs = format.chars().peekable();
+        while let Some(sign) = signs.next() {
+            match signs.peek() {
+                Some('%') if formats && sign == '%' => {
+                    signs.next();
+                    filled.push('%');
+                }
+                Some(kind) if formats && sign == '%' && "sdifoOc".contains(*kind) => {
+                    let styled = *kind == 'c';
+                    match rest.next() {
+                        Some(arg) => {
+                            signs.next();
+                            if !styled {
+                                filled.push_str(&word(arg));
+                            }
+                        }
+                        None => filled.push('%'),
+                    }
+                }
+                _ => filled.push(sign),
+            }
+        }
+        words.push(filled);
+    }
+    words.extend(rest.map(word));
+    words.join(" ")
+}
+
 /// One protocol event as a console line, or none. The schema's four
 /// levels cover what the protocol reports; its extra kinds map onto
 /// the nearest one.
@@ -695,16 +752,7 @@ fn console_line(event: &Event) -> Option<(String, String)> {
                 .params
                 .get("args")
                 .and_then(Json::as_array)
-                .map(|args| {
-                    args.iter()
-                        .map(|arg| {
-                            arg.get("value")
-                                .map(text_of)
-                                .unwrap_or_else(|| text_of(arg.get("description").unwrap_or(arg)))
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
+                .map(|args| console_words(args))
                 .unwrap_or_default();
             Some((level, text))
         }
@@ -749,14 +797,7 @@ fn guard_event(event: &Event) -> Option<GuardEvent> {
                 .params
                 .get("args")
                 .and_then(Json::as_array)
-                .map(|args| {
-                    args.iter()
-                        .filter_map(|arg| {
-                            arg.get("value").and_then(Json::as_str).map(str::to_owned)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
+                .map(|args| console_words(args))
                 .filter(|joined| !joined.is_empty())
                 .unwrap_or_else(|| "a console error".to_owned());
             Some(GuardEvent::ConsoleError { message })

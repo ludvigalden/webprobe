@@ -1089,7 +1089,7 @@ impl BrowserDriver for EnginePage {
             "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
         )?;
         if read.get("v").and_then(Json::as_bool) != Some(true) {
-            return Err(PageError::LocatorZero(format!("{target} as a frame")));
+            return Err(PageError::NotAFrame(target.to_owned()));
         }
         let (_, selector, ordinal) = locator_parts(target)?;
         let entered = frame_expr(&self.doc_expr(), target, &selector, ordinal)?;

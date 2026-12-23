@@ -1420,11 +1420,18 @@ impl CdpPage {
         timeout: Duration,
     ) -> Result<ResponseRecord, PageError> {
         let Some(watch) = self.responses.take() else {
-            return Err(PageError::ResponseUnmatched(pattern.to_owned()));
+            return Err(PageError::ResponseUnmatched(
+                pattern.to_owned(),
+                String::new(),
+            ));
         };
         let session = self.page_mut()?.clone();
         let mut methods: Vec<(String, String)> = Vec::new();
         let mut ended: Vec<(String, Result<(), String>)> = Vec::new();
+        // What came close: the method of an answer from the address, and
+        // how many came from others, the last by name.
+        let mut near: Option<String> = None;
+        let mut last: Option<(usize, String)> = None;
         let started = Instant::now();
         loop {
             if self.cancel.tripped() {
@@ -1459,6 +1466,8 @@ impl CdpPage {
                     .and_then(Json::as_str)
                     .unwrap_or_default();
                 if !glob_match(pattern, url) {
+                    let came = last.map_or(0, |(came, _)| came);
+                    last = Some((came + 1, url.to_owned()));
                     continue;
                 }
                 let id = event
@@ -1466,13 +1475,12 @@ impl CdpPage {
                     .get("requestId")
                     .and_then(Json::as_str)
                     .unwrap_or_default();
-                if let Some(method) = method
-                    && methods
-                        .iter()
-                        .find(|(request, _)| request.as_str() == id)
-                        .map(|(_, written)| written.as_str())
-                        != Some(method)
-                {
+                let written = methods
+                    .iter()
+                    .find(|(request, _)| request.as_str() == id)
+                    .map(|(_, written)| written.as_str());
+                if method.is_some() && written != method {
+                    near = written.map(str::to_owned).or(near);
                     continue;
                 }
                 let status = event
@@ -1556,7 +1564,16 @@ impl CdpPage {
                 });
             }
             if started.elapsed() >= timeout {
-                return Err(PageError::ResponseUnmatched(pattern.to_owned()));
+                let note = match (near, last) {
+                    (Some(other), _) => format!(
+                        " with the method {}: a {other} answer did",
+                        method.unwrap_or_default()
+                    ),
+                    (None, Some((1, url))) => format!("; the one that came was {url}"),
+                    (None, Some((came, url))) => format!("; {came} came, the last {url}"),
+                    (None, None) => String::new(),
+                };
+                return Err(PageError::ResponseUnmatched(pattern.to_owned(), note));
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -3248,7 +3265,7 @@ fn viewport_on(
     Ok(())
 }
 
-fn viewport_param(width: u64, height: u64, dpr: Option<&str>) -> Json {
+pub(crate) fn viewport_param(width: u64, height: u64, dpr: Option<&str>) -> Json {
     let scale = dpr
         .and_then(|spelled| spelled.parse::<f64>().ok())
         .unwrap_or(1.0);

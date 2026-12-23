@@ -305,6 +305,58 @@ impl CdpPage {
         captured
     }
 
+    /// Whether an area in page coordinates lies whole in the window.
+    fn in_window(&mut self, x: f64, y: f64, width: f64, height: f64) -> bool {
+        let script = "JSON.stringify([window.scrollX,window.scrollY,\
+                      document.documentElement.clientWidth,window.innerHeight])";
+        let read = self.evaluate_json(script).unwrap_or_default();
+        let at = |index: usize| read.get(index).and_then(Json::as_f64);
+        let (Some(left), Some(top), Some(wide), Some(high)) = (at(0), at(1), at(2), at(3)) else {
+            return false;
+        };
+        x >= left && y >= top && x + width <= left + wide && y + height <= top + high
+    }
+
+    /// Give the page back the scrollbar a capture past its window took:
+    /// the browser leaves it off until the window's size changes.
+    pub(crate) fn settle_window(&mut self) -> Result<(), PageError> {
+        if !std::mem::take(&mut self.beyond) {
+            return Ok(());
+        }
+        let viewport = self.context().and_then(|context| context.viewport.clone());
+        let session = self.session()?;
+        let set = |width: u64, height: u64, dpr: Option<&str>| {
+            session
+                .call(
+                    "Emulation.setDeviceMetricsOverride",
+                    crate::context::viewport_param(width, height, dpr),
+                )
+                .map_err(backend)
+        };
+        match viewport {
+            Some((width, height, dpr)) => {
+                set(width + 1, height, dpr.as_deref())?;
+                set(width, height, dpr.as_deref())?;
+            }
+            None => {
+                let read = session
+                    .call("Page.getLayoutMetrics", json!({}))
+                    .map_err(backend)?;
+                let size = |key: &str| {
+                    let at = format!("/cssLayoutViewport/{key}");
+                    read.pointer(&at).and_then(Json::as_u64)
+                };
+                if let (Some(width), Some(height)) = (size("clientWidth"), size("clientHeight")) {
+                    set(width + 1, height, None)?;
+                    session
+                        .call("Emulation.clearDeviceMetricsOverride", json!({}))
+                        .map_err(backend)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The bare capture: the PNG bytes of exactly one scope.
     fn capture(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
         let mut params = json!({ "format": "png" });
@@ -321,7 +373,12 @@ impl CdpPage {
                 }
                 params["clip"] =
                     json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1.0 });
-                params["captureBeyondViewport"] = json!(true);
+                // Past the window the browser lays the page out without
+                // its scrollbar, and what is centred moves; within it, it
+                // shows the page as it stands.
+                if !self.in_window(*x, *y, *width, *height) {
+                    params["captureBeyondViewport"] = json!(true);
+                }
             }
         }
         // In a person's browser the page is a tab behind theirs. Awake as
@@ -329,6 +386,7 @@ impl CdpPage {
         // the capture waits for a frame that never comes; one it casts, it
         // draws.
         let behind = self.driver.owned().is_some();
+        self.beyond |= params.get("captureBeyondViewport").is_some();
         let session = self.session()?;
         if behind {
             let small = json!({ "format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16 });

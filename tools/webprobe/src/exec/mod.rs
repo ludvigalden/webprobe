@@ -880,6 +880,7 @@ pub(crate) fn execute(
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
         pieces: BTreeSet::new(),
+        landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
         appends: BTreeMap::new(),
@@ -1070,6 +1071,7 @@ pub(crate) fn execute_segment(
         scopes: vec![seeded],
         secret_names,
         pieces: BTreeSet::new(),
+        landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
         appends: BTreeMap::new(),
@@ -1204,6 +1206,8 @@ struct Interp<'a, 'p> {
     /// a step shows of one is withheld. A piece is no form of its own:
     /// `admin` out of a secret record is an ordinary word elsewhere.
     pieces: BTreeSet<String>,
+    /// Where the last navigation step left its page.
+    landed: Option<String>,
     /// The params the caller gave no value and the header no default,
     /// and whether each is secret.
     unset_params: BTreeMap<String, bool>,
@@ -2527,6 +2531,7 @@ impl Interp<'_, '_> {
         crate::solver::log(self.driver.take_solver_log(), &self.vault);
         match attempted {
             Ok(()) => {
+                self.landed = self.driver.page_url().ok();
                 if let Step::Goto {
                     capture: Some(into),
                     ..
@@ -4422,7 +4427,7 @@ impl Interp<'_, '_> {
             }
             // No matching response within the bound is the verb's own
             // miss; a body that never finished loading is not.
-            Err(error @ PageError::ResponseUnmatched(_)) => {
+            Err(error @ PageError::ResponseUnmatched(..)) => {
                 self.failed(error, &info, detail, started)
             }
             Err(error) => self.failed(error, &strict, detail, started),
@@ -4847,6 +4852,13 @@ impl Interp<'_, '_> {
     /// `shots/`. A gate or write failure is a persistence failure: the
     /// run never claims a shot it cannot show.
     fn screenshot_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let flow = self.take_screenshot(step);
+        // A page that is gone has no layout to give back.
+        let _ = self.driver.settle_window();
+        flow
+    }
+
+    fn take_screenshot(&mut self, step: &Step) -> Result<Flow, Failure> {
         let Step::Screenshot {
             scope,
             target,
@@ -4870,10 +4882,33 @@ impl Interp<'_, '_> {
                 ResolvedShot::Shot(shot, origin, viewport_space) => (shot, origin, viewport_space),
                 ResolvedShot::Done(flow) => return Ok(flow),
             };
-        let captured = match self.driver.screenshot(&shot, freeze_animations) {
+        let mut origin = origin;
+        let mut captured = match self.driver.screenshot(&shot, freeze_animations) {
             Ok(bytes) => bytes,
             Err(error) => return self.failed(error, &info, detail, started),
         };
+        // An element past the window may have moved as the browser laid
+        // the page out for the picture: then it is taken where it is now.
+        if let Some(target) = target
+            && let Ok(target) = self.interp(target)
+            && let Ok(boxes) = self.driver.read_page_box(&target, false)
+            && let Some(&(x, y, width, height)) = boxes.first()
+            && let Shot::Rect(was_x, was_y, was_width, was_height) = shot
+            && [
+                (x, was_x),
+                (y, was_y),
+                (width, was_width),
+                (height, was_height),
+            ]
+            .iter()
+            .any(|(now, was)| (now - was).abs() >= 0.5)
+            && let Ok(again) = self
+                .driver
+                .screenshot(&Shot::Rect(x, y, width, height), freeze_animations)
+        {
+            captured = again;
+            origin = Some((x, y));
+        }
         let mut image = webprobe_ext::pixels::decode_png(&captured).map_err(|_| {
             Failure::coded(
                 Code::PersistenceFailed,
@@ -6240,6 +6275,15 @@ impl Interp<'_, '_> {
             }
         };
         let total = rows.len();
+        if total == 0 {
+            let mut detail = self.detail(&info);
+            detail.observed = Some("the list is empty: nothing in the block ran".to_owned());
+            self.record(
+                Record::new(Status::Ok, None)
+                    .with_detail(detail)
+                    .reporting(),
+            );
+        }
         let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
         let mut taken = total;
         if total > limit {
@@ -7186,10 +7230,34 @@ impl Interp<'_, '_> {
                     // and fails on its own checks.
                     Ok(self.optional_miss(detail, code, message, started))
                 } else {
-                    self.error_flow(detail, info, code, message)
+                    let lost = match &error {
+                        PageError::LocatorZero(_) => true,
+                        PageError::TimedOut(what, _) => what.starts_with("the download"),
+                        _ => false,
+                    };
+                    let moved = lost.then(|| self.moved_on()).flatten().unwrap_or_default();
+                    self.error_flow(detail, info, code, format!("{message}{moved}"))
                 }
             }
         }
+    }
+
+    /// Where the page is, when it is no longer where the last navigation
+    /// step left it: a click may have opened a sign-in or an error page,
+    /// and a locator that matches nothing there is not itself at fault.
+    fn moved_on(&mut self) -> Option<String> {
+        let url = self.driver.page_url().ok()?;
+        let moved = match &self.landed {
+            Some(landed) => other_document(landed, &url),
+            None => !url.starts_with("about:"),
+        };
+        let shown = self.shown(&[], url);
+        moved.then(|| {
+            format!(
+                "; the page is at {} by now",
+                webprobe_report::operand_head(&shown)
+            )
+        })
     }
 
     /// A secret under the floor, refused before it binds. An
@@ -7598,6 +7666,8 @@ impl Interp<'_, '_> {
             } else {
                 None
             };
+            // The part of the path that did resolve.
+            let name = format!("{name}{}", &path[..path.len() - rest.len()]);
             if let Some((field, next)) = named {
                 value = match value {
                     Val::Namespace(fields) => {
@@ -7639,9 +7709,15 @@ impl Interp<'_, '_> {
                     .parse()
                     .map_err(|_| Miss::from(format!("`${{{name}}}` indexes with a non-number")))?;
                 value = match value {
-                    Val::List(rows) => rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
-                        Miss::absent(format!("`${{{name}}}` holds fewer than {} rows", at + 1))
-                    })?,
+                    Val::List(rows) => {
+                        let holds = rows.len();
+                        rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
+                            Miss::absent(format!(
+                                "`${{{name}}}` holds {holds} of a kind, so `[{at}]` names none \
+                                 (the first is `[0]`)"
+                            ))
+                        })?
+                    }
                     _ => {
                         return Err(format!(
                             "`${{{name}}}` is not a list, so `[{at}]` names nothing"
@@ -8661,7 +8737,9 @@ impl Flood {
 fn step_error(error: &PageError) -> Option<(Code, String)> {
     let message = error.to_string();
     let code = match error {
-        PageError::LocatorZero(_) | PageError::FrameElsewhere(_) => Code::LocatorZero,
+        PageError::LocatorZero(_) | PageError::NotAFrame(_) | PageError::FrameElsewhere(_) => {
+            Code::LocatorZero
+        }
         PageError::LocatorAmbiguous(_, _) => Code::LocatorAmbiguous,
         PageError::LocatorOrdinalRange(_, _, _) => Code::LocatorOrdinalRange,
         PageError::LocatorAxScope(_, _) => Code::LocatorAxScope,
@@ -8722,7 +8800,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::CookieWriteFailed(_) => Code::CookieWriteFailed,
         PageError::ProcessOptionsFrozen(_) => Code::ProcessOptionsFrozen,
         PageError::ContextOptionsDiffer(_) => Code::ContextOptionsDiffer,
-        PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
+        PageError::ResponseUnmatched(..) => Code::ResponseUnmatched,
         PageError::DownloadFailed(_) => Code::DownloadFailed,
         PageError::SourceUnavailable(_) => Code::SourceUnavailable,
         PageError::LocatorUnparseable(locator) => {
@@ -8758,7 +8836,9 @@ fn backend_failure(error: PageError) -> Failure {
                 {
                     Some("the tab the run worked in is gone: something else closed it")
                 }
-                webprobe_driver::Error::CallDeadline(_) => Some("the browser itself hangs"),
+                webprobe_driver::Error::CallDeadline(_) => Some(
+                    "the browser itself hangs, or a script of the page that never ends holds it",
+                ),
                 webprobe_driver::Error::Protocol(why)
                     if [
                         "ode with given id",
@@ -8842,8 +8922,9 @@ fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
     if absolute {
         return Ok(template.to_owned());
     }
-    let base =
-        base.ok_or_else(|| format!("{template:?} is relative and the header declares no `base`"))?;
+    let base = base.ok_or_else(|| {
+        format!("{template:?} is relative and no `base` is declared: write the whole address")
+    })?;
     Ok(format!(
         "{}/{}",
         base.trim_end_matches('/'),
