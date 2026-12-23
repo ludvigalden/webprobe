@@ -350,6 +350,29 @@ impl Secrets {
     }
 
     fn push_forms(&mut self, name: &str, value: &str) {
+        self.push_spellings(name, value);
+        for text in respelled(value) {
+            self.push_spellings(name, &text);
+        }
+        self.forms
+            .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
+        // A marker whose name holds a form is never written (the redaction
+        // refuses it), so it is no marker to skip.
+        let mut names: Vec<&str> = self.forms.iter().map(|form| form.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        self.markers = std::iter::once(SCRUBBED.to_owned())
+            .chain(
+                names
+                    .into_iter()
+                    .map(|name| format!("«secret:{name}»"))
+                    .filter(|marker| !self.forms.iter().any(|form| marker.contains(&form.text))),
+            )
+            .collect();
+    }
+
+    /// `value` as it is and in each encoding known.
+    fn push_spellings(&mut self, name: &str, value: &str) {
         // A message that quotes a value escapes it.
         let quoted = format!("{value:?}");
         let escaped = quoted[1..quoted.len() - 1].to_owned();
@@ -368,7 +391,6 @@ impl Secrets {
             self.values
                 .sort_by_key(|known| std::cmp::Reverse(known.letters.len()));
         }
-        texts.extend(respelled(value));
         for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
@@ -378,21 +400,6 @@ impl Secrets {
                 self.generation += 1;
             }
         }
-        self.forms
-            .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
-        // A marker whose name holds a form is never written (the redaction
-        // refuses it), so it is no marker to skip.
-        let mut names: Vec<&str> = self.forms.iter().map(|form| form.name.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        self.markers = std::iter::once(SCRUBBED.to_owned())
-            .chain(
-                names
-                    .into_iter()
-                    .map(|name| format!("«secret:{name}»"))
-                    .filter(|marker| !self.forms.iter().any(|form| marker.contains(&form.text))),
-            )
-            .collect();
     }
 
     /// The byte length a bound secret can take, however it is spelled;
