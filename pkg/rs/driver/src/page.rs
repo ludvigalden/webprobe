@@ -1997,71 +1997,30 @@ impl CdpPage {
                 });
         }
         self.single(target)?;
-        let (_, quoted, _) = self.parts(target)?;
-        // The frame path resolves a remote object instead of walking
-        // the DOM tree, so both are prepared before the session borrow.
-        let framed = !self.frames.is_empty();
-        let expression = framed.then(|| self.element_expr(target)).transpose()?;
+        let expression = self.element_expr(target)?;
         let page = self.session()?;
-        if !framed {
-            page.call("DOM.enable", json!({})).map_err(backend)?;
-            // The document root and the query over it can straddle a
-            // navigation commit; the re-fetch answers from the new
-            // document where the old root's id no longer does.
-            let mut attempt = 0;
-            loop {
-                let document = page
-                    .call("DOM.getDocument", json!({ "depth": 0 }))
-                    .map_err(backend)?;
-                let root = document
-                    .pointer("/root/nodeId")
-                    .and_then(Json::as_i64)
-                    .ok_or_else(|| {
-                        PageError::Backend(Error::Protocol(
-                            "DOM.getDocument named no root node".into(),
-                        ))
-                    })?;
-                match page.call(
-                    "DOM.querySelector",
-                    json!({ "nodeId": root, "selector": quoted.trim_matches('"') }),
-                ) {
-                    Ok(found) => {
-                        return found
-                            .get("nodeId")
-                            .and_then(Json::as_i64)
-                            .filter(|id| *id != 0)
-                            .ok_or_else(|| PageError::LocatorZero(target.to_owned()));
-                    }
-                    Err(error) if attempt == 0 && stale_node(&error) => {
-                        attempt += 1;
-                        std::thread::sleep(STALE_RETRY);
-                    }
-                    Err(other) => return Err(backend(other)),
-                }
-            }
-        } else {
-            let out = page
-                .evaluate_in_world(
-                    json!({ "expression": expression, "returnByValue": false }),
-                    CALL_TIMEOUT,
-                )
-                .map_err(backend)?;
-            let object = out
-                .pointer("/result/objectId")
-                .and_then(Json::as_str)
-                .ok_or_else(|| {
-                    PageError::Backend(Error::Protocol(
-                        "the frame element resolved to no object".into(),
-                    ))
-                })?;
-            let node = page
-                .call("DOM.requestNode", json!({ "objectId": object }))
-                .map_err(backend)?;
-            node.get("nodeId")
-                .and_then(Json::as_i64)
-                .filter(|id| *id != 0)
-                .ok_or_else(|| PageError::LocatorZero(target.to_owned()))
-        }
+        let out = page
+            .evaluate_in_world(
+                json!({ "expression": expression, "returnByValue": false }),
+                CALL_TIMEOUT,
+            )
+            .map_err(backend)?;
+        // The page took the element away since it was counted.
+        let object = out
+            .pointer("/result/objectId")
+            .and_then(Json::as_str)
+            .ok_or_else(|| PageError::LocatorZero(target.to_owned()))?;
+        // A node has an id only once its document was asked for.
+        page.call("DOM.enable", json!({})).map_err(backend)?;
+        page.call("DOM.getDocument", json!({ "depth": 0 }))
+            .map_err(backend)?;
+        let node = page
+            .call("DOM.requestNode", json!({ "objectId": object }))
+            .map_err(backend)?;
+        node.get("nodeId")
+            .and_then(Json::as_i64)
+            .filter(|id| *id != 0)
+            .ok_or_else(|| PageError::LocatorZero(target.to_owned()))
     }
 
     /// The JS expression naming one element, for scripts that must
@@ -3708,20 +3667,24 @@ impl BrowserDriver for CdpPage {
 
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let node = self.node_id(target)?;
-        if files.len() > 1 {
-            let read = self.act_eval(
-                target,
-                "return JSON.stringify({v:P(e,'multiple')===true?1:0});",
-            )?;
-            self.resolved(target, &read)?;
-            if read.get("v").and_then(Json::as_u64) != Some(1) {
-                return Err(PageError::NoEffect(format!(
-                    "{target} takes one file, having no `multiple`, and the step gives {}",
-                    files.len()
-                )));
-            }
+        let read = self.act_eval(
+            target,
+            "return JSON.stringify({f:P(e,'type')==='file'&&P(e,'localName')==='input'?1:0,\
+             v:P(e,'multiple')===true?1:0});",
+        )?;
+        self.resolved(target, &read)?;
+        let is = |key: &str| read.get(key).and_then(Json::as_u64) == Some(1);
+        if !is("f") {
+            return Err(PageError::NoEffect(format!("{target} is no file field")));
         }
+        if files.len() > 1 && !is("v") {
+            return Err(PageError::NoEffect(format!(
+                "{target} takes one file, having no `multiple`, and the step gives {}",
+                files.len()
+            )));
+        }
+        // Read last: a read of the page's tree puts new ids on its nodes.
+        let node = self.node_id(target)?;
         let paths: Vec<String> = files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())

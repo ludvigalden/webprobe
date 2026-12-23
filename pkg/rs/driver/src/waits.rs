@@ -357,15 +357,16 @@ impl CdpPage {
     /// every state probe runs, over the bound `e` — document-free, so
     /// the css floor's script and the AX read share it verbatim.
     const STATE_BODY: &'static str = "const w=P(e,'ownerDocument').defaultView,on=P(e,'isConnected'),cs=w.getComputedStyle(e);\
-             const up=n=>{if(!(n instanceof n.ownerDocument.defaultView.Element))return null;\
-             const s=n.assignedSlot;if(s)return s;\
+             const up=n=>{if(!(n instanceof P(n,'ownerDocument').defaultView.Element))return null;\
+             const s=P(n,'assignedSlot');if(s)return s;\
              const p=P(n,'parentNode');\
              if(p&&p.host&&P(p,'nodeType')===11)return p.host;\
              if(p&&P(p,'nodeType')===1)return p;\
              try{return P(n,'ownerDocument').defaultView.frameElement;}catch(_){return null;}};\
              let v=on&&cs.display!=='none'\
              &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
-             if(v&&cs.display!=='contents'&&typeof e.checkVisibility==='function'\
+             const o=/^opt(ion|group)$/.test(P(e,'localName'));\
+             if(v&&!o&&cs.display!=='contents'&&typeof e.checkVisibility==='function'\
              &&!M(e,'checkVisibility'))v=false;\
              for(let c=e,p=up(e);v&&p;c=p,p=up(p)){\
              const s=P(p,'ownerDocument').defaultView.getComputedStyle(p);\

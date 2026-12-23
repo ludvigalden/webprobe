@@ -98,6 +98,9 @@ pub struct Owned {
     /// The profile in use as the run began, by its context: left to the
     /// browser, each page would open in the one whose window was used last.
     profile: Option<Arc<str>>,
+    /// The tab the person was at when it was last known, and the first of
+    /// theirs in the browser's list then.
+    front: Arc<Mutex<Option<(String, String)>>>,
 }
 
 struct Targets {
@@ -167,6 +170,7 @@ impl Owned {
             last_stray: Arc::default(),
             awaits_file: Arc::default(),
             profile,
+            front: Arc::default(),
         };
         owned.watch_strays();
         files.serve(owned.clone(), transport);
@@ -239,40 +243,79 @@ impl Owned {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        let front = self.front();
         let closed = close_target_within(&self.transport, target, RELEASE_CAP).is_ok();
         if closed {
             self.remove(target);
         }
-        self.give_front_back();
+        if let Some(front) = front {
+            self.give_front_back(front);
+        }
         *last = Some(Instant::now());
         strays.insert(target.to_owned(), (url.clone(), closed));
         (url, closed)
     }
 
-    /// Put the tab the person used last in front again, after a page of the
-    /// run came there: the browser itself goes back to a tab of the same
-    /// window alone, which may not be the person's. It lists its tabs by
-    /// when each was last in front.
-    pub(crate) fn give_front_back(&self) {
+    /// The person's tabs, by when each was last brought into view. A click
+    /// into a window that stands in view already is not told.
+    fn theirs(&self) -> Vec<String> {
         const LIST_MAX: u64 = 8 << 20;
-        let Ok(body) = ask(self.endpoint, "/json/list", LIST_MAX) else {
-            return;
-        };
-        let Ok(Value::Array(tabs)) = serde_json::from_slice::<Value>(&body) else {
-            return;
-        };
+        let tabs = ask(self.endpoint, "/json/list", LIST_MAX)
+            .ok()
+            .and_then(|body| serde_json::from_slice::<Vec<Value>>(&body).ok());
         self.adopt_created();
         let text = |tab: &Value, key: &str| tab.get(key)?.as_str().map(str::to_owned);
-        let theirs = tabs
+        tabs.unwrap_or_default()
             .iter()
             .filter(|tab| text(tab, "type").as_deref() == Some("page"))
             .filter_map(|tab| text(tab, "id"))
-            .find(|id| !self.opened(id));
-        if let Some(theirs) = theirs {
-            let asked = json!({ "targetId": theirs });
-            let _ = self
-                .transport
-                .call("Target.activateTarget", asked, None, RELEASE_CAP);
+            .filter(|id| !self.opened(id))
+            .collect()
+    }
+
+    /// Note which tab the person is at as a page of the run opens beside it:
+    /// the browser opens one in the window in use.
+    fn note_front(&self, page: &str) {
+        let window = |target: &str| {
+            let asked = json!({ "targetId": target });
+            let answer =
+                self.transport
+                    .call("Browser.getWindowForTarget", asked, None, RELEASE_CAP);
+            answer.ok()?.get("windowId")?.as_i64()
+        };
+        let Some(ours) = window(page) else {
+            return;
+        };
+        let theirs = self.theirs();
+        let beside = theirs.iter().find(|tab| window(tab) == Some(ours));
+        if let (Some(tab), Some(first)) = (beside, theirs.first()) {
+            *self.front.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((tab.clone(), first.clone()));
+        }
+    }
+
+    /// The tab the person is at: the one noted, or the one they brought
+    /// into view since.
+    fn front(&self) -> Option<String> {
+        let theirs = self.theirs();
+        let first = theirs.first()?;
+        let noted = self.front.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*noted {
+            Some((tab, then)) if then == first && theirs.contains(tab) => Some(tab.clone()),
+            _ => Some(first.clone()),
+        }
+    }
+
+    /// Put the person's tab in front again, after a page of the run came
+    /// there: the browser itself goes back to a tab of the same window
+    /// alone, which may not be theirs.
+    fn give_front_back(&self, tab: String) {
+        let asked = json!({ "targetId": tab });
+        let _ = self
+            .transport
+            .call("Target.activateTarget", asked, None, RELEASE_CAP);
+        if let Some(first) = self.theirs().first() {
+            *self.front.lock().unwrap_or_else(PoisonError::into_inner) = Some((tab, first.clone()));
         }
     }
 
@@ -375,6 +418,7 @@ impl Owned {
         }
         let target = make()?;
         self.add(&target);
+        self.note_front(&target);
         Ok(target)
     }
 

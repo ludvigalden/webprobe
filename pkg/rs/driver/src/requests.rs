@@ -132,7 +132,9 @@ impl RequestWatch {
                     kind: "document".to_owned(),
                 });
             }
-            self.asked.insert(said("/request/url"));
+            if said("/request/method") == "GET" {
+                self.asked.insert(said("/request/url"));
+            }
             return Some(Asked {
                 url: said("/request/url"),
                 method: said("/request/method"),

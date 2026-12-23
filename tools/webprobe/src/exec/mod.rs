@@ -4441,7 +4441,10 @@ impl Interp<'_, '_> {
             }
             // No matching response within the bound is the verb's own
             // miss; a body that never finished loading is not.
-            Err(error @ PageError::ResponseUnmatched(..)) => {
+            Err(PageError::ResponseUnmatched(pattern, note)) => {
+                // The page chose the address, and its length.
+                let note = webprobe_report::operand_head(&self.shown(&[], note)).into_owned();
+                let error = PageError::ResponseUnmatched(pattern, note);
                 self.failed(error, &info, detail, started)
             }
             Err(error) => self.failed(error, &strict, detail, started),
@@ -4707,6 +4710,15 @@ impl Interp<'_, '_> {
     /// `download` step to take them: each one a record of its own.
     fn saved_files(&mut self) -> Result<(), Failure> {
         let (files, gone) = self.driver.settle_files();
+        // A browser of the run's own keeps what no `download` awaited there
+        // too.
+        if files.is_empty()
+            && let Ok(kept) = std::fs::read_dir(&self.downloads)
+        {
+            for file in kept.flatten() {
+                self.unnamed(file.path());
+            }
+        }
         for mut file in files {
             file.kept = file.kept.map(|path| self.unnamed(path));
             let mut detail = Detail::default();
