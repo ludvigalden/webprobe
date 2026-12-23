@@ -2868,6 +2868,7 @@ impl Interp<'_, '_> {
     /// the allowed origins fails the run.
     fn fire_guards(&mut self) -> Result<(), Failure> {
         self.fire_host_guard();
+        let mut flood = Flood::default();
         for observed in self.driver.drain_guard_events() {
             let mode = match &observed {
                 webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
@@ -2883,6 +2884,9 @@ impl Interp<'_, '_> {
                 GuardMode::Warn => Status::Warn,
                 GuardMode::Off => continue,
             };
+            if flood.past(observed.kind(), status) {
+                continue;
+            }
             let mut detail = Detail::default();
             detail.path = format!("guard/{}", observed.kind());
             detail.node = "guard".to_owned();
@@ -2918,7 +2922,7 @@ impl Interp<'_, '_> {
         if matches!(self.guards.external, ExternalMode::Block) {
             for url in urls {
                 let origin = origin_of(&url).unwrap_or_else(|| url.clone());
-                if self.external_allow.contains(&origin) {
+                if self.external_allow.contains(&origin) || flood.past("external", Status::Fail) {
                     continue;
                 }
                 let mut detail = Detail::default();
@@ -2934,6 +2938,21 @@ impl Interp<'_, '_> {
                     .reporting();
                 self.record(record);
             }
+        }
+        for (kind, status, said) in flood.rest() {
+            let mut detail = Detail::default();
+            detail.path = format!("guard/{kind}");
+            detail.node = "guard".to_owned();
+            detail.label = Some(kind.to_owned());
+            detail.observed = Some(said);
+            detail.class = Some(self.class.clone());
+            detail.started_ms = started_ms();
+            detail.duration_ms = Some(1);
+            let mut record = Record::new(status, Some(Check::FailGuard)).with_detail(detail);
+            if status == Status::Fail {
+                record = record.reporting();
+            }
+            self.record(record);
         }
         Ok(())
     }
@@ -3887,7 +3906,7 @@ impl Interp<'_, '_> {
         let json = answer
             .body
             .as_deref()
-            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .and_then(json_body)
             .map(|parsed| ("json".to_owned(), json_value(&parsed)));
         let text = answer
             .body
@@ -4343,9 +4362,8 @@ impl Interp<'_, '_> {
                 detail.observed = Some(answered(&info, answer.status, &answer.url));
                 // As on `http`: the headers by lower-case name, and a
                 // body that parses as JSON field-addressable as `json`.
-                let json = serde_json::from_str::<serde_json::Value>(&answer.body)
-                    .ok()
-                    .map(|parsed| ("json".to_owned(), json_value(&parsed)));
+                let json =
+                    json_body(&answer.body).map(|parsed| ("json".to_owned(), json_value(&parsed)));
                 let headers = answer
                     .headers
                     .iter()
@@ -8591,6 +8609,42 @@ fn one_or_all(rows: Vec<Row>, all: bool) -> Val {
     }
 }
 
+/// The most a guard says of one kind at one step boundary: a page that
+/// logs in a loop would fill the output with a line each.
+const GUARD_LINES: usize = 50;
+
+/// How often each guard fired at one step boundary.
+#[derive(Default)]
+pub(crate) struct Flood(Vec<(&'static str, Status, usize)>);
+
+impl Flood {
+    /// Count one more, and say whether it is past what is told.
+    pub(crate) fn past(&mut self, kind: &'static str, status: Status) -> bool {
+        let at = self.0.iter().position(|held| held.0 == kind);
+        let at = at.unwrap_or_else(|| {
+            self.0.push((kind, status, 0));
+            self.0.len() - 1
+        });
+        self.0[at].2 += 1;
+        self.0[at].2 > GUARD_LINES
+    }
+
+    /// The kinds told in part, each with the words for the rest.
+    pub(crate) fn rest(&self) -> impl Iterator<Item = (&'static str, Status, String)> {
+        self.0
+            .iter()
+            .filter(|held| held.2 > GUARD_LINES)
+            .map(|(kind, status, count)| {
+                let more = count - GUARD_LINES;
+                (
+                    *kind,
+                    *status,
+                    format!("{kind}: and {more} more at this step"),
+                )
+            })
+    }
+}
+
 /// A step error's named code, or `None` for an infrastructure failure.
 /// The unsupported locator and wait forms are refusals: no executor
 /// exists for them, and an `optional` may not absorb that.
@@ -8610,6 +8664,18 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         | PageError::NotLaidOut(_)
         | PageError::OutsideWindow(_, _, _) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
+        PageError::PageThrew(why) | PageError::Backend(webprobe_driver::Error::Protocol(why))
+            if let Some(frame) = webprobe_driver::frame_gone(why) =>
+        {
+            return Some((
+                Code::LocatorZero,
+                format!(
+                    "the frame {frame:?} the block entered is gone, or shows a page of another \
+                     origin by now"
+                ),
+            ));
+        }
+        PageError::PageGone(_) => Code::PageGone,
         PageError::EvalFailed(_) | PageError::PageThrew(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {
             return Some((
@@ -9026,6 +9092,11 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
             return Err("`contains-any` judges a list-typed actual operand".to_owned());
         }
     })
+}
+
+/// A body read as JSON, past the byte order mark some servers put first.
+fn json_body(body: &str) -> Option<serde_json::Value> {
+    serde_json::from_str(body.strip_prefix('\u{feff}').unwrap_or(body)).ok()
 }
 
 /// The number `text` spells; `inf` and `nan` are words. One past what a

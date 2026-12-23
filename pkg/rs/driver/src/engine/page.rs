@@ -16,7 +16,7 @@ use crate::engine::wk::Wk;
 use crate::launch::Teardown;
 use crate::page::{
     AxeViolation, BrowserDriver, ContextPolicy, ListField, OWN, Overflow, PageError, Scroll,
-    StabilityJump, TEXT_NORM, locator_parts,
+    StabilityJump, TEXT_NORM, frame_expr, locator_parts,
 };
 
 /// The wait poll's slice and the waits' own bound.
@@ -168,17 +168,6 @@ impl EnginePage {
         let read = self.act_eval(target, body)?;
         self.resolved(target, &read)?;
         Ok(read)
-    }
-
-    /// The element a locator matches as a script expression, for the
-    /// frame nesting.
-    fn element_expr(&self, target: &str) -> Result<String, PageError> {
-        let (_, selector, ordinal) = locator_parts(target)?;
-        let index = ordinal.unwrap_or(1) - 1;
-        Ok(format!(
-            "(function(){{return {doc}.querySelectorAll({selector})[{index}];}})()",
-            doc = self.doc_expr(),
-        ))
     }
 
     /// The one element's centre, viewport pixels, scrolled into view
@@ -1102,8 +1091,10 @@ impl BrowserDriver for EnginePage {
         if read.get("v").and_then(Json::as_bool) != Some(true) {
             return Err(PageError::LocatorZero(format!("{target} as a frame")));
         }
-        let element = self.element_expr(target)?;
-        self.frames.push(format!("({element}).contentDocument"));
+        let (_, selector, ordinal) = locator_parts(target)?;
+        let entered = frame_expr(&self.doc_expr(), target, &selector, ordinal)?;
+        self.evaluate_json(&format!("JSON.stringify({{v:!!{entered}}})"))?;
+        self.frames.push(entered);
         Ok(())
     }
 

@@ -660,7 +660,11 @@ pub(crate) fn close_target_within(
     };
     let params = serde_json::to_value(&params)
         .map_err(|error| Error::Protocol(format!("{}: {error}", CloseTargetParams::METHOD)))?;
-    transport.call(CloseTargetParams::METHOD, params, None, within)?;
+    match transport.call(CloseTargetParams::METHOD, params, None, within) {
+        // A page that closed itself is closed.
+        Err(Error::Protocol(why)) if why.contains("No target with given id") => {}
+        closed => drop(closed?),
+    }
     Ok(())
 }
 

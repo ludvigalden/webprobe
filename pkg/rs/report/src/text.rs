@@ -56,7 +56,14 @@ pub(crate) fn contained(text: &str) -> String {
         match char {
             '\n' => shown.push_str("\n       "),
             '\t' => shown.push(char),
-            '\u{61c}'
+            '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{3164}'
+            | '\u{ffa0}'
             | '\u{200b}'
             | '\u{200e}'
             | '\u{200f}'

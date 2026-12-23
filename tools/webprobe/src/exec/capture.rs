@@ -423,9 +423,14 @@ impl Interp<'_, '_> {
         let breach = if capture.inline.is_some() {
             let bytes = capture.bytes;
             if bytes > INLINE_CAPTURE_MAX_BYTES {
+                // `console` keeps no file.
+                let way = match detail.node.as_str() {
+                    "console" => "",
+                    _ => "; save it with `save=#true`",
+                };
                 Some(format!(
                     "the `{}` capture `{}` holds {bytes} bytes inline, past the \
-                     {INLINE_CAPTURE_MAX_BYTES}-byte ceiling; save it with `save=#true`",
+                     {INLINE_CAPTURE_MAX_BYTES}-byte ceiling{way}",
                     detail.node, capture.name
                 ))
             } else if self.inline_total.saturating_add(bytes) > INLINE_TOTAL_MAX_BYTES {

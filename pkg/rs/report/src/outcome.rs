@@ -262,7 +262,8 @@ impl Step {
         self.status
     }
 
-    /// What the encodings show of `observed`: a check's operand cut to
+    /// What the encodings show of `observed`: a check's operand, or the
+    /// words of a page a guard tells, cut to
     /// its head, everything else as it is.
     pub(crate) fn observed_shown(&self) -> Option<std::borrow::Cow<'_, str>> {
         let observed = self.detail.observed.as_deref()?;
@@ -271,7 +272,8 @@ impl Step {
                 Check::Expect
                 | Check::ExpectFieldsRow
                 | Check::ExpectOrdered
-                | Check::ExpectSameSet,
+                | Check::ExpectSameSet
+                | Check::FailGuard,
             ) => crate::record::operand_head(observed),
             _ => observed.into(),
         })

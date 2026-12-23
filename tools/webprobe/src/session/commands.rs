@@ -426,6 +426,7 @@ impl Runner<'_> {
             return;
         };
         let mut late = Vec::new();
+        let mut flood = crate::exec::Flood::default();
         for (kind, status, said) in crate::exec::host_refusals(page) {
             late.push((kind, status, said));
         }
@@ -443,20 +444,25 @@ impl Runner<'_> {
                 GuardMode::Off => continue,
             };
             let kind = raised.kind();
-            late.push((kind, status, format!("{kind}: {}", raised.message())));
+            if !flood.past(kind, status) {
+                late.push((kind, status, format!("{kind}: {}", raised.message())));
+            }
         }
         let asked = page.take_request_urls();
         if matches!(self.guards.external, ExternalMode::Block) {
             match asked {
                 Ok(urls) => late.extend(
                     urls.into_iter()
-                        .filter(|url| !self.scope.holds(url))
+                        .filter(|url| {
+                            !self.scope.holds(url) && !flood.past("external", Judged::Fail)
+                        })
                         .map(|url| ("external", Judged::Fail, format!("external: {url}"))),
                 ),
                 // Every command already failed on a watch that cannot be.
                 Err(error) => late.push(("external", Judged::Fail, format!("external: {error}"))),
             }
         }
+        late.extend(flood.rest());
         for (kind, status, mut said) in late {
             // A page can say what a secret holds.
             if vault.redact(&mut said).is_err() {

@@ -82,6 +82,39 @@ pub(crate) fn left_behind(error: &PageError) -> bool {
     stale_node(error) || matches!(error, Error::Protocol(message) if gone(message))
 }
 
+/// How a script says that the frame an `in-frame` block entered is gone,
+/// before the locator of it.
+const FRAME_GONE: &str = "webprobe-frame-gone ";
+
+/// The document of the frame `target` entered, as an expression of any
+/// later script: the element entered, kept in webprobe's own world, and
+/// where the page has replaced it, the one element the locator matches
+/// now. Never another that came to match beside it.
+pub(crate) fn frame_expr(
+    doc: &str,
+    target: &str,
+    selector: &str,
+    ordinal: Option<u64>,
+) -> Result<String, PageError> {
+    static ENTERED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let entered = ENTERED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let gone = quote(&format!("{FRAME_GONE}{target}"))?;
+    Ok(format!(
+        "((w,k)=>{{const m=w.wpFrames||(w.wpFrames={{}});let e=m[k];\
+         if(!e||!e.isConnected){{const l={doc}.querySelectorAll({selector});\
+         e=m[k]={any}||l.length===1?l[{index}]:null;}}\
+         if(!e||!e.contentDocument)throw new Error({gone});\
+         return e.contentDocument;}})(globalThis,'f{entered}')",
+        any = ordinal.is_some(),
+        index = ordinal.unwrap_or(1) - 1,
+    ))
+}
+
+/// The locator of the frame that is gone, where a script threw that.
+pub fn frame_gone(threw: &str) -> Option<&str> {
+    Some(threw.split_once(FRAME_GONE)?.1)
+}
+
 /// Three JavaScript functions every script over an element has. A form
 /// lets the names of its controls stand for its own properties, in any
 /// world, so `<input name="childNodes">` would answer for the form:
@@ -193,6 +226,9 @@ pub enum PageError {
     /// An action the element did not take, and why.
     #[error("{0}")]
     NoEffect(String),
+    /// The page closed itself or went to another under the step.
+    #[error("{0}")]
+    PageGone(String),
     #[error("the screenshot failed: {0}")]
     ScreenshotFailed(String),
     #[error("the eval script threw: {0}")]
@@ -2059,8 +2095,12 @@ impl CdpPage {
              const heard=v=>{if(!v.isTrusted||g.wpDown.seen)return;g.wpDown.seen=1;const path=v.composedPath(),h=path[0];\
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&h.nodeType===1&&!own(h))g.wpDown.got=name(h);};\
-             g.wpDown={off:()=>w.removeEventListener('mousedown',heard,true)};\
-             w.addEventListener('mousedown',heard,true);\
+             const came=v=>{if(!v.isTrusted||g.wpDown.up)return;g.wpDown.up=1;const path=v.composedPath(),h=path[0];\
+             let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
+             if(!path.includes(e)&&!up&&!own(h))g.wpDown.lost=h.nodeType===1?name(h):'the page';};\
+             g.wpDown={off:()=>{w.removeEventListener('mousedown',heard,true);\
+             w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
+             w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
              const h=at(hit(e));\
              if(!h||own(h))return JSON.stringify({done:1});\
              return JSON.stringify({i:M(h,'contains',e),o:name(h)});}"
@@ -2083,7 +2123,7 @@ impl CdpPage {
         let read = self.session().and_then(|page| {
             page.evaluate_in_world(
                 json!({
-                    "expression": "(d=>{if(d)d.off();return d&&d.got||'';})(globalThis.wpDown)",
+                    "expression": "(d=>{if(d)d.off();return d?d.got||(d.lost?'!'+d.lost:''):'';})(globalThis.wpDown)",
                     "returnByValue": true,
                 }),
                 OPENING_ROUND,
@@ -2093,8 +2133,15 @@ impl CdpPage {
         read.ok()
             .and_then(|out| {
                 let name = out.pointer("/result/value")?.as_str()?;
-                (!name.is_empty())
-                    .then(|| format!("; {target} moved as it was clicked: {name} got the click"))
+                Some(match name.strip_prefix('!') {
+                    // The press was the target's, and the page changed
+                    // before the release.
+                    Some(lost) => format!(
+                        "; the page covered or replaced {target} as it was pressed: {lost} got the click"
+                    ),
+                    None if name.is_empty() => return None,
+                    None => format!("; {target} moved as it was clicked: {name} got the click"),
+                })
             })
             .unwrap_or_default()
     }
@@ -2223,14 +2270,22 @@ pub(crate) fn box_took(
 ) -> Result<(), PageError> {
     let until = Instant::now() + BOX_SETTLE;
     let disabled = before.get("d").and_then(Json::as_bool) == Some(true);
+    let mut held = false;
     loop {
         let Ok(state) = read() else { return Ok(()) };
         let Ok(checked) = box_checked(target, &state) else {
             return Ok(());
         };
         if checked != uncheck {
-            return Ok(());
+            // A page may take the click back in a task of its own.
+            if held {
+                return Ok(());
+            }
+            held = true;
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
         }
+        held = false;
         if disabled || Instant::now() >= until {
             return Err(PageError::NoEffect(format!(
                 "{target} stayed {} after the click{}{over}",
@@ -2831,6 +2886,27 @@ impl BrowserDriver for CdpPage {
     }
 
     fn whose_silence(&mut self, error: PageError) -> PageError {
+        // Only the page itself closes a page in a browser of webprobe's
+        // own; in a person's, they may have.
+        if let PageError::Backend(Error::Protocol(why)) = &error {
+            let any = |words: &[&str]| words.iter().any(|word| why.contains(word));
+            if self.driver.owned().is_none()
+                && any(&["No target with given id", "Session with given id not found"])
+            {
+                return PageError::PageGone("the page closed itself".into());
+            }
+            if any(&[
+                "Execution context was destroyed",
+                "Inspected target navigated or closed",
+                "Cannot find context with specified id",
+            ]) {
+                return PageError::PageGone(
+                    "the page left for another while the step worked on it: wait for what the \
+                     last page shows before this step"
+                        .into(),
+                );
+            }
+        }
         let PageError::Backend(Error::CallDeadline(said)) = error else {
             return error;
         };
@@ -3727,8 +3803,11 @@ impl BrowserDriver for CdpPage {
             // the page under its frame depth.
             let index = self.frames.len();
             self.keep_object(&object, index)?;
-            self.frames
-                .push(format!("window.__webprobeKeep[{index}].contentDocument"));
+            let gone = quote(&format!("{FRAME_GONE}{target}"))?;
+            self.frames.push(format!(
+                "((e)=>{{if(!e||!e.contentDocument)throw new Error({gone});\
+                 return e.contentDocument;}})((window.__webprobeKeep||[])[{index}])"
+            ));
             return Ok(());
         }
         let script = self.act_on(
@@ -3740,8 +3819,11 @@ impl BrowserDriver for CdpPage {
         if read.get("v").and_then(Json::as_bool) != Some(true) {
             return Err(no_frame(target, &read));
         }
-        let element = self.element_expr(target)?;
-        self.frames.push(format!("({element}).contentDocument"));
+        let (_, selector, ordinal) = self.parts(target)?;
+        let entered = frame_expr(&self.doc_expr(), target, &selector, ordinal)?;
+        // Read once now, which keeps this element and no later one.
+        self.evaluate_json(&format!("JSON.stringify({{v:!!{entered}}})"))?;
+        self.frames.push(entered);
         Ok(())
     }
 
