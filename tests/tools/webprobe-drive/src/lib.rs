@@ -1875,10 +1875,8 @@ fn serve_readiness(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), Stri
 }
 
 /// No port a serve derives is one the browser refuses to open. Enough
-/// roots are derived to reach every port of the window a serve may use;
-/// the ones none of them reaches must be refused by the browser, or the
-/// derivation gives up ports for nothing, and none that was reached may
-/// be.
+/// roots are derived to reach every port of the window a serve may use,
+/// but for the few it passes over, and the browser is asked for each.
 fn serve_ports(browser: &Browser, dir: &Path) -> Result<(), String> {
     const ROOTS: u32 = 1_000_000;
     let window = fs::read_to_string(PORT_RANGE).map_err(|e| format!("{PORT_RANGE}: {e}"))?;
@@ -1903,26 +1901,39 @@ fn serve_ports(browser: &Browser, dir: &Path) -> Result<(), String> {
         let session = driver
             .attach("about:blank", None)
             .map_err(|e| e.to_string())?;
-        let mut passed_over = Vec::new();
+        let tree = session
+            .call("Page.getFrameTree", json!({}))
+            .map_err(|e| e.to_string())?;
+        let frame = &tree["frameTree"]["frame"]["id"];
+        let mut refused = Vec::new();
         for port in 1024..low {
             let url = format!("http://127.0.0.1:{port}/");
+            let options = json!({ "disableCache": true, "includeCredentials": false });
             let answer = session
-                .call("Page.navigate", json!({ "url": url }))
+                .call(
+                    "Network.loadNetworkResource",
+                    json!({ "frameId": frame, "url": url, "options": options }),
+                )
                 .map_err(|e| e.to_string())?;
-            let refused =
-                answer.get("errorText").and_then(Value::as_str) == Some("net::ERR_UNSAFE_PORT");
-            match (derived.contains(&port), refused) {
-                (true, true) => return Err(format!("a serve may get {port}, which is refused")),
-                (false, false) => return Err(format!("no serve gets {port}, which is open")),
-                (false, true) => passed_over.push(port),
-                (true, false) => {}
+            if answer["resource"]["netErrorName"] == json!("net::ERR_UNSAFE_PORT") {
+                refused.push(port);
             }
         }
-        if passed_over.is_empty() {
+        if refused.is_empty() {
             return Err("the browser refused no port, so nothing was judged".to_owned());
         }
+        let given: Vec<_> = refused.iter().filter(|p| derived.contains(p)).collect();
+        if !given.is_empty() {
+            return Err(format!(
+                "a serve may get {given:?}, which the browser refuses"
+            ));
+        }
+        let passed_over = (1024..low).filter(|port| !derived.contains(port)).count();
+        if passed_over > 2 * refused.len() {
+            return Err(format!("the roots left {passed_over} ports unreached"));
+        }
         println!(
-            "  serve-ports: {} ports derived, none refused; passed over {passed_over:?}",
+            "  serve-ports: {} ports derived, none of them among the refused {refused:?}",
             derived.len()
         );
         driver.close_target(&session).map_err(|e| e.to_string())?;

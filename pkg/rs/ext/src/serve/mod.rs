@@ -19,8 +19,8 @@ pub mod server;
 const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
 /// The lowest port a non-root serve may bind.
 const FLOOR: u16 = 1024;
-/// The ports from [`FLOOR`] up that every browser refuses to open, since
-/// other services answer there.
+/// The ports from [`FLOOR`] up that the Fetch standard blocks, since other
+/// services answer there: a browser refuses to open them.
 const REFUSED: [u16; 19] = [
     1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669,
     6679, 6697, 10080,
