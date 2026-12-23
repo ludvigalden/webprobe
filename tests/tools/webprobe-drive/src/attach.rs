@@ -503,12 +503,13 @@ fn page(site: &Site, steps: &str) -> String {
 
 const SIGNED_IN: &str = "text \"css=h1\" as=who\n expect \"${who}\" eq \"signed in\"";
 
-/// What the browser would ask on a tab nobody sees is answered at once.
+/// What the browser would ask on a tab nobody sees is answered at once, by
+/// webprobe: a headless browser refuses by itself.
 const ASKED: &str = "eval \"Promise.race([new Promise(r => navigator.geolocation.getCurrentPosition(\
-                     () => r('place'), e => r('refused ' + e.code))), \
+                     () => r('place'), e => r('refused ' + e.code + /native/.test(navigator.geolocation.getCurrentPosition)))), \
                      new Promise(r => setTimeout(() => r('open'), 3000))])\" \
                      as=place reason=\"the page asks where it is\"\n \
-                     expect \"${place}\" eq \"refused 1\"";
+                     expect \"${place}\" eq \"refused 1false\"";
 
 /// A run in the person's browser: signed in as they are, its named
 /// context apart from them, its own popups closed, theirs left, and a

@@ -1,0 +1,8 @@
+// A wait for a pattern that does not compile could only time out.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        wait-text "css=p" matches "("
+        expect "1" eq 1
+    }
+}

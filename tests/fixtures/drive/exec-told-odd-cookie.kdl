@@ -1,0 +1,11 @@
+// A cookie no browser stores is the document's to mend.
+probe "told-odd-cookie" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    set-cookie "a;b" "x" url="{{BASE}}/"
+    expect "1" eq "1"
+  }
+}

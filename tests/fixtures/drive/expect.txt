@@ -1559,3 +1559,16 @@ exec-told-nth-light mode=exec doc=told-nth page=told9.html exit=0
 exec-told-nth-full mode=exec doc=told-nth page=told9.html class=full exit=0
 exec-told-nth-box-full mode=exec doc=told-nth-box page=told9.html class=full exit=0
 exec-told-moved-on-full mode=exec doc=told-moved-on page=told9.html class=full hops=1 exit=3 codes=step-timeout stdout=/elsewhere?%20by%20now
+exec-told-redrawn-full mode=exec doc=told-redrawn page=told10.html class=full exit=0
+exec-told-bad-link-full mode=exec doc=told-bad-link page=told10.html class=full exit=3 codes=navigation-failed,navigation-failed
+exec-told-unknown-zone-light mode=exec doc=told-unknown-zone page=told10.html exit=3 codes=operand-invalid
+exec-told-unknown-zone-full mode=exec doc=told-unknown-zone page=told10.html class=full exit=3 codes=operand-invalid
+exec-told-odd-cookie-light mode=exec doc=told-odd-cookie page=told10.html exit=3 codes=cookie-write-failed
+exec-told-odd-cookie-full mode=exec doc=told-odd-cookie page=told10.html class=full exit=3 codes=cookie-write-failed
+exec-told-odd-header-full mode=exec doc=told-odd-header page=told10.html class=full exit=3 codes=operand-invalid
+exec-told-file-fill-light mode=exec doc=told-file-fill page=told10.html exit=3 codes=action-no-effect
+exec-told-file-fill-full mode=exec doc=told-file-fill page=told10.html class=full exit=3 codes=action-no-effect
+exec-told-typed-day-light mode=exec doc=told-typed-day page=told10.html exit=3 codes=action-no-effect
+exec-told-typed-shadow-light mode=exec doc=told-typed-shadow page=told10.html exit=3 codes=action-no-effect
+exec-told-typed-shadow-full mode=exec doc=told-typed-shadow page=told10.html class=full exit=0
+exec-told-broken-wait-light mode=exec doc=told-broken-wait page=told10.html exit=3 codes=pattern-invalid

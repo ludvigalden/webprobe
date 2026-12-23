@@ -1,0 +1,12 @@
+// A pattern that does not compile is not waited for.
+probe "told-broken-wait" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    let pattern "("
+    goto "/"
+    wait-text "css=#told" matches "${pattern}" timeout-ms=20000
+    expect "1" eq "1"
+  }
+}

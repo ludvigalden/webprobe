@@ -1,0 +1,13 @@
+// An address no browser takes fails its step, and an optional one is passed.
+probe "told-bad-link" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    attr "css=#empty" "href" as=where
+    goto "${where}" optional=#true
+    goto "${where}"
+    expect "1" eq "1"
+  }
+}

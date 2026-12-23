@@ -1,0 +1,11 @@
+// A header with no proper name is the document's to mend.
+probe "told-odd-header" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    extra-headers { header "X N" "a"; }
+    goto "/"
+    expect "1" eq "1"
+  }
+}

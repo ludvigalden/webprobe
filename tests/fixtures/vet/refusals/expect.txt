@@ -56,6 +56,7 @@ cookie-scope.kdl                2    cookie-scope-missing
 literal-list.kdl                     2    literal-list
 list-compare-mode.kdl               2    list-compare-mode
 wait-text-list-mode.kdl             2    list-compare-mode                    stderr="`wait-text` compares one text"
+wait-text-pattern.kdl               2    pattern-invalid                      stderr="does not compile"
 # A read that always binds one record, compared bare under a scalar
 # operator, on either side and under `expect`, `if` and `until`; its
 # fields and `expect-fields` stay admitted.
