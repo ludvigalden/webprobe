@@ -35,6 +35,7 @@ attach-files-late                class=full mode=attach-files-late
 attach-file-slow                 class=full mode=attach-file-slow
 attach-cookie-names              class=full mode=attach-cookie-names
 attach-session                   class=full mode=attach-session
+attach-front                     class=full mode=attach-front
 attach-left                      class=full mode=attach-left
 attach-gone                      class=full mode=attach-gone
 attach-refused                   class=full mode=attach-refused
@@ -453,12 +454,9 @@ exec-step-ms-light               mode=exec doc=step-ms class=light exit=3 codes=
 exec-step-ms-full                mode=exec doc=step-ms class=full exit=3 codes=step-timeout page=waits.html stdout=1234
 exec-step-ms-own-light           mode=exec doc=step-ms-own class=light exit=0 page=waits.html
 exec-step-ms-own-full            mode=exec doc=step-ms-own class=full exit=0 page=waits.html
-# A load-state wait form with no verified event is an infra condition,
-# never a step record: the run names driver-unavailable and exits 4,
-# and the outcome model must not refuse it. `secret=refused` holds the
-# refusal message out of every stream and run-tree file.
-exec-wait-commit-light           mode=exec doc=wait-commit class=light exit=4 codes=driver-unavailable secret=refused
-exec-wait-commit-full            mode=exec doc=wait-commit class=full exit=4 codes=driver-unavailable secret=refused
+# `commit` returns once the browser stands on the new document.
+exec-wait-commit-light           mode=exec doc=wait-commit class=light exit=0
+exec-wait-commit-full            mode=exec doc=wait-commit class=full exit=0
 # Chromium restores a history entry without a single Page event, so
 # back and forward prove their settle from browser state on both
 # classes.
@@ -472,11 +470,11 @@ exec-wait-text-timeout-full       mode=exec doc=wait-text-timeout class=full exi
 exec-nav-history-light           mode=exec doc=nav-history exit=0 serves=1
 exec-nav-history-full            mode=exec doc=nav-history class=full exit=0 serves=1
 # `back` and `forward` take wait-until=commit, settled by the history
-# index alone; domcontentloaded keeps no verified event on either class.
+# index alone; domcontentloaded adds that the document is read.
 exec-nav-history-commit-light     mode=exec doc=nav-history-commit exit=0 serves=1
 exec-nav-history-commit-full      mode=exec doc=nav-history-commit class=full exit=0 serves=1
-exec-nav-history-domready-light   mode=exec doc=nav-history-domready exit=4 codes=driver-unavailable serves=1
-exec-nav-history-domready-full    mode=exec doc=nav-history-domready class=full exit=4 codes=driver-unavailable serves=1
+exec-nav-history-domready-light   mode=exec doc=nav-history-domready exit=0 serves=1
+exec-nav-history-domready-full    mode=exec doc=nav-history-domready class=full exit=0 serves=1
 # A same-page fragment goto settles on the same-document navigation
 # on both classes, never on a load event that does not come; under the
 # rendering class the document the hop leaves is the one it lands in.
@@ -1508,3 +1506,18 @@ exec-told-words-light mode=exec doc=told-words page=told4.html exit=0
 exec-told-words-full mode=exec doc=told-words page=told4.html class=full exit=0
 exec-told-shot-full mode=exec doc=told-shot page=told4.html class=full exit=0
 exec-told-none-light mode=exec doc=told-none page=told4.html exit=5 stdout=nothing%20in%20the%20block%20ran
+# What a frame, a slot and a hanging page do to a step. Each case that
+# fails passed once over what it now names.
+exec-told-frame-focus-full mode=exec doc=told-frame-focus page=told5.html class=full exit=1 stdout=the%20focus%20on%20input#field
+exec-told-frame-own-full mode=exec doc=told-frame-own page=told5.html class=full exit=3 codes=step-timeout stdout=settled%20animations
+exec-told-unheard-boxed-full mode=exec doc=told-unheard-boxed page=told5.html class=full exit=1 stdout=style.css?pic
+exec-told-unheard-save-full mode=exec doc=told-unheard-save page=told5.html class=full exit=1 stdout=style.css?saved
+exec-told-routed-boxed-full mode=exec doc=told-routed-boxed page=told5.html class=full exit=0 stdout=Failed%20to%20fetch
+exec-told-drawn-light mode=exec doc=told-drawn page=told5.html exit=0
+exec-told-drawn-full mode=exec doc=told-drawn page=told5.html class=full exit=0
+exec-told-undrawn-frame-full mode=exec doc=told-undrawn-frame page=told5.html class=full exit=3 codes=step-timeout stdout=not%20shown
+exec-told-limit-full mode=exec doc=told-limit page=told5.html class=full exit=3 codes=step-timeout stdout-lacks=5000
+exec-told-key-light mode=exec doc=told-key page=told5.html exit=0 secret=first-half-of-it stdout=«secret:key» env=WEBPROBE_TOLD_KEY:-----BEGIN%20KEY-----%0Afirst-half-of-it%0A%09second-half-of-it%0A-----END%20KEY-----
+exec-told-key-full mode=exec doc=told-key page=told5.html class=full exit=0 secret=first-half-of-it stdout=«secret:key» env=WEBPROBE_TOLD_KEY:-----BEGIN%20KEY-----%0Afirst-half-of-it%0A%09second-half-of-it%0A-----END%20KEY-----
+exec-told-commit-light mode=exec doc=told-commit page=told5.html exit=0
+exec-told-commit-full mode=exec doc=told-commit page=told5.html class=full exit=0

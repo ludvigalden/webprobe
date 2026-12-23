@@ -308,7 +308,10 @@ pub fn run() -> ExitCode {
                 .map(|env| {
                     env.split_whitespace()
                         .filter_map(|pair| pair.split_once(':'))
-                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .map(|(name, value)| {
+                            let value = value.replace("%20", " ").replace("%0A", "\n");
+                            (name.to_owned(), value.replace("%09", "\t"))
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -877,6 +880,7 @@ fn drive(
                 "attach-cookie-names" => attach::cookie_names(binary, &browser, &dir),
                 "attach-signal" => attach::interrupted(binary, &browser, &dir),
                 "attach-session" => attach::session(binary, &browser, &dir),
+                "attach-front" => attach::front(binary, &browser, &dir),
                 "attach-left" => attach::left(binary, &browser, &dir),
                 "attach-gone" => attach::gone(binary, &browser, &dir),
                 "attach-refused" => attach::refused(binary, &browser, &dir),

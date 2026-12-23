@@ -1,0 +1,11 @@
+// A sandboxed frame is heard from its first request on.
+probe "told-unheard-boxed" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect-no-request "**/style.css?pic" within-ms=1000 {
+            click "css=#boxed"
+        }
+    }
+}

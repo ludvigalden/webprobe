@@ -1,0 +1,16 @@
+// Each early form of a navigation holds.
+probe "told-commit" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        goto "/" wait-until=domcontentloaded
+        text "css=#loop" as=there
+        expect "${there}" eq "Loop"
+        reload wait-until=commit
+        wait "css=#loop" attached
+        reload wait-until=domcontentloaded
+        text "css=#loop" as=again
+        expect "${again}" eq "Loop"
+    }
+}

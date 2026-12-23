@@ -1,0 +1,11 @@
+// A link that saves a file asks for it.
+probe "told-unheard-save" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect-no-request "**/style.css?*" within-ms=1000 {
+            click "css=#save"
+        }
+    }
+}

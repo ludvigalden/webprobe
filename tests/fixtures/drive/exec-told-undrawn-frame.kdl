@@ -1,0 +1,13 @@
+// A frame that is not drawn shows nothing.
+probe "told-undrawn-frame" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq "1"
+        in-frame "css=#unseen" {
+            wait "css=#under" hidden timeout-ms=2000
+            wait "css=#under" visible timeout-ms=400
+        }
+    }
+}

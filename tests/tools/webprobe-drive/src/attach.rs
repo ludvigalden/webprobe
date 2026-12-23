@@ -165,7 +165,9 @@ fn answer(mut stream: TcpStream) {
          <button id=\"hash\" onclick=\"history.pushState(1,'','#a');history.back()\">hash</button>\
          <a id=\"slow\" download href=\"/file/slow.bin/32/1\">slow</a>\
          <a id=\"kept\" download href=\"/file/never.bin/0/1\" \
-            onclick=\"event.preventDefault()\">kept</a>"
+            onclick=\"event.preventDefault()\">kept</a>\
+         <input id=\"draft\"><script>if(location.pathname==='/ask')onbeforeunload=e=>{{e.preventDefault();\
+         localStorage.left='1';return 'stay?'}}</script>"
     );
     let _ = stream.write_all(
         format!(
@@ -271,6 +273,19 @@ impl Person {
             .map_err(|e| format!("the person's popup: {e}"))?;
         self.call("Target.detachFromTarget", json!({ "sessionId": session }))?;
         self.until(|person| Ok(person.pages()?.iter().any(|(_, url)| url.ends_with(path))))
+    }
+
+    /// What `expression` is in the tab `target`.
+    fn asks(&self, target: &str, expression: &str) -> Result<Value, String> {
+        let attach = json!({ "targetId": target, "flatten": true });
+        let session = text(&self.call("Target.attachToTarget", attach)?, "/sessionId")?;
+        let asked = json!({ "expression": expression, "returnByValue": true });
+        let answer = self
+            .transport
+            .call("Runtime.evaluate", asked, Some(&session), CALL)
+            .map_err(|e| format!("the person's tab: {e}"))?;
+        self.call("Target.detachFromTarget", json!({ "sessionId": session }))?;
+        Ok(answer.pointer("/result/value").cloned().unwrap_or_default())
     }
 
     /// The person clicks the first `selector` of the signed-in tab.
@@ -1004,6 +1019,54 @@ pub(super) fn session(binary: &str, browser: &Browser, dir: &Path) -> Result<(),
         return Err(format!("exit {exit:?}, the results are {results:?}"));
     }
     Ok(())
+}
+
+/// A page left with work unsaved, about which Chrome asks in front of
+/// everyone, never comes before the person, and still does what it does as
+/// it is left.
+pub(super) fn front(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let before = person.state()?;
+    let mine = before.0.iter().find(|(_, url)| url.ends_with("/mine"));
+    let mine = mine.ok_or("the person has no tab in front")?.0.clone();
+    let turn = "wait-at-least 900 reason=\"the person's turn\"";
+    let doc = page(
+        &site,
+        &format!(
+            "goto \"{0}/ask\"\n press \"a\" on=\"css=#draft\"\n goto \"{0}/run\"\n \
+             eval \"localStorage.left\" as=left reason=\"it was told\"\n \
+             expect \"${{left}}\" eq \"1\"\n {turn}\n {turn}",
+            site.url
+        ),
+    );
+    let live = spawn_live(
+        tool.command("run", &["--attach", &person.endpoint, "--format", "text"])?,
+        &document("", &doc),
+    )?;
+    live.until_granted()?;
+    let at = |path: &str| {
+        let at = |url: &str| url == format!("{}{path}", site.url);
+        person.until(|person| Ok(person.pages()?.iter().any(|(_, url)| at(url))))
+    };
+    at("/ask")?;
+    at("/run")?;
+    thread::sleep(Duration::from_millis(300));
+    let seen = person.asks(&mine, "document.visibilityState")?;
+    let (exit, stdout, stderr) = live.finish()?;
+    if exit != Some(0) {
+        return Err(format!("exit {exit:?}: {stdout}{stderr}"));
+    }
+    if seen != json!("visible") {
+        return Err(format!(
+            "the person's tab is {seen} as the run leaves a page"
+        ));
+    }
+    person.stands(&before, "the run")
 }
 
 /// Whatever a page of the run does, it is gone after the run, and no

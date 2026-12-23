@@ -1,0 +1,10 @@
+// A step's own limit holds where the page hangs.
+probe "told-limit" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq "1"
+        click "css=#loop" timeout-ms=1000
+    }
+}

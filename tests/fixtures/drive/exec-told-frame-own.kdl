@@ -1,0 +1,14 @@
+// Inside a frame its own width and its own animations are read.
+probe "told-frame-own" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#own" {
+            overflow-x as=o
+            expect "${o.scroll-width}" ge 900
+            blur
+            wait-animations-settled timeout-ms=400
+        }
+    }
+}
