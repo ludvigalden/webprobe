@@ -76,7 +76,8 @@ secret-source vaultmod {
   (`"python3" "tools/inbox.py"`) counts from there, not from `--root`.
 - What a provider writes to stderr is kept in the run's
   `logs/provider-<name>.log`; one that ends before it says hello fails
-  with the last line of it.
+  with the path of that file, not with its words: they can hold a value
+  `env-pass` gave it, which webprobe does not know as a secret.
 - `env-pass` lists the environment variables the provider receives.
   Apart from `PATH`, `HOME` and `LANG`, nothing else is passed.
 - `timeout-ms` bounds each call. `secret-ops` marks operations whose
