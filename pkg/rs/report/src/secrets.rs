@@ -368,6 +368,7 @@ impl Secrets {
             self.values
                 .sort_by_key(|known| std::cmp::Reverse(known.letters.len()));
         }
+        texts.extend(respelled(value));
         for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
@@ -949,4 +950,26 @@ fn redact_capture_entry(
         redact_value(inline, secrets, true)?;
     }
     Ok(())
+}
+
+/// How webprobe's own reads and a browser write a value that holds blanks
+/// or stands in a host name: a text read makes one space of every run of
+/// blanks, an address drops the line breaks, a host is written small.
+fn respelled(value: &str) -> Vec<String> {
+    /// What is left must still be long enough to be no chance match.
+    const FLOOR: usize = 6;
+    let one_space = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let no_breaks: String = value
+        .chars()
+        .filter(|c| !matches!(c, '\n' | '\r' | '\t'))
+        .collect();
+    let mut spelled = vec![one_space, no_breaks];
+    if value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+    {
+        spelled.push(value.to_ascii_lowercase());
+    }
+    spelled.retain(|text| text != value && text.len() >= FLOOR);
+    spelled
 }
