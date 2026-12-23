@@ -1,0 +1,12 @@
+// A picture answers to both names of its role.
+probe "told-picture" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    count "role=img[name=\"A picture\"]" as=short
+    count "role=image[name=\"A picture\"]" as=long
+    expect "${short}${long}" eq "11"
+  }
+}

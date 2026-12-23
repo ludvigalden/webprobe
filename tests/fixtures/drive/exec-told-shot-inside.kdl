@@ -1,0 +1,12 @@
+// An element scrolled out of a box shows itself, not what lies there.
+probe "told-shot-inside" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    screenshot target="css=#inside" as=shot
+    pixels "${shot}" sample at="20,20" as=there
+    expect "${there}" eq "rgb(0, 200, 0)"
+  }
+}

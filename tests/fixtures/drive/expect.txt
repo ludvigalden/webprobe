@@ -1530,3 +1530,20 @@ exec-told-named-light mode=exec doc=told-named page=told6.html exit=0
 exec-told-named-full mode=exec doc=told-named page=told6.html class=full exit=0
 exec-told-papers-light mode=exec doc=told-papers page=told6.html exit=3 codes=action-no-effect stdout=is%20no%20file%20field
 exec-told-papers-full mode=exec doc=told-papers page=told6.html class=full exit=3 codes=action-no-effect stdout=is%20no%20file%20field
+# What a check once held over by mistake: each failed, or passed, for a
+# reason it did not name.
+exec-told-socket-full mode=exec doc=told-socket page=told7.html class=full exit=1 stdout=ws://localhost:9/live
+exec-told-own-address-light mode=exec doc=told-own-address page=told7.html exit=0
+exec-told-own-address-full mode=exec doc=told-own-address page=told7.html class=full exit=0
+exec-told-no-element-light mode=exec doc=told-no-element page=told7.html exit=3 codes=step-timeout stdout=nothing%20matches%20it
+exec-told-no-element-full mode=exec doc=told-no-element page=told7.html class=full exit=3 codes=step-timeout stdout=nothing%20matches%20it
+exec-told-shadow-focus-light mode=exec doc=told-shadow-focus page=told7.html exit=0
+exec-told-shadow-focus-full mode=exec doc=told-shadow-focus page=told7.html class=full exit=0
+exec-told-emulate-both-full mode=exec doc=told-emulate-both page=told7.html class=full exit=0
+exec-told-shot-inside-full mode=exec doc=told-shot-inside page=told7.html class=full exit=0
+exec-told-hidden-place-full mode=exec doc=told-hidden-place page=told7.html class=full exit=0
+exec-told-font-absent-full mode=exec doc=told-font-absent page=told7.html class=full exit=3 codes=step-timeout stdout=font%20Absent%20could%20not%20be%20loaded
+exec-told-until-found-full mode=exec doc=told-until-found page=told7.html class=full exit=0
+exec-told-picture-light mode=exec doc=told-picture page=told7.html exit=0
+exec-told-picture-full mode=exec doc=told-picture page=told7.html class=full exit=0
+exec-told-dropped-full mode=exec doc=told-dropped page=told7.html class=full hops=1 exit=0

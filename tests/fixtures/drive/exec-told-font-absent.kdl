@@ -1,0 +1,12 @@
+// A font that could not be loaded is named.
+probe "told-font-absent" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    expect "1" eq "1"
+    eval "document.fonts.load('9px Absent').then(() => 1, () => 1)" reason="the face is asked for"
+    wait-fonts timeout-ms=500
+  }
+}

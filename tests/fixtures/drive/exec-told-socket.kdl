@@ -1,0 +1,12 @@
+// A socket to another origin leaves the page as any request does.
+probe "told-socket" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard external=block
+  page {
+    goto "/"
+    click "css=#socket"
+    wait-at-least 200 reason="the socket is told of as it opens"
+    expect "1" eq "1"
+  }
+}

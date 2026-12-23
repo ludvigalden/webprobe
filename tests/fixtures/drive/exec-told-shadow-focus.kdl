@@ -1,0 +1,15 @@
+// The focus inside a shadow root is its field's, and within the host.
+probe "told-shadow-focus" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    focus "label=Inner"
+    wait "label=Inner" focused timeout-ms=500
+    wait "role=button[name=\"Beside\"]" not-focused timeout-ms=500
+    expect-focused "label=Inner"
+    expect-focused within="css=#host"
+    expect "1" eq "1"
+  }
+}

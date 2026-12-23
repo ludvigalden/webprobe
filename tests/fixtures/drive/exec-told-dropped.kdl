@@ -1,0 +1,11 @@
+// An answer the page dropped still has its status.
+probe "told-dropped" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    response "**/cut.bin" as=answer timeout-ms=4000 { click "css=#drop"; }
+    expect "${answer.status}" eq "200"
+  }
+}
