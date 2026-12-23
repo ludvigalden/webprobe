@@ -1,0 +1,15 @@
+// A loop over an empty list says that nothing ran.
+probe "told-none" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=warn
+    page {
+        goto "/"
+        list "css=.none" as=rows {
+            field "name" text
+        }
+        each "${rows}" as=row limit=5 {
+            expect "${row.name}" ne ""
+        }
+    }
+}

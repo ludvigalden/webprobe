@@ -1,0 +1,12 @@
+// A name without its `${…}` is plain text: the check would hold whatever
+// the page shows.
+probe "operand-unmarked" {
+    class light
+    page {
+        goto "about:blank"
+        title as=total
+        expect "$total" ne ""
+        expect "{total}" ne "0"
+        expect "$5" eq "$5"
+    }
+}

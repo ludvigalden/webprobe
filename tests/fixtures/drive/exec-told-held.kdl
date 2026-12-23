@@ -1,0 +1,11 @@
+// A form the browser keeps back is told on both classes.
+probe "told-held" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=warn
+    page {
+        goto "/"
+        click "css=#send"
+        expect "1" eq "1"
+    }
+}

@@ -1498,3 +1498,13 @@ exec-named-frame-frame mode=exec doc=named-frame page=named-frame.html class=ful
 exec-named-frame-twice mode=exec doc=named-frame page=named-twice.html class=full exit=0
 exec-named-throw mode=exec doc=named-throw page=named-throw.html class=full exit=3 codes=eval-failed
 exec-named-long mode=exec doc=named-long page=named-long.html class=full exit=0 stdout=too%20long%20to%20show stdout-lacks=xxxx
+exec-told-moved-light mode=exec doc=told-moved page=told4.html exit=3 codes=locator-zero stdout=the%20page%20is%20at%20http
+exec-told-moved-full mode=exec doc=told-moved page=told4.html class=full exit=3 codes=locator-zero stdout=the%20page%20is%20at%20http
+exec-told-held-light mode=exec doc=told-held page=told4.html exit=0 stdout=while%20input[name=email]%20is%20not%20valid
+exec-told-held-full mode=exec doc=told-held page=told4.html class=full exit=0 stdout=while%20input[name=email]%20is%20not%20valid
+exec-told-near-answer-light mode=exec doc=told-near-answer page=told4.html exit=3 codes=response-unmatched stdout=a%20POST%20answer%20did
+exec-told-near-answer-full mode=exec doc=told-near-answer page=told4.html class=full exit=3 codes=response-unmatched stdout=a%20POST%20answer%20did
+exec-told-words-light mode=exec doc=told-words page=told4.html exit=0
+exec-told-words-full mode=exec doc=told-words page=told4.html class=full exit=0
+exec-told-shot-full mode=exec doc=told-shot page=told4.html class=full exit=0
+exec-told-none-light mode=exec doc=told-none page=told4.html exit=5 stdout=nothing%20in%20the%20block%20ran
