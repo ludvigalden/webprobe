@@ -115,6 +115,18 @@ host builds against are in `session_wire.md`.
    `level: "trace"` to stream every step, including what each action
    observed. The session's run directory records `trace` whatever the
    level.
+   The lines, with the fields each needs:
+
+   ```json
+   {"v":1,"id":"i1","type":"init","version":1,"class":"full","root":"."}
+   {"v":1,"id":"c1","type":"run","kdl":"goto \"http://localhost:8080/\"\ntext \"css=h1\" as=title"}
+   {"v":1,"id":"c2","type":"op","op":"click","args":{"target":"css=#save"},"deadline_ms":10000}
+   {"v":1,"id":"x1","type":"close"}
+   ```
+
+   `args` holds a node's fields by the names `webprobe schema` gives them.
+   Steps with no `page` around them go on in the page the last such command
+   left.
 5. On `close`, or when stdin reaches end of file, webprobe finishes the
    running command, writes a `summary`, releases the lease and exits.
    Commands read after `close` are not answered. End of file without
@@ -336,7 +348,7 @@ order, `path` is the address its `step` event carries (`cmd:<id>/…`),
 wraps around a segment; `null` for a step with no line), `label` its `label=`, `status` its
 step status (`FAIL` or `error`) and `code` the code naming the cause
 (`null` when it names none). A command that ended on a deadline, a
-cancel or infrastructure carries none: read its `reason`.
+cancel or infrastructure carries none: read its `precedence_reason`.
 
 ### Headers and clean state on one command
 

@@ -129,7 +129,9 @@ the DOM element, not to screen coordinates; keys go to the focused
 element; `wait … visible` and `wait … hidden` are judged from the
 element's connection and its `display`/`visibility` cascade, the same
 rule on both classes; `text` is whitespace-normalised `textContent` on
-both classes.
+both classes, which holds nothing of a shadow root and nothing a page
+puts in a slot of one: read a slotted title by its own locator, not
+through the dialog that shows it.
 
 ## Resolution
 

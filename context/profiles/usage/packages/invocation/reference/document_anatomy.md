@@ -733,7 +733,11 @@ disabled option. `fill "css=#q" ""` clears a field.
 by the text a reader sees.
 
 `press <key>…` types its keys one after another, never as a chord; a
-modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
+modifier rides one key as `Shift+c` or `Control+a`. A key is a letter or
+digit without accent, `Enter`, `Tab`, `Escape`, `Space`, `Backspace`,
+`Delete`, `Home`, `End`, `PageUp`, `PageDown` or `ArrowUp`, `ArrowDown`,
+`ArrowLeft`, `ArrowRight`; `Shift` with a digit types the sign on it of a US
+keyboard (`Shift+1` is `!`). Other signs, a full stop say, go in with `fill`. `on=<locator>`
 focuses the target once, before the first key. `Enter` breaks a line in
 a textarea and submits a form from its field, as a keyboard's does. A key
 under `Control`, `Alt` or `Meta` types nothing: the page hears the

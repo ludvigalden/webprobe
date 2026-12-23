@@ -372,8 +372,10 @@ What webprobe does there:
   the browser. A tab a page opens comes to the front, as chromium opens it,
   and is closed at once, between two commands of a session too; one that
   opens inside a `download` block stays until the block ends. What the
-  person types while it is in front goes to it, and the tab they used last
-  is in front again right after. Three things are not given back: another
+  person types while it is in front goes to it, and their tab is in front
+  again right after: the one brought into view last, or beside which the
+  run's page opened. Of windows that stand side by side, Chrome does not say
+  into which the person clicked since, so it may be the other one. Three things are not given back: another
   program the person was in, which Chrome came in front of; a full screen;
   and a question of their own page (`confirm`, `prompt`), which Chrome
   answers with Cancel as its tab is hidden. Run a document that opens tabs
