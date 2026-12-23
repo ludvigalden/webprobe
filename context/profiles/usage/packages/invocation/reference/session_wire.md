@@ -21,7 +21,9 @@ against.
 3. Each command the session starts ends with exactly one `result`,
    the command's last line, with its `id`. Events of the command
    (`accepted`, `step`, `provider_call`, notes) come before it. `close`
-   is the one command without a result, and a `provide` answers a
+   is the one command without a result. One that a deadline, a `cancel` or
+   a failure stopped tells the steps it finished too, and its
+   `precedence_reason` names the step it stopped in. A `provide` answers a
    `provider_call` and is no command. The guarantee covers the commands
    the session starts, not every line it read. The channel is FIFO and
    the reader runs ahead of the commands:

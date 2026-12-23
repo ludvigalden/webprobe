@@ -543,6 +543,10 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
+/// What a miss on a page that never went anywhere says of it.
+const UNOPENED: &str = "the page has opened no address, so it is blank (a `page` without a name \
+                        closes at its block's end)";
+
 /// An `eval` answer is bounded: at most 64 KiB of JSON, at most 5 s.
 const EVAL_RETURN_MAX_BYTES: usize = 64 * 1024;
 
@@ -795,6 +799,10 @@ pub(crate) struct SessionScope {
     capture_seq: u64,
     /// The capture files the latest segment's read-back withheld.
     pub(crate) withheld: Vec<String>,
+    /// The events of a segment that ended without a verdict of its own.
+    pub(crate) walked: Vec<Event>,
+    /// The step such a segment ended in, by its name and line.
+    pub(crate) stopped: Option<(String, u32)>,
 }
 
 impl SessionScope {
@@ -819,6 +827,8 @@ impl SessionScope {
         self.bindings.clear();
         self.allowed.clear();
         self.withheld.clear();
+        self.walked.clear();
+        self.stopped = None;
     }
 
     /// Bind one string value; the caller has already refused a rebind.
@@ -894,6 +904,7 @@ pub(crate) fn execute(
         landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
+        stopped: None,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1086,6 +1097,7 @@ pub(crate) fn execute_segment(
         landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
+        stopped: None,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1180,6 +1192,8 @@ pub(crate) fn execute_segment(
         // The withheld files are the session's to apply, whichever way
         // the command ended; a read-back that fails is the failure.
         scope.withheld = interp.scan_capture_files()?;
+        scope.walked = std::mem::take(&mut interp.events);
+        scope.stopped = interp.stopped.take();
     }
     walked?;
     let mut withheld = Vec::new();
@@ -1221,6 +1235,8 @@ struct Interp<'a, 'p> {
     pieces: BTreeSet<String>,
     /// Where the last navigation step left its page.
     landed: Option<String>,
+    /// The step a session's segment ended in without a verdict.
+    stopped: Option<(String, u32)>,
     /// The params the caller gave no value and the header no default,
     /// and whether each is secret.
     unset_params: BTreeMap<String, bool>,
@@ -1522,6 +1538,7 @@ impl Interp<'_, '_> {
                 self.failed(error, &info, detail, started)
             }
             Ok(_) => {
+                self.landed = None;
                 // What the last step brought about is judged before the page
                 // and its observations go.
                 let flow = self
@@ -2246,9 +2263,12 @@ impl Interp<'_, '_> {
     }
 
     /// A failure that ends the whole run has no step record, so its words
-    /// name the step it met: the innermost one, once. A session's command
-    /// is lines the host did not write, so it names none there.
+    /// name the step it met: the innermost one, once. A session, which
+    /// writes lines of its own around a command, says it itself.
     fn placed(&mut self, mut failure: Failure, step: &Step) -> Failure {
+        if self.session.is_some() && self.stopped.is_none() {
+            self.stopped = Some((name_of(step).to_owned(), site_of(step).line));
+        }
         if failure.exit == Exit::Infra
             && self.session.is_none()
             && !std::mem::replace(&mut self.placed, true)
@@ -2607,7 +2627,12 @@ impl Interp<'_, '_> {
                 Ok(target) => self
                     .driver
                     .wait_for(&target, *state, timeout)
-                    .map(|ms| format!("{} after {ms} ms", state_word(*state))),
+                    .and_then(|ms| match state {
+                        ElementState::Hidden | ElementState::Detached if self.unopened() => {
+                            Err(PageError::LocatorZero(target))
+                        }
+                        _ => Ok(format!("{} after {ms} ms", state_word(*state))),
+                    }),
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             },
             Step::WaitNetworkIdle {
@@ -3213,10 +3238,10 @@ impl Interp<'_, '_> {
                 }
             }
             Step::Count { target, .. } => match self.interp(target) {
-                Ok(target) => self
-                    .driver
-                    .count(&target)
-                    .map(|count| Val::Scalar(Scalar::Str(count.to_string()))),
+                Ok(target) => self.driver.count(&target).and_then(|count| match count {
+                    0 if self.unopened() => Err(PageError::LocatorZero(target)),
+                    _ => Ok(Val::Scalar(Scalar::Str(count.to_string()))),
+                }),
                 Err(why) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
@@ -3247,9 +3272,14 @@ impl Interp<'_, '_> {
                     }
                 };
                 match self.interp(target) {
-                    Ok(target) => self.driver.read_list(&target, &wanted, *limit).map(|rows| {
-                        Val::List(rows.into_iter().map(|row| list_row(&wanted, row)).collect())
-                    }),
+                    Ok(target) => match self.driver.read_list(&target, &wanted, *limit) {
+                        Ok(rows) if rows.is_empty() && self.unopened() => {
+                            Err(PageError::LocatorZero(target))
+                        }
+                        read => read.map(|rows| {
+                            Val::List(rows.into_iter().map(|row| list_row(&wanted, row)).collect())
+                        }),
+                    },
                     Err(why) => {
                         return self.error_flow(detail, &info, Code::UnsetVariable, why);
                     }
@@ -4854,6 +4884,7 @@ impl Interp<'_, '_> {
         match self.driver.bind_popup(name, timeout) {
             Ok(url) => {
                 self.allow_origin(&url);
+                self.landed = Some(url.clone());
                 let mut detail = detail;
                 detail.observed = Some(format!("popup {name} at {url}"));
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -7337,7 +7368,7 @@ impl Interp<'_, '_> {
                     Ok(self.optional_miss(detail, code, message, started))
                 } else {
                     let lost = match &error {
-                        PageError::LocatorZero(_) => true,
+                        PageError::LocatorZero(_) | PageError::LocatorOrdinalRange(_, _, 0) => true,
                         PageError::TimedOut(what, _) => {
                             what.starts_with("the download") || what.contains("nothing matched it")
                         }
@@ -7357,15 +7388,26 @@ impl Interp<'_, '_> {
         let url = self.driver.page_url().ok()?;
         let moved = match &self.landed {
             Some(landed) => other_document(landed, &url),
+            None if url == "about:blank" => return Some(format!("; {UNOPENED}")),
             None => !url.starts_with("about:"),
         };
+        let since = self.landed.as_ref().map_or("", |_| " by now");
         let shown = self.shown(&[], url);
         moved.then(|| {
             format!(
-                "; the page is at {} by now",
+                "; the page is at {}{since}",
                 webprobe_report::operand_head(&shown)
             )
         })
+    }
+
+    /// Whether the page is the blank one every page begins as, with
+    /// nothing written into it: that an element is not there says nothing
+    /// of the page the document means.
+    fn unopened(&mut self) -> bool {
+        self.landed.is_none()
+            && self.driver.page_url().is_ok_and(|url| url == "about:blank")
+            && matches!(self.driver.count("css=body *"), Ok(0))
     }
 
     /// A secret under the floor, refused before it binds. An
@@ -7799,6 +7841,23 @@ impl Interp<'_, '_> {
                         })?,
                     Val::List(rows) if field == "count" => {
                         Val::Scalar(Scalar::Str(rows.len().to_string()))
+                    }
+                    Val::List(rows) => {
+                        let first = match rows.first() {
+                            Some(Row::Record(fields)) => {
+                                let has: Vec<&str> =
+                                    fields.iter().map(|(field, _)| field.as_str()).collect();
+                                format!(", each with {}", has.join(", "))
+                            }
+                            _ => String::new(),
+                        };
+                        return Err(format!(
+                            "`${{{name}}}` is a list of {}{first}, so `.{field}` names nothing: \
+                             take one by its place, as `${{{name}[0]…}}`, or each in turn with \
+                             `each`",
+                            rows.len()
+                        )
+                        .into());
                     }
                     _ => {
                         return Err(format!(

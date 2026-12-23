@@ -1392,6 +1392,12 @@ impl CdpPage {
                 {
                     return Err(refused_by(guard, origin));
                 }
+                // An error answer without a body: what the server said.
+                if reason == "net::ERR_HTTP_RESPONSE_CODE_FAILURE"
+                    && let Ok(Some(status)) = self.heard_status(&answers)
+                {
+                    holds_page(status)?;
+                }
                 let reason = match reason {
                     "net::ERR_ABORTED" => {
                         "net::ERR_ABORTED: the address answers with a file or with nothing, not a \

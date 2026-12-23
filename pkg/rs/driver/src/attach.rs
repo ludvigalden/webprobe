@@ -248,7 +248,9 @@ impl Owned {
         if closed {
             self.remove(target);
         }
-        if let Some(front) = front {
+        if let Some(front) = front
+            && !self.in_front(&front)
+        {
             self.give_front_back(front);
         }
         *last = Some(Instant::now());
@@ -259,17 +261,40 @@ impl Owned {
     /// The person's tabs, by when each was last brought into view. A click
     /// into a window that stands in view already is not told.
     fn theirs(&self) -> Vec<String> {
+        let mut tabs = self.tabs();
+        self.adopt_created();
+        tabs.retain(|id| !self.opened(id));
+        tabs
+    }
+
+    /// Whether the browser went back to this tab by itself, as it does
+    /// where the page that closed stood beside it: the cursor is then where
+    /// the person had it, in the address bar too, while a tab brought to
+    /// the front takes it into its page.
+    fn in_front(&self, tab: &str) -> bool {
+        let until = Instant::now() + NAMED_CAP;
+        loop {
+            if self.tabs().first().is_some_and(|first| first == tab) {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Every tab of the browser, the one brought into view last first.
+    fn tabs(&self) -> Vec<String> {
         const LIST_MAX: u64 = 8 << 20;
         let tabs = ask(self.endpoint, "/json/list", LIST_MAX)
             .ok()
             .and_then(|body| serde_json::from_slice::<Vec<Value>>(&body).ok());
-        self.adopt_created();
         let text = |tab: &Value, key: &str| tab.get(key)?.as_str().map(str::to_owned);
         tabs.unwrap_or_default()
             .iter()
             .filter(|tab| text(tab, "type").as_deref() == Some("page"))
             .filter_map(|tab| text(tab, "id"))
-            .filter(|id| !self.opened(id))
             .collect()
     }
 

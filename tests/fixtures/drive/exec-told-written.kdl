@@ -1,0 +1,11 @@
+// A blank page a script wrote into is read as any other.
+probe "told-written" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        eval reason="writes the page itself" "document.body.innerHTML='<p>a</p>'"
+        count "css=.error" as=errors
+        expect "${errors}" eq 0
+        wait "css=.spinner" hidden
+    }
+}

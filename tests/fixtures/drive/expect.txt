@@ -1581,3 +1581,16 @@ exec-told-plain-page-full mode=exec doc=told-plain-page page=told13.html class=f
 exec-told-unread-full mode=exec doc=told-unread page=told13.html class=full exit=0 hops=1
 exec-told-folder-full mode=exec doc=told-folder page=told13.html class=full exit=3 codes=action-no-effect stdout=a%20person%20could%20not
 exec-told-rtl-full mode=exec doc=told-rtl page=told14.html class=full exit=3 codes=screenshot-failed
+exec-told-odd-space-light mode=exec doc=told-odd-space page=told.html exit=1 stdout="Total:%201\u{a0}299%20kr"%20contains%20"1%20299"
+exec-told-empty-answer-light mode=exec doc=told-empty-answer exit=3 codes=navigation-failed stdout=HTTP%20404
+exec-told-empty-answer-full mode=exec doc=told-empty-answer class=full exit=3 codes=navigation-failed stdout=HTTP%20404
+exec-told-unopened-light mode=exec doc=told-unopened exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-unopened-full mode=exec doc=told-unopened class=full exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-unopened-wait-light mode=exec doc=told-unopened-wait page=told.html exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-unopened-wait-full mode=exec doc=told-unopened-wait page=told.html class=full exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-written-full mode=exec doc=told-written page=told.html class=full exit=0
+exec-told-stored-key-light mode=exec doc=told-stored-key page=told.html exit=3 stdout=is%20a%20list%20of%201,%20each%20with%20key,%20value
+# What a command did before its deadline ended it is told, with the step
+# it ended in.
+session-deadline-steps-light mode=session doc=deadline-steps exit=3 codes=command-timeout statuses=error stdout="observed":"Exec%20fixture"
+session-deadline-steps-full mode=session doc=deadline-steps class=full exit=3 codes=command-timeout statuses=error stdout=in%20`wait`%20at%20line%204

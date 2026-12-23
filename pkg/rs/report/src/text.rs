@@ -161,7 +161,8 @@ pub(crate) fn judged(step: &crate::outcome::Step) -> Option<String> {
 }
 
 /// Whether what tells two values apart is nothing a reader sees: one is
-/// empty or begins or ends in space, or they differ in space alone.
+/// empty or begins or ends in space, they differ in space alone, or one
+/// holds a space or an accent of another kind than the other.
 fn unseen(left: &str, right: &str) -> bool {
     let bare = |text: &str| text.is_empty() || text.trim() != text;
     let words = |text: &str| {
@@ -169,10 +170,21 @@ fn unseen(left: &str, right: &str) -> bool {
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
-    bare(left) || bare(right) || (left != right && words(left) == words(right))
+    let odd = |text: &str| text.contains(odd);
+    bare(left)
+        || bare(right)
+        || (left != right && words(left) == words(right))
+        || odd(left) != odd(right)
 }
 
-/// `text` in quotes, its spaces but the plain one spelled out.
+/// A space that looks like the plain one, or an accent written apart from
+/// its letter.
+fn odd(char: char) -> bool {
+    (char.is_whitespace() && !char.is_ascii()) || ('\u{300}'..='\u{36f}').contains(&char)
+}
+
+/// `text` in quotes, its spaces but the plain one spelled out, and the
+/// accents apart from their letters.
 fn quoted(text: &str) -> String {
     let mut shown = String::with_capacity(text.len() + 2);
     shown.push('"');
@@ -183,7 +195,9 @@ fn quoted(text: &str) -> String {
             '\n' => shown.push_str("\\n"),
             '\t' => shown.push_str("\\t"),
             '\r' => shown.push_str("\\r"),
-            _ if char.is_whitespace() => shown.push_str(&format!("\\u{{{:x}}}", u32::from(char))),
+            _ if char.is_whitespace() || odd(char) => {
+                shown.push_str(&format!("\\u{{{:x}}}", u32::from(char)))
+            }
             _ => shown.push(char),
         }
     }

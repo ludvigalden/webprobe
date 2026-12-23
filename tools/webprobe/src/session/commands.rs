@@ -1225,7 +1225,10 @@ impl Runner<'_> {
         // walk as if it had passed: the command fails closed as
         // `command-timeout`, never `pass`.
         let walked = match walked {
-            Ok(_) if overran => Err(Failure::command_timeout(id)),
+            Ok(vetted) if overran => {
+                self.scope.walked = vetted.events;
+                Err(Failure::command_timeout(id))
+            }
             other => other,
         };
         // The command's headers end with it, on every page it leaves
@@ -1294,7 +1297,19 @@ impl Runner<'_> {
                     crate::SessionAbort::No => (Status::Infra, None),
                 };
                 let cancelled = abort == crate::SessionAbort::Cancelled;
-                let message = failure.message.clone();
+                // What it did until then is told all the same. A cancelled
+                // command weighs nothing, so the session does not count it.
+                let walked = std::mem::take(&mut self.scope.walked);
+                for event in &walked {
+                    self.tell(id, event, !cancelled);
+                }
+                let mut message = failure.message.clone();
+                if let Some((node, line)) = self.scope.stopped.take() {
+                    message = format!("{message}, in `{node}`");
+                    if let Some(line) = line.checked_sub(self.wrap_lines).filter(|line| *line > 0) {
+                        message = format!("{message} at line {line}");
+                    }
+                }
                 let mut extra = json!({
                     "precedence_reason": message,
                     "retryable": failure.retryable(failure.exit.retryable_default()),
@@ -1342,6 +1357,40 @@ impl Runner<'_> {
         withheld
     }
 
+    /// Tell one event of a walked segment: on the wire where the level
+    /// takes it, in the run tree, and in the session's own records, whose
+    /// report a step enters where it `counts`. The wire number of a step
+    /// that was written.
+    fn tell(&mut self, id: &str, event: &Event, counts: bool) -> Option<u64> {
+        let admitted = self.level.admits(event.grade());
+        if admitted && matches!(event, Event::Note(_) | Event::Progress(_)) {
+            self.record(event);
+            return None;
+        }
+        let mut told = None;
+        if let Event::Step(step) = event
+            && admitted
+        {
+            let vault = self.vault();
+            told = self.wire.step(id, step, &vault);
+        }
+        // The run lock is released before `keep`, which takes it again to
+        // read the vault.
+        {
+            let mut run = interrupt::lock(self.shared);
+            if let Some(recorder) = run.recorder.as_mut() {
+                let _ = recorder.emit(event.clone());
+            }
+        }
+        self.keep(event);
+        if let Event::Step(step) = event
+            && counts
+        {
+            self.report.push((**step).clone());
+        }
+        told
+    }
+
     /// Stream a walked segment's events, then decide its status from
     /// the exit function over its records: a segment that ran steps
     /// but no checks is a pass, not a vacuity.
@@ -1354,43 +1403,14 @@ impl Runner<'_> {
             entry.seq = None;
         }
         for event in &vetted.events {
-            match event {
-                Event::Step(step) => {
-                    if self.level.admits(event.grade()) {
-                        // The manifest element of a step on the wire
-                        // carries the number the event was written under,
-                        // and none when nothing was written.
-                        if let Some(wire_seq) = self.wire.step(id, step, &vault) {
-                            let path = format!("cmd:{id}/{}", step.detail().path);
-                            if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
-                                entry.seq = Some(wire_seq);
-                            }
-                        }
-                    }
-                    {
-                        let mut run = interrupt::lock(self.shared);
-                        if let Some(recorder) = run.recorder.as_mut() {
-                            let _ = recorder.emit(event.clone());
-                        }
-                    }
-                    self.keep(event);
-                    self.report.push((**step).clone());
-                }
-                other @ (Event::Note(_) | Event::Progress(_))
-                    if self.level.admits(other.grade()) =>
-                {
-                    self.record(other);
-                }
-                other => {
-                    // The run lock is released before `keep`, which
-                    // takes it again to read the vault.
-                    {
-                        let mut run = interrupt::lock(self.shared);
-                        if let Some(recorder) = run.recorder.as_mut() {
-                            let _ = recorder.emit(other.clone());
-                        }
-                    }
-                    self.keep(other);
+            let told = self.tell(id, event, true);
+            // The manifest element of a step on the wire carries the
+            // number the event was written under, and none when nothing
+            // was written.
+            if let (Event::Step(step), Some(wire_seq)) = (event, told) {
+                let path = format!("cmd:{id}/{}", step.detail().path);
+                if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
+                    entry.seq = Some(wire_seq);
                 }
             }
         }

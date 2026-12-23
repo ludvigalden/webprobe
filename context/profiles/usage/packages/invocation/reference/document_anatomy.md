@@ -188,7 +188,9 @@ client-certificate and browser-profile forms: `client-cert`,
 `ignore-https-errors`; the pass-through opt-ins `identity` and `proxy`
 (below) are context options too. Teardown runs whatever the outcome.
 
-An anonymous `page` closes at its block's end. A `page "name"` stays open:
+An anonymous `page` closes at its block's end, and the next one is new
+and blank: a `count`, `list` or `wait … hidden` that finds nothing on a
+page no address was opened on ends `locator-zero`. A `page "name"` stays open:
 a later `page "name"` in the same context comes back to it as it was left,
 whatever page was open between, until `close-page "name"` or the context's
 end.
@@ -701,7 +703,7 @@ tap "css=#menu"                                     // a finger's touch
 wheel "css=#map" 0 120                              // over the element, by x and y pixels
 mouse-path "css=#send" steps=8                      // moves the pointer to the element, no button held: nothing drags
 hit-test 10 200 as=hit                              // what lies at x, y in the window
-storage local as=kept                               // or `session`; then ${kept.theme}
+storage local as=kept                               // or `session`; a list: ${kept[0].key}, ${kept[0].value}
 ```
 
 A `download` block holds the step that starts the file:

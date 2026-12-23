@@ -401,7 +401,8 @@ What webprobe does there:
   the person would paste with the middle button.
 - A page outside a named `context` is signed in as the browser is, and
   leaves what visiting does: cookies and storage, history, what it typed as
-  suggestions for the field, a service worker. A `context` with a name is
+  suggestions for the field, a service worker, a line in the list of
+  downloads. A `context` with a name is
   separate, starts empty, has a window of its own and is deleted at the
   end: prefer one wherever the run needs no sign-in.
 - With several profiles open, the pages open in the one whose window was

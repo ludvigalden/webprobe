@@ -321,7 +321,8 @@ command the session has read:
 The cancel then gets its own result, a `pass` naming the `target` and
 whether it `applied`. A cancel naming an id the session never read is
 a protocol violation (exit 6). A cancelled command weighs nothing in
-the session's exit. `cancelled` is `true` only on a result that is
+the session's exit: the steps it finished, a FAIL included, are told on
+the wire and in the run directory, and the `summary` does not count them. `cancelled` is `true` only on a result that is
 still `interrupted`: a cancelled command whose result the transcript
 turned into a failure says `false`.
 
