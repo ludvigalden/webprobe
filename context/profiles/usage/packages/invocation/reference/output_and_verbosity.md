@@ -251,9 +251,13 @@ redacts secrets before encoding, so redaction holds in every encoding,
 at every level, and in every text artifact. It knows a value as it is
 written, in base64 of its own, and with any of its characters escaped
 as an address, a sent form, HTML, JSON or a quoted string escapes
-them, whichever ones the page or its server chose to escape. What changes a value in another way (reverses, hashes or
-cuts it, encodes it twice or together with other text, as `Basic`
-credentials are) shows what no redaction can know. Redacted values print as
+them, whichever ones the page or its server chose to escape. It also
+knows a value of several lines in the one line a text read makes of it,
+and one that can stand in a host name in small letters. What changes a
+value in another way (reverses, hashes or cuts it, writes it in other
+letters, in hexadecimal, as `head-hex` does, or in the escapes of CSS,
+encodes it twice or together with other text, as `Basic` credentials
+are) shows what no redaction can know. Redacted values print as
 `«secret:<name>»`; comparisons on secrets run on the real values and
 print redacted operands. There is no flag that reveals them. A secret
 shorter than 4 bytes is refused rather than redacted (see

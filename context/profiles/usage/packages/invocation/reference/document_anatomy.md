@@ -1121,6 +1121,10 @@ where hidden parts, pictures or line breaks make up a name, `~=` or
 `testid=` holds on both. Which elements have a role differs at the edges
 too: a button marked `role="presentation"` counts as one on full alone, a
 control under `content-visibility: hidden` on light alone.
+Steps that name an element read the frame's; so do `expect-focused`,
+`overflow-x`, `html`, `wait-animations-settled` and `wait-fonts` without
+one. `title`, `url`, `eval`, `hit-test`, `console` and a `screenshot` of no
+target are the page's there too.
 A frame whose document is of another origin (a payment form, say) is not
 entered: `goto` its own address where that is enough.
 

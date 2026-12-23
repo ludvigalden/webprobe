@@ -372,7 +372,16 @@ What webprobe does there:
   the browser. A tab a page opens comes to the front, as chromium opens it,
   and is closed at once, between two commands of a session too; one that
   opens inside a `download` block stays until the block ends. What the
-  person types while it is in front goes to it.
+  person types while it is in front goes to it, and the tab they used last
+  is in front again right after. Three things are not given back: another
+  program the person was in, which Chrome came in front of; a full screen;
+  and a question of their own page (`confirm`, `prompt`), which Chrome
+  answers with Cancel as its tab is hidden. Run a document that opens tabs
+  in a browser nobody works in.
+- A page of the run is left without Chrome's question about unsaved
+  changes: its own code still runs as it is left.
+- On Linux a key that selects text (`Control+a`) replaces the selection
+  the person would paste with the middle button.
 - A page outside a named `context` is signed in as the browser is, and
   leaves what visiting does: cookies and storage, history, what it typed as
   suggestions for the field, a service worker. A `context` with a name is
