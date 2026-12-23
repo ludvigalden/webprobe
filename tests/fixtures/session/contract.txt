@@ -29,6 +29,7 @@ context-journey-full.ndjson        valid
 context-same-page.ndjson           valid
 # a segment refused at vet is an invalid result: the wire line is valid
 context-light-refused.ndjson       valid
+deadline-steps.ndjson              valid
 deadline.ndjson                    valid
 # an empty line is no end of input
 empty-line.ndjson                  invalid=3 refused=violation
