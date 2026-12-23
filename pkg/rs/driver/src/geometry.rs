@@ -443,7 +443,10 @@ impl CdpPage {
         let show = if all { "" } else { show };
         // A frame counts from its own content: its place, border, padding and
         // scale are added up the frame chain.
-        let place = "const r=M(e,'getBoundingClientRect');let x=r.x,y=r.y,W=r.width,H=r.height,\
+        // An element with `display: contents` is where what it holds is.
+        let place = "let r=M(e,'getBoundingClientRect');\
+                     if(getComputedStyle(e).display==='contents'){const g=P(e,'ownerDocument').createRange();\
+                     g.selectNodeContents(e);r=g.getBoundingClientRect();}let x=r.x,y=r.y,W=r.width,H=r.height,\
                      w=P(e,'ownerDocument').defaultView;\
                      while(w!==w.parent&&w.frameElement){const k=w.frameElement,f=k.getBoundingClientRect(),\
                      c=w.parent.getComputedStyle(k),sx=f.width/k.offsetWidth||1,sy=f.height/k.offsetHeight||1;\

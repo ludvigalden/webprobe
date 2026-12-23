@@ -602,6 +602,13 @@ pub trait BrowserDriver {
         all: bool,
         from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
+    /// How many pixels of a screenshot make a CSS pixel.
+    fn pixel_ratio(&mut self) -> f64;
+    /// Whether the page goes on to the left of where it starts, as one
+    /// written from right to left does.
+    fn runs_left(&mut self) -> bool {
+        false
+    }
     /// `overflow-x`: scroll and client extents of the page, or of the
     /// one scroll container `within` names.
     fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError>;
@@ -3305,6 +3312,19 @@ impl BrowserDriver for CdpPage {
         self.read_page_box(target, all, from_window)
     }
 
+    fn runs_left(&mut self) -> bool {
+        let read = self.evaluate_json(
+            "(()=>{const s=document.scrollingElement;return JSON.stringify(!!s&&\
+             s.scrollWidth>s.clientWidth&&[s,document.body].some(e=>e&&getComputedStyle(e).direction==='rtl'));})()",
+        );
+        read.ok().and_then(|left| left.as_bool()) == Some(true)
+    }
+
+    fn pixel_ratio(&mut self) -> f64 {
+        let read = self.evaluate_json("JSON.stringify(window.devicePixelRatio)");
+        read.ok().and_then(|ratio| ratio.as_f64()).unwrap_or(1.0)
+    }
+
     fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError> {
         self.read_overflow_x(within)
     }
@@ -3773,7 +3793,8 @@ impl BrowserDriver for CdpPage {
         let read = self.act_eval(
             target,
             "return JSON.stringify({f:P(e,'type')==='file'&&P(e,'localName')==='input'?1:0,\
-             v:P(e,'multiple')===true?1:0});",
+             v:P(e,'multiple')===true?1:0,w:P(e,'webkitdirectory')===true?1:0,\
+             d:M(e,'matches',':disabled')?1:0});",
         )?;
         self.resolved(target, &read)?;
         let is = |key: &str| read.get(key).and_then(Json::as_u64) == Some(1);
@@ -3784,6 +3805,11 @@ impl BrowserDriver for CdpPage {
             return Err(PageError::NoEffect(format!(
                 "{target} takes one file, having no `multiple`, and the step gives {}",
                 files.len()
+            )));
+        }
+        if is("w") && !self.light() && !files.iter().any(|path| path.is_dir()) {
+            return Err(PageError::NoEffect(format!(
+                "{target} asks for a folder, and a file leaves it empty"
             )));
         }
         // Read last: a read of the page's tree puts new ids on its nodes.
@@ -3798,7 +3824,13 @@ impl BrowserDriver for CdpPage {
                 json!({ "files": paths, "nodeId": node }),
             )
             .map_err(backend)?;
-        Ok(format!("uploaded {} file(s) to {target}", files.len()))
+        self.doubtful = is("d");
+        let off = if is("d") {
+            "; it is disabled, and a person could not"
+        } else {
+            ""
+        };
+        Ok(format!("uploaded {} file(s) to {target}{off}", files.len()))
     }
 
     fn mouse_path(&mut self, target: &str, steps: u64) -> Result<String, PageError> {

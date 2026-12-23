@@ -1631,10 +1631,9 @@ impl CdpPage {
                             break outcome;
                         }
                         if started.elapsed() >= timeout {
-                            return Err(PageError::TimedOut(
-                                format!("the body of {url}"),
-                                timeout.as_millis() as u64,
-                            ));
+                            // Chromium loads a body no script of the page
+                            // reads no further than its first part.
+                            break Err("no end of it came within the step's time".to_owned());
                         }
                         std::thread::sleep(Duration::from_millis(30));
                     };

@@ -784,6 +784,11 @@ impl BrowserDriver for EnginePage {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
     }
 
+    fn pixel_ratio(&mut self) -> f64 {
+        let read = self.evaluate_json("JSON.stringify(window.devicePixelRatio)");
+        read.ok().and_then(|ratio| ratio.as_f64()).unwrap_or(1.0)
+    }
+
     fn read_overflow_x(&mut self, _within: Option<&str>) -> Result<Overflow, PageError> {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
     }

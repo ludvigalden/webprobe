@@ -476,6 +476,7 @@ impl Driver {
             let (awake, on) = crate::session::AWAKE;
             session.call(awake, json!({ on: true }))?;
             crate::files::Files::listen(&session)?;
+            crate::files::Files::quiet(&session)?;
         }
         Ok(session)
     }

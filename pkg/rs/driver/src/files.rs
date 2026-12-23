@@ -323,6 +323,11 @@ impl Files {
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": LISTEN, "worldName": WORLD }),
         )?;
+        Ok(())
+    }
+
+    /// Have a page in a person's browser ask them nothing.
+    pub(crate) fn quiet(session: &Session) -> Result<(), Error> {
         session.call_all(
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": UNASKED }),

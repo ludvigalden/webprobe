@@ -904,6 +904,7 @@ pub(crate) fn execute(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        shot_scales: BTreeMap::new(),
         audits: audits.clone(),
         audit_seq: 0,
         body_seq: 0,
@@ -1095,6 +1096,7 @@ pub(crate) fn execute_segment(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        shot_scales: BTreeMap::new(),
         audits: audits.clone(),
         audit_seq: 0,
         body_seq: 0,
@@ -1241,6 +1243,8 @@ struct Interp<'a, 'p> {
     /// last shot written.
     shots: PathBuf,
     shot_seq: u64,
+    /// How many pixels of each shot make a CSS pixel, where not one.
+    shot_scales: BTreeMap<PathBuf, f64>,
     /// The run tree's audits directory, and the sequence number of the
     /// last `axe` record file written.
     audits: PathBuf,
@@ -4940,6 +4944,28 @@ impl Interp<'_, '_> {
                 ResolvedShot::Done(flow) => return Ok(flow),
             };
         let mut origin = origin;
+        let mut hidden = Vec::new();
+        for locator in mask {
+            match self.interp(locator) {
+                Ok(resolved) => hidden.push(resolved),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            }
+        }
+        // Where what is masked was before the picture, should it move.
+        let mut before = Vec::new();
+        for locator in &hidden {
+            let boxes = self.driver.read_page_box(locator, true, viewport_space);
+            before.push(boxes.unwrap_or_default());
+        }
+        if let Shot::Rect(x, _, width, _) = shot
+            && x < 0.0
+            && (x + width <= 0.0 || self.driver.runs_left())
+        {
+            let why = "the area lies left of where the page starts, and the browser pictures \
+                       nothing there; `scope=viewport` shows what the window does";
+            return self.error_flow(detail, &info, Code::ScreenshotFailed, why.to_owned());
+        }
+        let (shot, mut left) = within_page(shot);
         let mut captured = match self.driver.screenshot(&shot, freeze_animations) {
             Ok(bytes) => bytes,
             Err(error) => return self.failed(error, &info, detail, started),
@@ -4952,18 +4978,18 @@ impl Interp<'_, '_> {
             && let Some(&(x, y, width, height)) = boxes.first()
             && let Shot::Rect(was_x, was_y, was_width, was_height) = shot
             && [
-                (x, was_x),
+                (x, was_x - left),
                 (y, was_y),
-                (width, was_width),
+                (width, was_width + left),
                 (height, was_height),
             ]
             .iter()
             .any(|(now, was)| (now - was).abs() >= 0.5)
-            && let Ok(again) = self
-                .driver
-                .screenshot(&Shot::Rect(x, y, width, height), freeze_animations)
+            && let (moved, cut) = within_page(Shot::Rect(x, y, width, height))
+            && let Ok(again) = self.driver.screenshot(&moved, freeze_animations)
         {
             captured = again;
+            left = cut;
             origin = Some((x, y));
         }
         let mut image = webprobe_ext::pixels::decode_png(&captured).map_err(|_| {
@@ -4972,17 +4998,40 @@ impl Interp<'_, '_> {
                 "the browser's screenshot bytes are not a decodable png".to_owned(),
             )
         })?;
+        let scale = self.driver.pixel_ratio();
+        image = image.at_scale(scale);
+        let missing = (left * scale).round() as u64;
+        if missing > 0 {
+            image.pad_left(missing);
+        }
         if !mask.is_empty() {
             let mut rects = Vec::new();
-            for locator in mask {
-                let resolved = match self.interp(locator) {
-                    Ok(resolved) => resolved,
-                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
-                };
-                let boxes = self.driver.read_page_box(&resolved, true, viewport_space);
-                match boxes {
-                    Ok(boxes) => rects.extend(boxes),
+            for (locator, before) in hidden.iter().zip(before) {
+                let boxes = match self.driver.read_page_box(locator, true, viewport_space) {
+                    Ok(boxes) => boxes,
                     Err(error) => return self.failed(error, &info, detail, started),
+                };
+                if boxes == before || before.is_empty() {
+                    rects.extend(boxes);
+                    continue;
+                }
+                // It moved: once, as the browser laid the page out for the
+                // picture, or all the time, and then all its way is covered.
+                std::thread::sleep(Duration::from_millis(40));
+                let later = self.driver.read_page_box(locator, true, viewport_space);
+                let later = later.unwrap_or_default();
+                if later == boxes {
+                    rects.extend(boxes);
+                } else if later.len() == boxes.len() && before.len() == boxes.len() {
+                    // The picture may be a frame older than the first look.
+                    let ways = boxes.iter().zip(before).zip(later);
+                    rects.extend(ways.map(|((now, was), then)| {
+                        let (x, y, width, height) = around(&[was, *now, then]);
+                        let (dx, dy) = ((then.0 - now.0).abs(), (then.1 - now.1).abs());
+                        (x - dx, y - dy, width + 2.0 * dx, height + 2.0 * dy)
+                    }));
+                } else {
+                    rects.extend(boxes.into_iter().chain(before).chain(later));
                 }
             }
             for (x, y, width, height) in rects {
@@ -4990,16 +5039,10 @@ impl Interp<'_, '_> {
                     Some((origin_x, origin_y)) => (x - origin_x, y - origin_y),
                     None => (x, y),
                 };
-                webprobe_ext::pixels::mask(
-                    &mut image,
-                    x.round().max(0.0) as u64,
-                    y.round().max(0.0) as u64,
-                    width.round() as u64,
-                    height.round() as u64,
-                );
+                webprobe_ext::pixels::mask(&mut image, x, y, width, height);
             }
         }
-        let bytes = if mask.is_empty() {
+        let bytes = if mask.is_empty() && missing == 0 {
             captured
         } else {
             webprobe_ext::pixels::encode(&image).map_err(|_| {
@@ -5033,6 +5076,9 @@ impl Interp<'_, '_> {
                 format!("{}: {error}", path.display()),
             )
         })?;
+        if scale != 1.0 {
+            self.shot_scales.insert(path.clone(), scale);
+        }
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(&bytes);
         let sha256 = digest
@@ -5204,6 +5250,7 @@ impl Interp<'_, '_> {
             Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
         };
         let path = PathBuf::from(&resolved);
+        let scale = self.shot_scales.get(&path).copied().unwrap_or(1.0);
         let answer = match op.as_str() {
             "sample" => {
                 let Some(at) = at else {
@@ -5219,7 +5266,7 @@ impl Interp<'_, '_> {
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
                 webprobe_ext::pixels::decode(&path)
-                    .and_then(|image| webprobe_ext::pixels::sample(&image, &at))
+                    .and_then(|image| webprobe_ext::pixels::sample(&image.at_scale(scale), &at))
             }
             "contrast" => {
                 let mut missing = |which: &str| {
@@ -5257,7 +5304,10 @@ impl Interp<'_, '_> {
                 };
                 webprobe_ext::pixels::decode(&path).and_then(|image| match fg {
                     Some(fg) => webprobe_ext::pixels::colour_luminance(&fg),
-                    None => webprobe_ext::pixels::region_luminance(&image, at.as_deref()),
+                    None => {
+                        let image = image.at_scale(scale);
+                        webprobe_ext::pixels::region_luminance(&image, at.as_deref())
+                    }
                 })
             }
             _ => webprobe_ext::pixels::decode(&path)
@@ -9156,6 +9206,26 @@ fn compare_vals(
 /// cannot name: only the walk knows whether a value is a secret's.
 const NO_FIRST: &str = "the first value is none";
 const NO_SECOND: &str = "the second value is none";
+
+/// The part of an area that lies right of a page's left edge, and how much
+/// lies left of it: there chromium shows the window's corner in its place.
+fn within_page(shot: Shot) -> (Shot, f64) {
+    match shot {
+        Shot::Rect(x, y, width, height) if x < 0.0 && x + width > 0.0 => {
+            (Shot::Rect(0.0, y, x + width, height), -x)
+        }
+        shot => (shot, 0.0),
+    }
+}
+
+/// The smallest box around several.
+fn around(boxes: &[(f64, f64, f64, f64)]) -> (f64, f64, f64, f64) {
+    let least =
+        |of: fn(&(f64, f64, f64, f64)) -> f64| boxes.iter().map(of).fold(f64::MAX, f64::min);
+    let most = |of: fn(&(f64, f64, f64, f64)) -> f64| boxes.iter().map(of).fold(f64::MIN, f64::max);
+    let (x, y) = (least(|b| b.0), least(|b| b.1));
+    (x, y, most(|b| b.0 + b.2) - x, most(|b| b.1 + b.3) - y)
+}
 
 /// A value as a message quotes it. A long one is told by its length: a
 /// cut could leave a part of a secret, which no longer reads as one.

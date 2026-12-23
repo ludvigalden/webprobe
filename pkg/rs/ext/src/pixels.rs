@@ -12,9 +12,35 @@ pub struct Image {
     pub height: u64,
     pub channels: usize,
     pub bytes: Vec<u8>,
+    /// How many of its pixels make a CSS pixel, which is what a document
+    /// counts in.
+    pub scale: f64,
 }
 
 impl Image {
+    /// The same image at `scale` pixels to a CSS pixel.
+    pub fn at_scale(mut self, scale: f64) -> Self {
+        if scale.is_finite() && scale > 0.0 {
+            self.scale = scale;
+        }
+        self
+    }
+
+    /// `at=` names a place this image does not have; its size in the
+    /// pixels `at=` counts in.
+    fn outside(&self, at: &str) -> PixelsError {
+        let css = |side: u64| (side as f64 / self.scale).round() as u64;
+        PixelsError::OutOfRange(at.to_owned(), css(self.width), css(self.height))
+    }
+
+    /// Set `columns` white ones before the first: what lies left of a page.
+    pub fn pad_left(&mut self, columns: u64) {
+        let lead = vec![255; columns as usize * self.channels];
+        let rows = self.bytes.chunks(self.stride());
+        self.bytes = rows.flat_map(|row| [&lead, row].concat()).collect();
+        self.width += columns;
+    }
+
     fn stride(&self) -> usize {
         self.width as usize * self.channels
     }
@@ -91,6 +117,7 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image, PixelsError> {
         height: reader.info().height.into(),
         channels,
         bytes: buffer,
+        scale: 1.0,
     })
 }
 
@@ -109,11 +136,8 @@ pub fn spelled(red: u8, green: u8, blue: u8) -> String {
 
 /// The colour at one `x,y` point of a shot, in CSS pixels.
 pub fn sample(image: &Image, at: &str) -> Result<String, PixelsError> {
-    let (x, y) = point(at)
-        .ok_or_else(|| PixelsError::OutOfRange(at.to_owned(), image.width, image.height))?;
-    let bytes = image
-        .pixel(x, y)
-        .ok_or_else(|| PixelsError::OutOfRange(at.to_owned(), image.width, image.height))?;
+    let (x, y) = point(at, image.scale).ok_or_else(|| image.outside(at))?;
+    let bytes = image.pixel(x, y).ok_or_else(|| image.outside(at))?;
     Ok(spelled(bytes[0], bytes[1], bytes[2]))
 }
 
@@ -146,10 +170,9 @@ pub fn colour_luminance(spelled: &str) -> Result<String, PixelsError> {
 pub fn region_luminance(image: &Image, at: Option<&str>) -> Result<String, PixelsError> {
     let (x, y, width, height) = match at {
         None => (0, 0, image.width, image.height),
-        Some(at) => region(at)
-            .ok_or_else(|| PixelsError::OutOfRange(at.to_owned(), image.width, image.height))?,
+        Some(at) => region(at, image.scale).ok_or_else(|| image.outside(at))?,
     };
-    let out = |at: &str| PixelsError::OutOfRange(at.to_owned(), image.width, image.height);
+    let out = |at: &str| image.outside(at);
     if width == 0
         || height == 0
         || x.saturating_add(width) > image.width
@@ -177,7 +200,7 @@ pub fn region_luminance(image: &Image, at: Option<&str>) -> Result<String, Pixel
 
 /// One `x,y` point, or an `x,y,width,height` region, as `at=` spells it;
 /// a point is a region of one pixel.
-fn region(at: &str) -> Option<(u64, u64, u64, u64)> {
+fn region(at: &str, scale: f64) -> Option<(u64, u64, u64, u64)> {
     let numbers: Vec<f64> = at
         .split(',')
         .map(|number| number.trim().parse().ok())
@@ -187,12 +210,12 @@ fn region(at: &str) -> Option<(u64, u64, u64, u64)> {
         return None;
     }
     match numbers.as_slice() {
-        [x, y] => Some((*x as u64, *y as u64, 1, 1)),
+        [x, y] => Some(((x * scale) as u64, (y * scale) as u64, 1, 1)),
         [x, y, width, height] => {
             // An edge between two pixels is drawn at the nearer.
             let across = |start: f64, length: f64| {
-                let first = start.round() as u64;
-                (first, (start + length).round() as u64 - first)
+                let first = (start * scale).round() as u64;
+                (first, ((start + length) * scale).round() as u64 - first)
             };
             let ((x, width), (y, height)) = (across(*x, *width), across(*y, *height));
             Some((x, y, width, height))
@@ -219,10 +242,20 @@ pub fn dominant(image: &Image) -> String {
 }
 
 /// Paint opaque black over one rectangle of a shot, the masking a
-/// `mask` child performs: x, y, width and height in CSS pixels.
-pub fn mask(image: &mut Image, x: u64, y: u64, width: u64, height: u64) {
-    for row in y..y.saturating_add(height).min(image.height) {
-        for column in x..x.saturating_add(width).min(image.width) {
+/// `mask` child performs: x, y, width and height in CSS pixels. A pixel it
+/// covers in part is covered whole.
+pub fn mask(image: &mut Image, x: f64, y: f64, width: f64, height: f64) {
+    let along = |start: f64, length: f64| {
+        let (first, last) = (start * image.scale, (start + length) * image.scale);
+        // A float is a hair off a whole number it stands for.
+        ((first + 0.01).floor().max(0.0) as u64)..((last - 0.01).ceil().max(0.0) as u64)
+    };
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let (rows, columns) = (along(y, height), along(x, width));
+    for row in rows.start..rows.end.min(image.height) {
+        for column in columns.start..columns.end.min(image.width) {
             if let Some(pixel) = image.pixel_mut(column, row) {
                 pixel[..3].fill(0);
                 if pixel.len() == 4 {
@@ -256,11 +289,11 @@ pub fn encode(image: &Image) -> Result<Vec<u8>, PixelsError> {
 
 /// One `x,y` point as a pixels `at=` spells it.
 /// The pixel an `x,y` point lies in: a `box` gives fractions of one.
-fn point(at: &str) -> Option<(u64, u64)> {
+fn point(at: &str, scale: f64) -> Option<(u64, u64)> {
     let (x, y) = at.split_once(',')?;
     let within = |side: &str| {
         let side: f64 = side.trim().parse().ok()?;
-        (side >= 0.0 && side < f64::from(u32::MAX)).then_some(side as u64)
+        (side >= 0.0 && side < f64::from(u32::MAX)).then_some((side * scale) as u64)
     };
     Some((within(x)?, within(y)?))
 }
@@ -281,9 +314,9 @@ fn colour(spelled: &str) -> Result<(u8, u8, u8), PixelsError> {
                 }
             }
             _ => match (
-                digit(&digits[0..2]),
-                digit(&digits[2..4]),
-                digit(&digits[4..6]),
+                digits.get(0..2).and_then(digit),
+                digits.get(2..4).and_then(digit),
+                digits.get(4..6).and_then(digit),
             ) {
                 (Some(r), Some(g), Some(b)) if digits.len() == 6 => Ok((r, g, b)),
                 _ => Err(PixelsError::Color(spelled.to_owned())),
