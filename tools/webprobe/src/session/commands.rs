@@ -1123,6 +1123,7 @@ impl Runner<'_> {
             claims: &self.claims,
             subprocess: self.subprocess.as_mut(),
             seq: &mut self.provider_seq,
+            bounded: self.deadline_ms.is_some(),
         };
         // An external-tool audit step starts its children under the
         // session's held grant, the same launcher a run hands its
@@ -1897,6 +1898,8 @@ struct CallbackHost<'a, 'l> {
     claims: &'a [String],
     subprocess: Option<&'a mut webprobe_provider::subprocess::Subprocess<'l>>,
     seq: &'a mut u64,
+    /// The command in hand has a `deadline_ms` of its own.
+    bounded: bool,
 }
 
 impl webprobe_provider::Host for CallbackHost<'_, '_> {
@@ -1964,8 +1967,13 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
                 match recv.try_recv() {
                     Ok(answer) => break Ok(answer),
                     // No flag ends the command: what it waited for never
-                    // came, whether or not a `close` was sent.
-                    Err(_) => ended = Some("the client's input ended"),
+                    // came, whether or not a `close` was sent. A command
+                    // with a `deadline_ms` of its own ends there instead,
+                    // and the queued commands go on.
+                    Err(_) if !self.bounded => {
+                        ended = Some("the client's input ended");
+                    }
+                    Err(_) => {}
                 }
             }
             let mine = |flag: &Option<String>| flag.is_some() && *flag == command;

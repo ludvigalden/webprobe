@@ -4308,6 +4308,11 @@ impl Interp<'_, '_> {
                 routes,
             ) {
                 Ok(head) => head,
+                // The transport's own bound and the run's end together:
+                // the run's says why.
+                Err(_) if run_deadline.is_some_and(|at| Instant::now() >= at) => {
+                    return Err(Failure::run_timeout());
+                }
                 Err(_) if cancel.tripped() => return Err(self.cancelled()),
                 Err(HttpFailure::Status(why, status)) => {
                     let retry = status_retryable(u64::from(status));

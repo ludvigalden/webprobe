@@ -28,7 +28,8 @@ against.
    a `provider_call` and is no command; one that comes after its call ended
    (a deadline, a cancel) is ignored. A client that ends its input while a
    call waits has said that no answer comes: the command ends
-   `provider-timeout` (exit 4) at once. The guarantee covers the commands
+   `provider-timeout` (exit 4) at once, or at its own `deadline_ms` where
+   it has one, and the queued commands go on. The guarantee covers the commands
    the session starts, not every line it read. The channel is FIFO and
    the reader runs ahead of the commands:
    - a command running when the session times out ends `interrupted`;
