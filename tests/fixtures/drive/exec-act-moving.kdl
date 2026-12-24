@@ -9,6 +9,9 @@ probe "act-moving" {
         click "css=#entry"
         click "css=#later"
         click "css=#slotted"
+        // A toast at rest before it leaves is clicked while it rests.
+        click "css=#raise"
+        click "css=#undo"
         click "css=#pulse" timeout-ms=600
         text "css=#heard" as=at
         expect "${at}" eq "20"

@@ -2759,7 +2759,9 @@ pub(crate) const CLICKED: &str = "\
      const d=!!M(e,'closest',':disabled:not(fieldset)')||!!(wc&&M(wc,'matches',':disabled'));\
      const moves=/^(transform|translate|scale|rotate|left|top|right|bottom|width|height|margin|inset|maxHeight|padding|flex)/;\
      const m=!!own.getAnimations&&own.getAnimations().some(a=>{const f=a.effect,t=f&&f.target;\
-     return a.playState==='running'&&!!t&&t.contains(e)&&f.getComputedTiming().endTime!==Infinity\
+     if(a.playState!=='running'||!t||f.pseudoElement||a.timeline!==own.timeline||!t.contains(e))return false;\
+     const c=f.getComputedTiming(),at=c.localTime;\
+     return c.endTime!==Infinity&&at>=c.delay&&at<c.delay+c.activeDuration\
      &&f.getKeyframes().some(k=>Object.keys(k).some(n=>moves.test(n)));});\
      return JSON.stringify({d:d,h:h,k:kept,m:m||undefined,\
      f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";

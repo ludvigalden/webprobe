@@ -22,3 +22,12 @@
   shadow.innerHTML = '<div id="wrap" style="display: none"><slot></slot></div>';
   const wrap = shadow.getElementById("wrap");
 </script>
+<style>
+  #toast { position: fixed; right: 8px; bottom: 30px; animation: in .2s, out .3s 2s forwards }
+  #toast::after { content: ""; display: block; height: 2px; width: 0; background: #000; animation: run 60s linear }
+  @keyframes in { from { bottom: 0 } }
+  @keyframes out { to { bottom: 0; visibility: hidden } }
+  @keyframes run { to { width: 100% } }
+</style>
+<div id="toast" style="display: none"><button id="undo">undo</button></div>
+<button id="raise" style="position: fixed; top: 380px; left: 300px" onclick="toast.style.display = 'block'">raise</button>
