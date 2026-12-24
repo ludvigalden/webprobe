@@ -1675,3 +1675,4 @@ exec-told-mask-abc-full mode=exec doc=told-mask-abc page=told32.html class=full 
 exec-told-mask-abc-light mode=exec doc=told-mask-abc page=told32.html class=light hops=1 exit=3 codes=action-no-effect stdout=cancels%20the%20input
 exec-told-mask-123-full mode=exec doc=told-mask-123 page=told32.html class=full hops=1 exit=0
 exec-told-mask-123-light mode=exec doc=told-mask-123 page=told32.html class=light hops=1 exit=0
+exec-told-blank-window-full mode=exec doc=told-blank-window page=told33.html class=full hops=1 exit=0

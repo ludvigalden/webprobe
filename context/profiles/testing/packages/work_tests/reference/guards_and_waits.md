@@ -34,7 +34,8 @@ guard console=fail page-error=fail csp-violation=warn external=block
   `base`, and each URL the run itself navigates to, with what the server
   redirects that `goto` to. What any other request is redirected to (a
   link's, a script's `fetch`) counts as a request too. So does the address of
-  a window the page opens, in a `popup` block or not. Everything else is
+  a window the page opens on full, in a `popup` block or not, where it
+  is one on a server (`about:blank` asks no one). Everything else is
   external: the guard observes the browser's own network events (both
   classes carry them), so a leak is a failure, never infrastructure.
   A WebSocket belongs to the origin of the same host and port over

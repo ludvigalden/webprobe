@@ -1,0 +1,12 @@
+probe "told-blank-window" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/"
+        click "css=#w"
+        wait-at-least 500 reason="the window"
+        title as=t
+        expect "${t}" eq "told33"
+    }
+}

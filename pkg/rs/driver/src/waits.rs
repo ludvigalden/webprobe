@@ -227,6 +227,9 @@ impl CdpPage {
             ))));
         }
         let mine = self.session.clone();
+        let light = self.light();
+        // A window on `about:`, `data:` or the like asks no one.
+        let asks = |url: &str| url.starts_with("http:") || url.starts_with("https:");
         let Some(inbox) = self.requests.as_ref() else {
             // No target attached, no request: a run that never opened a
             // page cannot have leaked from one.
@@ -236,12 +239,15 @@ impl CdpPage {
         while let Ok(event) = inbox.try_recv() {
             let ours = mine.as_ref().is_none_or(|page| page.hears(&event))
                 || self.parked().any(|page| page.session.hears(&event));
-            if !ours {
+            let window = event.method == "Page.windowOpen";
+            if !ours || (window && light) {
                 continue;
             }
             let asked = event.params.pointer("/request/url");
             let url = asked.or_else(|| event.params.get("url"));
-            if let Some(url) = url.and_then(Json::as_str) {
+            if let Some(url) = url.and_then(Json::as_str)
+                && (!window || asks(url))
+            {
                 let said = |key: &str| event.params.get(key).and_then(Json::as_str);
                 let own = said("type") == Some("Document")
                     && said("loaderId").is_some_and(|id| self.gone_to.as_deref() == Some(id));
@@ -253,7 +259,7 @@ impl CdpPage {
         }
         // Where a window went after its redirects, told once.
         for url in std::mem::take(&mut self.window_urls) {
-            if !urls.contains(&url) {
+            if asks(&url) && !urls.contains(&url) {
                 urls.push(url);
             }
         }
