@@ -667,12 +667,15 @@ pub trait BrowserDriver {
     /// Click one element: node-addressed on the light class, a trusted
     /// coordinate dispatch on full. The coordinate forms (a button,
     /// count or modifiers beyond the plain one) need real geometry.
+    /// An element a person could not click is waited for, at most `wait`,
+    /// and then is not clicked: [`PageError::NoEffect`].
     fn click(
         &mut self,
         target: &str,
         button: webprobe_kdl::types::Button,
         count: u64,
         modifiers: &[String],
+        wait: Duration,
     ) -> Result<String, PageError>;
     /// Type into one field.
     fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError>;
@@ -704,7 +707,8 @@ pub trait BrowserDriver {
     fn hover(&mut self, target: &str) -> Result<String, PageError>;
     fn focus(&mut self, target: &str) -> Result<String, PageError>;
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError>;
-    fn tap(&mut self, target: &str) -> Result<String, PageError>;
+    /// As a `click`, `wait`s for an element a finger could not reach.
+    fn tap(&mut self, target: &str, wait: Duration) -> Result<String, PageError>;
     fn blur(&mut self) -> Result<String, PageError>;
     /// Scroll the page or one element, by offsets or to an end.
     fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError>;
@@ -2036,6 +2040,15 @@ impl CdpPage {
         &mut self,
         mut rows: Vec<Json>,
     ) -> Result<Vec<Vec<Option<String>>>, PageError> {
+        let password = |cell: &Json| cell.get("p").is_some();
+        if rows
+            .iter()
+            .filter_map(Json::as_array)
+            .flatten()
+            .any(password)
+        {
+            return Err(password_refused("a `value` field of the list"));
+        }
         let named = |cell: &Json| cell.get("c").and_then(Json::as_u64);
         let custom = |row: &Json| {
             row.as_array()
@@ -2351,9 +2364,8 @@ impl CdpPage {
         Ok(())
     }
 
-    /// What lies over the target's middle, where a click on it lands, as
-    /// a clause for the step's own words; empty when nothing does.
-    fn over(&mut self, target: &str) -> Result<String, PageError> {
+    /// What a click at the target's middle would meet in its place.
+    fn over(&mut self, target: &str) -> Result<Over, PageError> {
         let read = self.act_checked(
             target,
             concat!(
@@ -2377,18 +2389,48 @@ impl CdpPage {
              Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
              w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
              const h=at(hit(e));\
-             if(!h||own(h))return JSON.stringify({done:1});\
+             if(!h||own(h))return JSON.stringify({x:!!(h&&M(h,'closest',':disabled:not(fieldset)'))});\
              return JSON.stringify({i:M(h,'contains',e),o:name(h)});}"
             ),
         )?;
-        let around = read.get("i").and_then(Json::as_bool) == Some(true);
+        let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
         Ok(match read.get("o").and_then(Json::as_str) {
-            Some(name) if around => {
-                format!("; {target} takes no click there: {name} around it got the click")
-            }
-            Some(name) => format!("; {name} lies over {target} there and got the click"),
-            None => String::new(),
+            Some(name) if holds("i") => Over::Around(format!(
+                "; {target} takes no click there: {name} around it got the click"
+            )),
+            Some(name) => Over::Cover(format!("{name} lies over {target}")),
+            None if holds("x") => Over::Cover(format!("what {target} holds there is disabled")),
+            None => Over::Clear,
         })
+    }
+
+    /// Where a click or tap on `target` may be made: its middle, once the
+    /// element is one a person could use there. One that is disabled, not
+    /// shown, inert or covered is waited for, at most `wait`, then left
+    /// alone, so that nothing else takes the click in its place. The point
+    /// comes with the words for an element around it that takes the click.
+    fn reached(&mut self, target: &str, wait: Duration) -> Result<Reached, PageError> {
+        let until = Instant::now() + wait;
+        loop {
+            // A read that fails says nothing: the click finds what is wrong.
+            let read = self.act_checked(target, CLICKED).unwrap_or_default();
+            let why = match barred(target, &read) {
+                Some(why) => why,
+                None => {
+                    self.scroll_into_view(target)?;
+                    let (x, y) = self.center(target)?;
+                    match self.over(target)? {
+                        Over::Clear => return Ok((x, y, String::new(), read)),
+                        Over::Around(said) => return Ok((x, y, said, read)),
+                        Over::Cover(why) => why,
+                    }
+                }
+            };
+            if Instant::now() >= until {
+                return Err(not_made(&why));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// What got the click just dispatched, where the target moved from
@@ -2615,7 +2657,7 @@ pub(crate) fn box_took(
 /// What a `click` asks of its element first: whether it is disabled,
 /// whether it is not shown, what keeps a person from it, and the field that keeps the form it sends
 /// from being sent.
-const CLICKED: &str = "\
+pub(crate) const CLICKED: &str = "\
      let h=false;for(let p=e;p&&!h;p=P(p,'parentElement'))\
      h=P(p,'ownerDocument').defaultView.getComputedStyle(p).display==='none';\
      h=h||P(e,'ownerDocument').defaultView.getComputedStyle(e).visibility!=='visible';\
@@ -2628,8 +2670,70 @@ const CLICKED: &str = "\
      value:()=>{w.removeEventListener('invalid',told,true);return held;}});}\
      const own=P(e,'ownerDocument'),modal=M(own,'querySelector','dialog:modal');\
      const kept=M(e,'closest','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
-     return JSON.stringify({d:!!M(e,'closest',':disabled'),h:h,k:kept,\
+     const wl=M(e,'closest','label'),wc=wl&&wl.control;\
+     const d=!!M(e,'closest',':disabled:not(fieldset)')||!!(wc&&M(wc,'matches',':disabled'));\
+     return JSON.stringify({d:d,h:h,k:kept,\
      f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
+
+/// What a click at an element's middle would meet: the element itself,
+/// one around it, which takes the click as a person's would, or
+/// something that keeps a person from it.
+enum Over {
+    Clear,
+    Around(String),
+    Cover(String),
+}
+
+/// A point to click, the words for what takes the click there, and the
+/// [`CLICKED`] read.
+type Reached = (f64, f64, String, Json);
+
+/// Why a person could not click the element a [`CLICKED`] read is of.
+pub(crate) fn barred(target: &str, read: &Json) -> Option<String> {
+    let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
+    let kept = read.get("k").and_then(Json::as_u64);
+    Some(if holds("d") {
+        format!("{target} is disabled")
+    } else if holds("h") {
+        format!("{target} is not shown")
+    } else if kept == Some(1) {
+        format!("{target} is inert")
+    } else if kept == Some(2) {
+        format!("{target} lies behind an open modal dialog")
+    } else {
+        return None;
+    })
+}
+
+/// The error of a click or tap that was not made.
+pub(crate) fn not_made(why: &str) -> PageError {
+    PageError::NoEffect(format!(
+        "{why}: a person could not click it, so no click was made"
+    ))
+}
+
+/// What lies over the middle of an element, for the engines, which click
+/// there: neither the element, nor what it holds or is held by, nor its
+/// label.
+pub(crate) const COVER: &str = "\
+     const r=M(e,'getBoundingClientRect'),root=M(e,'getRootNode');\
+     const h=root.elementFromPoint&&root.elementFromPoint(r.x+r.width/2,r.y+r.height/2);\
+     const wl=h&&M(h,'closest','label');\
+     if(!h||h===e||M(e,'contains',h)||M(h,'contains',e)||wl&&wl.control===e)\
+     return JSON.stringify({done:1});\
+     const wc=P(h,'classList');return JSON.stringify({o:P(h,'tagName').toLowerCase()+\
+     (P(h,'id')?'#'+P(h,'id').slice(0,200):wc.length?'.'+wc[0].slice(0,200):'')});";
+
+/// Whether an element holds a password, which an attached browser may
+/// have filled in from what its person saved.
+const PASSWORD: &str = "return JSON.stringify({p:e.type==='password'});";
+
+fn password_refused(locator: &str) -> PageError {
+    PageError::AttachRefused(format!(
+        "{locator} is a password field, and reading its value in the browser of a person would \
+         put their password in the run's records"
+    ))
+}
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
@@ -2801,9 +2905,15 @@ impl CdpPage {
                 FieldKind::Value => {
                     // What a custom element calls its value is asked of its
                     // page: the cell names the element kept for that.
-                    "(function(e){if(C(e))return{c:own.push(e)-1};const v=P(e,'value');\
-                     return v===undefined?null:String(v);})"
-                        .to_owned()
+                    let kept = if self.driver.owned().is_some() {
+                        "if(e.type==='password')return{p:1};"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "(function(e){{{kept}if(C(e))return{{c:own.push(e)-1}};\
+                         const v=P(e,'value');return v===undefined?null:String(v);}})"
+                    )
                 }
                 FieldKind::Attr => {
                     let name =
@@ -3584,9 +3694,16 @@ impl BrowserDriver for CdpPage {
             "const v=({read})(e);\
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
+        let attached = self.driver.owned().is_some();
         let read = self.reread(|page| {
             if kind != ElementKind::Value {
                 return page.act_checked(locator, &script);
+            }
+            if attached {
+                let field = page.act_checked(locator, PASSWORD)?;
+                if field.get("p").and_then(Json::as_bool) == Some(true) {
+                    return Err(password_refused(locator));
+                }
             }
             let read = page.act_checked(
                 locator,
@@ -3820,6 +3937,7 @@ impl BrowserDriver for CdpPage {
         button: Button,
         count: u64,
         modifiers: &[String],
+        wait: Duration,
     ) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
         let coordinate = button != Button::Left || count > 1 || !modifiers.is_empty();
@@ -3827,41 +3945,33 @@ impl BrowserDriver for CdpPage {
             // The coordinate forms hit-test at real geometry.
             self.gate(Capability::PointerCoordinate)?;
         }
-        // A disabled control ignores a person's click, so the words say so.
-        // A read that fails says nothing: the click finds what is wrong.
-        let read = self.act_checked(target, CLICKED).unwrap_or_default();
-        let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
-        let light = self.light() && !coordinate;
-        let kept = read.get("k").and_then(Json::as_u64);
-        let mut off = if holds("d") {
-            "; it is disabled and ignores a click".to_owned()
-        } else if light && holds("h") {
-            "; it is not shown, and a person could not click it".to_owned()
-        } else if light && kept == Some(1) {
-            "; it is inert, and a person could not click it".to_owned()
-        } else if light && kept == Some(2) {
-            "; it lies behind an open modal dialog, and a person could not click it".to_owned()
-        } else {
-            String::new()
-        };
-        if light {
+        if self.light() && !coordinate {
+            let until = Instant::now() + wait;
+            let read = loop {
+                let read = self.act_checked(target, CLICKED).unwrap_or_default();
+                let Some(why) = barred(target, &read) else {
+                    break read;
+                };
+                if Instant::now() >= until {
+                    return Err(not_made(&why));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
             let said = self.click_node(target)?;
-            off.push_str(&self.held_form(&read).unwrap_or_default());
-            self.doubtful = !off.is_empty();
-            Ok(format!("{said}{off}"))
+            let held = self.held_form(&read).unwrap_or_default();
+            self.doubtful = !held.is_empty();
+            Ok(format!("{said}{held}"))
         } else {
-            self.scroll_into_view(target)?;
-            let (x, y) = self.center(target)?;
-            let mut over = self.over(target)?;
+            let (x, y, mut over, read) = self.reached(target, wait)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
             let missed = self.missed(target, button);
-            off.push_str(&self.held_form(&read).unwrap_or_default());
+            let held = self.held_form(&read).unwrap_or_default();
             if over.is_empty() {
                 over = missed;
             }
-            self.doubtful = !over.is_empty() || !off.is_empty();
+            self.doubtful = !over.is_empty() || !held.is_empty();
             Ok(format!(
-                "{} click x{} at {x:.0},{y:.0}{over}{off}",
+                "{} click x{} at {x:.0},{y:.0}{over}{held}",
                 match button {
                     Button::Left => "left",
                     Button::Middle => "middle",
@@ -4144,7 +4254,13 @@ impl BrowserDriver for CdpPage {
                     "the middle of {target} is a {kind}, which would get the click: name the box itself"
                 )));
             }
-            let over = self.over(target)?;
+            // A box that changes all the same was checked: only a
+            // failure says what got the click.
+            let over = match self.over(target)? {
+                Over::Around(said) => said,
+                Over::Cover(why) => format!("; {why} there and got the click"),
+                Over::Clear => String::new(),
+            };
             self.dispatch_click(x, y, Button::Left, 1, &[])?;
             over
         };
@@ -4157,10 +4273,9 @@ impl BrowserDriver for CdpPage {
         ))
     }
 
-    fn tap(&mut self, target: &str) -> Result<String, PageError> {
+    fn tap(&mut self, target: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::PointerCoordinate)?;
-        self.scroll_into_view(target)?;
-        let (x, y) = self.center(target)?;
+        let (x, y, around, _) = self.reached(target, wait)?;
         let page = self.session()?;
         page.call(
             "Input.dispatchTouchEvent",
@@ -4173,7 +4288,8 @@ impl BrowserDriver for CdpPage {
         )
         .map_err(backend)?;
         self.pointer = (x, y);
-        Ok(format!("tapped {target} at {x:.0},{y:.0}"))
+        self.doubtful = !around.is_empty();
+        Ok(format!("tapped {target} at {x:.0},{y:.0}{around}"))
     }
 
     fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError> {

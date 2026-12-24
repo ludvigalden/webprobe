@@ -843,12 +843,33 @@ impl BrowserDriver for EnginePage {
         button: webprobe_kdl::types::Button,
         count: u64,
         modifiers: &[String],
+        wait: Duration,
     ) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
         if button != webprobe_kdl::types::Button::Left || count > 1 || !modifiers.is_empty() {
             self.gate(Capability::PointerCoordinate)?;
         }
-        let (x, y) = self.center(target)?;
+        let until = Instant::now() + wait;
+        let (x, y) = loop {
+            let read = self
+                .act_checked(target, crate::page::CLICKED)
+                .unwrap_or_default();
+            let why = match crate::page::barred(target, &read) {
+                Some(why) => why,
+                None => {
+                    let (x, y) = self.center(target)?;
+                    let cover = self.act_checked(target, crate::page::COVER)?;
+                    match cover.get("o").and_then(Json::as_str) {
+                        Some(name) => format!("{name} lies over {target}"),
+                        None => break (x, y),
+                    }
+                }
+            };
+            if Instant::now() >= until {
+                return Err(crate::page::not_made(&why));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
         self.click_at(x, y)?;
         Ok(format!("clicked {target} at {x},{y}"))
     }
@@ -916,7 +937,7 @@ impl BrowserDriver for EnginePage {
         ))
     }
 
-    fn tap(&mut self, _target: &str) -> Result<String, PageError> {
+    fn tap(&mut self, _target: &str, _wait: Duration) -> Result<String, PageError> {
         Err(PageError::CapabilityRefused(
             Capability::PointerCoordinate.spelling(),
         ))

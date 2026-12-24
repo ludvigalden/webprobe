@@ -1322,7 +1322,7 @@ exec-act-no-effect-amount-full  mode=exec doc=act-no-effect-amount page=act-boxe
 exec-act-no-effect-country-full  mode=exec doc=act-no-effect-country page=act-boxes.html class=full exit=3 codes=action-no-effect
 exec-act-state-light             mode=exec doc=act-state page=act-state.html exit=0
 exec-act-state-full              mode=exec doc=act-state page=act-state.html class=full exit=0
-exec-act-covered-full            mode=exec doc=act-covered page=act-state.html class=full exit=0 stdout=lies
+exec-act-covered-full            mode=exec doc=act-covered page=act-state.html class=full exit=3 codes=action-no-effect stdout=lies%20over
 exec-operand-invalid-number      mode=exec doc=operand-invalid-number class=light exit=3 codes=operand-invalid
 exec-operand-invalid-fields      mode=exec doc=operand-invalid-fields class=light exit=3 codes=operand-invalid
 exec-operand-invalid-ordered     mode=exec doc=operand-invalid-ordered class=light exit=3 codes=operand-invalid
@@ -1341,10 +1341,10 @@ exec-goto-reset-light            mode=exec doc=goto-reset exit=3 codes=navigatio
 exec-goto-reset-full             mode=exec doc=goto-reset class=full exit=3 codes=navigation-failed hops=1
 exec-act-no-effect-button-light mode=exec doc=act-no-effect-button page=act-boxes.html exit=3 codes=action-no-effect
 exec-act-no-effect-select-light mode=exec doc=act-no-effect-select page=act-boxes.html exit=3 codes=action-no-effect
-exec-act-disabled-light mode=exec doc=act-disabled page=act-boxes.html exit=0 stdout=disabled
+exec-act-disabled-light mode=exec doc=act-disabled page=act-boxes.html exit=3 codes=action-no-effect stdout=is%20disabled
 exec-act-no-effect-button-full mode=exec doc=act-no-effect-button page=act-boxes.html class=full exit=3 codes=action-no-effect
 exec-act-no-effect-select-full mode=exec doc=act-no-effect-select page=act-boxes.html class=full exit=3 codes=action-no-effect
-exec-act-disabled-full mode=exec doc=act-disabled page=act-boxes.html class=full exit=0 stdout=disabled
+exec-act-disabled-full mode=exec doc=act-disabled page=act-boxes.html class=full exit=3 codes=action-no-effect stdout=is%20disabled
 exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged-line.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}
 exec-opens-light mode=exec doc=opens page=opens.html exit=0 hops=1
 exec-opens-full mode=exec doc=opens page=opens.html class=full exit=0 hops=1
@@ -1462,7 +1462,7 @@ exec-visible-boxless-full mode=exec doc=visible-boxless class=full exit=0
 # What a step says for whoever reads its line alone: why nothing came of
 # it, where it ended, and what it last saw.
 exec-told-form-full mode=exec doc=told-form page=told.html class=full exit=0 stdout=form%20while%20input[name=email]%20is%20not%20valid
-exec-told-not-shown-light mode=exec doc=told-not-shown page=told.html exit=0 stdout=it%20is%20not%20shown
+exec-told-not-shown-light mode=exec doc=told-not-shown page=told.html exit=3 codes=action-no-effect stdout=is%20not%20shown
 exec-told-elsewhere-light mode=exec doc=told-elsewhere page=told.html exit=0 format=agent stdout=ended%20at%20http hops=1
 exec-told-elsewhere-full mode=exec doc=told-elsewhere page=told.html class=full exit=0 stdout=ended%20at%20http hops=1
 exec-told-until-light mode=exec doc=told-until page=told.html exit=3 codes=bound-exhausted stdout=last%20compared%20"loading"%20eq%20"ready"
@@ -1630,7 +1630,7 @@ exec-told-hop-again-light mode=exec doc=told-hop-again page=told16.html hops=1 e
 exec-told-hop-again-full mode=exec doc=told-hop-again page=told16.html class=full hops=1 exit=1 stdout=/landed
 # A popup with an address of its own is bound once it is whole.
 exec-told-popup-slow-full mode=exec doc=told-popup-slow page=told16.html class=full hops=1 exit=0
-exec-told-behind-light mode=exec doc=told-behind page=told16.html exit=0 stdout=behind%20an%20open%20modal%20dialog
+exec-told-behind-light mode=exec doc=told-behind page=told16.html exit=3 codes=action-no-effect stdout=behind%20an%20open%20modal%20dialog
 exec-told-patient-light mode=exec doc=told-patient page=told17.html exit=0
 exec-told-patient-full mode=exec doc=told-patient page=told17.html class=full exit=0
 exec-told-unanswered-light mode=exec doc=told-unanswered page=told17.html hops=1 exit=3 codes=response-unmatched stdout=was%20sent%20and%20was%20not%20answered
@@ -1676,3 +1676,15 @@ exec-told-mask-abc-light mode=exec doc=told-mask-abc page=told32.html class=ligh
 exec-told-mask-123-full mode=exec doc=told-mask-123 page=told32.html class=full hops=1 exit=0
 exec-told-mask-123-light mode=exec doc=told-mask-123 page=told32.html class=light hops=1 exit=0
 exec-told-blank-window-full mode=exec doc=told-blank-window page=told33.html class=full hops=1 exit=0
+# A click waits for an element a person could not yet use, then fails.
+exec-act-ready-light mode=exec doc=act-ready page=act-ready.html exit=0
+exec-act-ready-full mode=exec doc=act-ready page=act-ready.html class=full exit=0
+exec-act-ready-firefox mode=exec doc=act-ready page=act-ready.html class=full exit=0 args=--engine,firefox
+exec-act-ready-webkit mode=exec doc=act-ready page=act-ready.html class=full exit=0 args=--engine,webkit
+exec-act-barred-held-light mode=exec doc=act-barred-held page=act-ready.html exit=3 codes=action-no-effect stdout=is%20disabled
+exec-act-barred-held-full mode=exec doc=act-barred-held page=act-ready.html class=full exit=3 codes=action-no-effect stdout=is%20disabled
+exec-act-barred-named-full mode=exec doc=act-barred-named page=act-ready.html class=full exit=3 codes=action-no-effect stdout=is%20disabled
+exec-guard-assert-light mode=exec doc=guard-assert page=act-ready.html exit=1 stdout=the%20total%20is%20wrong
+exec-guard-assert-full mode=exec doc=guard-assert page=act-ready.html class=full exit=1 stdout=the%20total%20is%20wrong
+exec-block-bound-light mode=exec doc=block-bound page=act-ready.html exit=3 codes=response-unmatched
+exec-block-bound-full mode=exec doc=block-bound page=act-ready.html class=full exit=3 codes=response-unmatched

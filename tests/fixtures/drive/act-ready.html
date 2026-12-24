@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ready</title>
+<style>
+  body { margin: 0 }
+  button { display: block; margin: 8px; width: 160px; height: 32px }
+  #wrap { position: relative; width: 176px }
+  #spinner { position: absolute; inset: 0; background: #ccc }
+  #icon { pointer-events: none }
+</style>
+<div id="wrap"><button id="covered">covered</button><div id="spinner"></div></div>
+<button id="late" disabled>late</button>
+<fieldset disabled>
+  <legend><button id="legend">legend</button></legend>
+  <a id="link" href="#linked">link</a>
+  <span id="words">words</span>
+  <button id="held">held</button>
+</fieldset>
+<button id="iconed"><span id="icon">icon</span></button>
+<label id="named" for="off">named</label><input type="checkbox" id="off" disabled>
+<a id="slow" href="/pause/8000">slow</a>
+<p id="heard">0</p>
+<script>
+  let n = 0;
+  document.addEventListener("click", () => { document.getElementById("heard").textContent = ++n; });
+  addEventListener("load", () => setTimeout(() => {
+    document.getElementById("spinner").remove();
+    document.getElementById("late").disabled = false;
+  }, 800));
+</script>

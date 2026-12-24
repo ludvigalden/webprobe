@@ -1,0 +1,12 @@
+// A block's timeout-ms holds the steps inside it too.
+probe "block-bound" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-ready.html"
+        response "**/never" timeout-ms=1500 {
+            click "css=#slow"
+        }
+        expect "1" eq 1
+    }
+}

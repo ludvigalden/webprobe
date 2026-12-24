@@ -438,6 +438,10 @@ What webprobe does there:
   ends it. The record says so as the `attached-browser` limitation and
   names no binary, and a result has no `cache_key`.
 - The solving step is off.
+- A password field's value is not read: the browser may have filled it in
+  from what the person saved. `value` of one, also in a `list`, is refused
+  (`host-refused`, exit 3). A page that shows it as text, and an `eval`, are not
+  covered.
 
 What would reach past its own pages is refused before the lease, by name
 and place (exit 6; in a session, the command ends `invalid`):

@@ -79,7 +79,8 @@ if "${status}" eq "open" {
 | `serve "<dir>" as=<var>`                              | serves a static directory for the run on a port webprobe chooses                                                                                                                                                                                                                                                                                                                                             |
 | `serve command="<exe>" [health="<path>"] as=<var>`    | spawns an executable under the document root instead: env-cleared behind the provider allowlist, the derived port injected as `WEBPROBE_SERVE_PORT`, killed when the run ends; `health=` polls a path until it answers 2xx (bounded, the first-healthy duration recorded) — a command that dies or never turns healthy ends the run as infrastructure exit 4, with the last of what it wrote to stderr                                                 |
 
-`console=fail` trips on what the page writes with `console.error`. A
+`console=fail` trips on what the page writes with `console.error`, and on
+a `console.assert` that fails. A
 script or picture that fails to load is the browser's own line and not
 the page's: the guard passes it over, and a `console` read holds it with
 its address on the full class. The light engine writes no such line. On
@@ -644,8 +645,9 @@ whose body never ends: on full that is also one no script of the page reads
 (`fetch(…).then(r => r.ok)`), which the step waits out, so give it a short
 `timeout-ms` there. An answer another origin's CORS rules keep from the
 page is told of as no answer, and the step ends `response-unmatched`. A
-block's `timeout-ms` counts its own wait: a `click` inside keeps its own
-time, so give it one too where the page may never answer. The question a
+block's `timeout-ms` holds the steps inside it too, so a `click` there
+never waits longer than the block would, and then counts the block's own
+wait. The question a
 browser asks another origin before a request (`OPTIONS`) is passed over
 unless `method="OPTIONS"` asks for it. A redirect is an answer too: the
 303 to a sign-in form binds with its `status` and `headers` (`location`),
@@ -701,12 +703,20 @@ element that is
 not laid out (`display: none`) has no such point, and the step ends as
 `hit-test-empty`; so does one that lies outside the window and does not
 scroll into it, as the button of a fixed dialog taller than the window,
-which a larger `viewport` reaches. What lies there receives the pointer: where another
-element covers the target, the cover does, and a `click` that ends `ok`
-all the same names it (`div#banner lies over css=#save there and got the
-click`). On the light class the element itself gets the click. A disabled
-control ignores it: the step ends `ok` and says so. Where the page asks a
-`confirm` or a `prompt`, which is answered no, the step says that too.
+which a larger `viewport` reaches.
+
+A `click` or `tap` is made only where a person could make it. Where the
+element is disabled, not shown, inert, behind an open modal dialog or
+covered by another, the step waits for that to pass, 5 seconds at most
+and never past its own `timeout-ms`, so a spinner that clears or a button
+that comes alive costs nothing. Then it ends as `action-no-effect`
+(exit 3) and no click is made, so nothing else takes it in the target's
+place (`div#banner lies over css=#save: a person could not click it, so
+no click was made`). An element around the target that gets the click, as
+around a child with `pointer-events: none`, is no cover: the click is
+made and the step names it. The light class has no geometry, so it knows
+no cover, only the rest. Where the page asks a `confirm` or a `prompt`,
+which is answered no, the step says that too.
 
 A `click`, `tap`, `check`, `uncheck`, `select` or `press` that opens
 another page in place of this one ends once that page's document is

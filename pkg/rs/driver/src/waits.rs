@@ -795,7 +795,8 @@ fn console_line(event: &Event) -> Option<(String, String)> {
         "Runtime.consoleAPICalled" => {
             let kind = event.params.get("type").and_then(Json::as_str)?;
             let level = match kind {
-                "error" => "error",
+                // `console.assert` writes only where it fails.
+                "error" | "assert" => "error",
                 "warning" => "warning",
                 "info" | "system" | "other" => "info",
                 _ => "log",
@@ -843,7 +844,8 @@ fn guard_event(event: &Event) -> Option<GuardEvent> {
     let text_of = |value: &Json| value.as_str().map(str::to_owned).unwrap_or_default();
     match event.method.as_str() {
         "Runtime.consoleAPICalled" => {
-            if event.params.get("type").and_then(Json::as_str) != Some("error") {
+            let kind = event.params.get("type").and_then(Json::as_str);
+            if !matches!(kind, Some("error" | "assert")) {
                 return None;
             }
             let message = event
@@ -852,7 +854,13 @@ fn guard_event(event: &Event) -> Option<GuardEvent> {
                 .and_then(Json::as_array)
                 .map(|args| console_words(args))
                 .filter(|joined| !joined.is_empty())
-                .unwrap_or_else(|| "a console error".to_owned());
+                .unwrap_or_else(|| {
+                    if kind == Some("assert") {
+                        "a console assertion that failed".to_owned()
+                    } else {
+                        "a console error".to_owned()
+                    }
+                });
             Some(GuardEvent::ConsoleError { message })
         }
         "Runtime.exceptionThrown" => {
