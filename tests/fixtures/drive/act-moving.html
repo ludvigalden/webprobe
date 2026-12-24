@@ -17,6 +17,15 @@
 <button id="pulse">pulse</button>
 <div id="host"><button id="slotted">slotted</button></div>
 <p id="heard" style="margin-top: 260px">none</p>
+<p id="count">0</p>
+<button id="turn" style="position: fixed; top: 420px; left: 20px" onclick="document.startViewTransition(() => { count.textContent = 1 })">turn</button>
+<button id="turned" style="position: fixed; top: 420px; left: 120px" onclick="this.dataset.on = 1; heard.dataset.turned = 1">turned</button>
+<style>
+  #snack { position: fixed; left: 420px; top: 40px; animation: stay 3s forwards }
+  @keyframes stay { 0% { transform: translateY(-80px); visibility: hidden } 10%, 90% { transform: none; visibility: visible } 100% { transform: translateY(-80px); visibility: hidden } }
+</style>
+<div id="snack" style="display: none"><button id="dismiss" onclick="heard.dataset.dismissed = 1">dismiss</button></div>
+<button id="serve" style="position: fixed; top: 380px; left: 420px" onclick="snack.style.display = 'block'">serve</button>
 <script>
   const shadow = document.getElementById("host").attachShadow({ mode: "open" });
   shadow.innerHTML = '<div id="wrap" style="display: none"><slot></slot></div>';

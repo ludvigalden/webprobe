@@ -2762,11 +2762,21 @@ pub(crate) const CLICKED: &str = "\
      const wl=M(e,'closest','label'),wc=wl&&!(wa&&M(wl,'contains',wa))&&wl.control;\
      const d=!!M(e,'closest',':disabled:not(fieldset)')||!!(wc&&M(wc,'matches',':disabled'));\
      const moves=/^(transform|translate|scale|rotate|left|top|right|bottom|width|height|margin|inset|maxHeight|padding|flex)/;\
-     const m=!!own.getAnimations&&own.getAnimations().some(a=>{const f=a.effect,t=f&&f.target;\
-     if(a.playState!=='running'||!t||f.pseudoElement||a.timeline!==own.timeline||!t.contains(e))return false;\
+     const proto=Document.prototype,list=Reflect.get(proto,'getAnimations',own);\
+     const m=!!list&&list.call(own).some(a=>{const f=a.effect,t=f&&f.target,u=f&&f.pseudoElement;\
+     const view=!!u&&u.startsWith('::view-transition');\
+     if(a.playState!=='running'||!t||u&&!view||a.timeline!==Reflect.get(proto,'timeline',own)\
+     ||!t.contains(e))return false;\
      const c=f.getComputedTiming(),at=c.localTime;\
-     return c.endTime!==Infinity&&at>=c.delay&&at<c.delay+c.activeDuration\
-     &&f.getKeyframes().some(k=>Object.keys(k).some(n=>moves.test(n)));});\
+     if(c.endTime===Infinity||at<c.delay||at>=c.delay+c.activeDuration)return false;\
+     if(view)return true;\
+     const p=c.progress,all=f.getKeyframes();\
+     return [...new Set(all.flatMap(k=>Object.keys(k)))].filter(n=>moves.test(n)).some(n=>{\
+     const k=all.filter(x=>n in x),l=k.length-1;\
+     if(l<1||p<k[0].computedOffset&&k[0].computedOffset>0\
+     ||p>k[l].computedOffset&&k[l].computedOffset<1)return true;\
+     let i=1;while(i<l&&k[i].computedOffset<=p)i++;\
+     return k[i-1][n]!==k[i][n];});});\
      return JSON.stringify({d:d,h:h,k:kept,m:m||undefined,\
      f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
 
