@@ -949,8 +949,12 @@ struct Opening {
     stands: bool,
     /// It is there, or came to nothing.
     settled: bool,
+    /// The address it was asked of.
+    address: Option<String>,
+    /// What the browser gave as the reason it could not load it.
+    why: Option<String>,
     /// The address the browser shows its own error page for.
-    unloaded: Option<String>,
+    unreachable: Option<String>,
 }
 
 impl Opening {
@@ -968,13 +972,15 @@ impl Opening {
             {
                 *self = Self {
                     coming: named("/loaderId").map(str::to_owned),
+                    address: named("/url").map(str::to_owned),
                     ..Self::default()
                 };
             }
             "Page.frameNavigated" if coming.is_some() => {
                 self.stands |= named("/frame/loaderId") == coming;
                 if named("/frame/id") == Some(&page.target_id) {
-                    self.unloaded = named("/frame/unreachableUrl").map(str::to_owned);
+                    let shown = named("/frame/unreachableUrl").map(str::to_owned);
+                    self.unreachable = shown.or(self.unreachable.take());
                 }
             }
             "Page.domContentEventFired" => self.settled |= self.stands,
@@ -986,7 +992,7 @@ impl Opening {
             "Network.loadingFailed" if coming.is_some() && named("/requestId") == coming => {
                 match named("/errorText") {
                     Some("net::ERR_ABORTED") => self.settled = true,
-                    why => self.unloaded = why.map(str::to_owned),
+                    why => self.why = why.map(str::to_owned),
                 }
             }
             _ => {}
@@ -1030,8 +1036,6 @@ pub struct CdpPage {
     pub(crate) current_name: Option<String>,
     /// What tells of a page the action in hand opens.
     opening: Option<Receiver<Event>>,
-    /// The page that action opened, where it did not load.
-    unloaded: Option<String>,
     /// The browser contexts, in the order they opened; `current` picks
     /// the one whose settings and parked pages the page operations
     /// address. The unnamed entry is the session's (or run's) default.
@@ -1217,7 +1221,6 @@ impl CdpPage {
             session: None,
             current_name: None,
             opening: None,
-            unloaded: None,
             contexts: Vec::new(),
             command_headers: Vec::new(),
             current: 0,
@@ -2824,6 +2827,38 @@ impl CdpPage {
         }
     }
 
+    /// An action whose page could not be loaded fails: the browser shows
+    /// its own error page there, which reads as any page does. Not where
+    /// the run itself refused the address: the guard reports its own, and
+    /// a route that aborts was asked to.
+    fn opened(
+        &mut self,
+        opening: Opening,
+        page: &crate::session::Session,
+    ) -> Result<(), PageError> {
+        if opening.why.is_none() && opening.unreachable.is_none() {
+            return Ok(());
+        }
+        let at = opening.unreachable.or(opening.address).unwrap_or_default();
+        let guarded = self
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.refused_navigation(&page.target_id).is_some());
+        let routed = self
+            .contexts
+            .get(self.current)
+            .is_some_and(|context| crate::context::aborts(&context.routes.lock().unwrap(), &at));
+        if guarded || routed {
+            return Ok(());
+        }
+        let why = opening
+            .why
+            .map_or_else(String::new, |why| format!(": {why}"));
+        Err(PageError::NavigationFailed(format!(
+            "the page it opened did not load{why} ({at})"
+        )))
+    }
+
     /// The history navigation landed on nothing the site answered: the
     /// host guard refused the page's document, or the browser shows its
     /// own error page, which the light engine says in its `answer` to
@@ -3495,6 +3530,9 @@ impl BrowserDriver for CdpPage {
 
     fn watch_opening(&mut self) -> Result<(), PageError> {
         self.take_refused();
+        if let Some(guard) = &self.host_guard {
+            guard.begin_navigation();
+        }
         let page = self.session()?.clone();
         self.opening = Some(page.transport().subscribe_all(OPENING_EVENTS));
         Ok(())
@@ -3533,14 +3571,17 @@ impl BrowserDriver for CdpPage {
                 }
             }
             if opening.coming.is_none() || opening.settled {
-                self.unloaded = opening.unloaded;
+                self.opened(opening, &page)?;
                 return Ok(true);
             }
             let left = until.saturating_duration_since(Instant::now());
             match page.transport().next(&events, left) {
                 Ok(event) => opening.note(&event, &page),
                 // The watch waits for what may be a file.
-                Err(_) => return Ok(self.awaits_file()),
+                Err(_) => {
+                    self.opened(opening, &page)?;
+                    return Ok(self.awaits_file());
+                }
             }
         }
     }
@@ -3612,15 +3653,8 @@ impl BrowserDriver for CdpPage {
     }
 
     fn take_refused(&mut self) -> Option<String> {
-        let unloaded = self
-            .unloaded
-            .take()
-            .map(|url| format!("; the page it opened did not load ({url})"));
         let page = self.session.as_ref()?;
-        match (page.transport().take_refused(&page.session_id), unloaded) {
-            (Some(refused), Some(unloaded)) => Some(refused + &unloaded),
-            (refused, unloaded) => refused.or(unloaded),
-        }
+        page.transport().take_refused(&page.session_id)
     }
 
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {

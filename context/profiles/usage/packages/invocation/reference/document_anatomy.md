@@ -495,9 +495,12 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 `goto` returns when the page's `load` event fires and fails on an error
 status (HTTP 4xx/5xx) under both classes and every engine — `navigation-failed`, exit 3 —
 so no later read ever answers an error page's content. `reload`, `back`
-and `forward` judge the document they land on the same way. A page that a
-`click`, a `press` or a sent form opens is not judged: check what it
-shows. The status rule holds for
+and `forward` judge the document they land on the same way. A step that
+acts — a `click`, a `press`, a sent form — fails `navigation-failed` too
+where the page it opens cannot be loaded at all (no server, no such name,
+an error status with no body on full), unless the run's own route or guard
+refused the address. A page that does load is not judged by its status:
+check what it shows. The status rule holds for
 an error page with a body of its own, such as a site's styled 404 or a
 proxy's block page, as much as for an empty answer: the status of the
 document the navigation landed on is read after the load, and an

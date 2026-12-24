@@ -96,10 +96,9 @@ check on light would pass or fail on made-up numbers. So:
   full. It opens a WebSocket and tells of none, to neither;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
-- a link to an address that cannot be reached leaves light's own
-  `Navigation failed` page, which reads as any page does and the click says
-  nothing of it (full's click line does): check for what the page you meant
-  to reach shows;
+- an error status with no body opens an empty page on light where an
+  action leads to it, and the step passes (full fails it): check for what
+  the page shows;
 - a page whose script never ends can cost light some twenty seconds
   beyond `run-ms` before the run ends `infra`;
 - light can tell of an error the page itself catches: a `response.json()`
