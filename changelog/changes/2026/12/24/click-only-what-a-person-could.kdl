@@ -10,6 +10,7 @@ change click-only-what-a-person-could {
     commit "c11cefb2058e7a6099c0c22d6f7ff6ffc2a7f187"
     commit "9241b306d0e25d4234729360906e0e255d037f5f"
     commit "494c062640438c13b6bf17c921469aaeaba0f330"
+    commit "f38eb024f04b3c3825c6c9a23f7b930a139d2c71"
     detail """
         Probes that passed before can now fail. A `click` or `tap` on an element that \
         is disabled, not shown, inert, behind an open modal dialog or covered by \
