@@ -96,6 +96,9 @@ check on light would pass or fail on made-up numbers. So:
   full. It opens a WebSocket and tells of none, to neither;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
+- light moves no focus when a dialog opens or for `autofocus`, so
+  `expect-focused`, `text "focused"` and `press "Tab"` after either can
+  answer wrongly: check focus order on full;
 - light's stylesheets are the linked ones alone: it requests no
   `@import`, ignores `adoptedStyleSheets` and applies a sheet marked
   `disabled`, so what such a sheet alone hides or shows is judged wrongly:

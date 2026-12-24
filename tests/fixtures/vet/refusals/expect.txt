@@ -46,6 +46,7 @@ include-depth.kdl                    2    include-depth
 include-extra.kdl                    2    include-input-extra
 include-missing.kdl                  2    include-input-missing
 interp-escape.kdl                    2    interpolation-escape
+operand-read-name.kdl                   2    interpolation-malformed
 interp-malformed.kdl                 2    interpolation-malformed
 interp-filter-unknown.kdl            2    interpolation-malformed
 allow-hosts-pattern.kdl              2    allow-hosts-pattern

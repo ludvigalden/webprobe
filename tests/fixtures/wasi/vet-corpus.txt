@@ -317,6 +317,7 @@ refusals/include-depth.kdl exit=2 | include-depth frags/chain.kdl:47:5 includes 
 refusals/include-extra.kdl exit=2 | include-input-extra <stdin>:4:9 `include f.go` supplies `extra`, which the fragment never reads | needs []
 refusals/include-missing.kdl exit=2 | include-input-missing <stdin>:4:9 `include f.go` does not supply `url`, which the fragment reads | needs []
 refusals/interp-escape.kdl exit=2 | interpolation-escape <stdin>:4:9 \"cost $${x}\" writes `$${`; there is no escape for a literal `${`. For a dollar sign before a value, bind it first: `let dollar \"$\"`, then \"${dollar}${…}\" | needs []
+refusals/operand-read-name.kdl exit=2 | interpolation-malformed <stdin>:7:9 \"url\" is plain text, not the page\'s: read it with `url as=x` and write \"${x}\" | needs []
 refusals/interp-malformed.kdl exit=2 | interpolation-malformed <stdin>:3:9 `${Bad Name}` in \"https://a.test/${Bad Name}\" is not a name with an optional path | interpolation-malformed <stdin>:4:9 \"${open\" opens `${` without closing it | needs []
 refusals/interp-filter-unknown.kdl exit=2 | interpolation-malformed <stdin>:4:9 `|base64` in \"https://a.test/?q=${term|base64}\" is no filter; the filters are url, path | needs []
 refusals/allow-hosts-pattern.kdl exit=2 | allow-hosts-pattern <stdin>:2:5 `allow-hosts \"https://a.test/path\"` is no host pattern or origin: an entry names a host and an optional port: no path, query, user or space | needs []

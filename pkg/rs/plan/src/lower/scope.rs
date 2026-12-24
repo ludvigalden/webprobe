@@ -577,14 +577,20 @@ impl Walker<'_, '_, '_> {
         let Some(name) = text(0).map(str::to_owned) else {
             return;
         };
-        if text(2).is_some_and(|text| text.contains("${")) || self.lookup(&name).is_none() {
+        if text(2).is_some_and(|text| text.contains("${")) {
             return;
         }
-        self.lowering.refuse(
-            Code::InterpolationMalformed,
-            at,
-            format!("{name:?} is plain text, no reference: write \"${{{name}}}\""),
-        );
+        let why = if self.lookup(&name).is_some() {
+            format!("{name:?} is plain text, no reference: write \"${{{name}}}\"")
+        } else if matches!(name.as_str(), "url" | "title") {
+            // A read's own name, written for what it binds.
+            format!(
+                "{name:?} is plain text, not the page's: read it with `{name} as=x` and write \"${{x}}\""
+            )
+        } else {
+            return;
+        };
+        self.lowering.refuse(Code::InterpolationMalformed, at, why);
     }
 
     /// Resolve every reference the node's own scalars hold.
