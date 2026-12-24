@@ -48,8 +48,10 @@ guard console=fail page-error=fail csp-violation=warn external=block
   default `warn` is printed in the verdict as an unobservable limit.
 - A popup no `popup` block wraps is closed as soon as it is seen and
   recorded as a `guard/popup` warning; the run is judged on its own
-  checks. This tripwire has no setting. Light cannot see popups at all,
-  so a light run declares `popups-unobservable-on-light` instead.
+  checks. Under `external=block` it is a failure: what it asks for is
+  not heard, a blank window the page writes into included, so wrap it in
+  a `popup` block. Light cannot see popups at all, so a light run
+  declares `popups-unobservable-on-light` instead.
 - Shared guard settings belong in a consumer fragment or a document
   template, not in each journey by hand.
 

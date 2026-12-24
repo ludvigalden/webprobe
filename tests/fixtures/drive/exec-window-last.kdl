@@ -1,0 +1,11 @@
+// A window the last step opens fails the run too.
+probe "window-last" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "window-unheard.html"
+        expect "1" eq 1
+        click "css=#open"
+    }
+}

@@ -1,0 +1,13 @@
+// What an unwrapped window asks for is not heard, so under
+// `external=block` the window itself fails the run.
+probe "window-unheard" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "window-unheard.html"
+        click "css=#open"
+        wait-at-least 500 reason="the window asks"
+        expect "1" eq 1
+    }
+}

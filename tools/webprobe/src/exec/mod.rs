@@ -710,6 +710,27 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
     write
 }
 
+/// A popup no block wrapped is closed and recorded. What it asked for
+/// while it stood is not heard, so `external=block`, which holds that
+/// nothing left, cannot pass it; else it is a warning.
+pub(crate) fn popup_mode(external: ExternalMode) -> GuardMode {
+    match external {
+        ExternalMode::Block => GuardMode::Fail,
+        _ => GuardMode::Warn,
+    }
+}
+
+/// The words a popup's failure under `external=block` ends on.
+pub(crate) fn popup_unheard(external: ExternalMode) -> &'static str {
+    match external {
+        ExternalMode::Block => {
+            "; what it asked for is not heard, so external=block cannot hold: wrap it in a \
+             `popup` block"
+        }
+        _ => "",
+    }
+}
+
 /// Whether a step reads the current page: what it holds, or its address,
 /// which a page that did not load must not answer for either.
 fn reads_the_page(step: &Step) -> bool {
@@ -3236,9 +3257,7 @@ impl Interp<'_, '_> {
                 webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
                 webprobe_driver::GuardEvent::PageError { .. } => self.guards.page_error,
                 webprobe_driver::GuardEvent::CspViolation { .. } => self.guards.csp_violation,
-                // A popup no block wrapped is closed and recorded, never
-                // a failure: nothing it would have shown was checked.
-                webprobe_driver::GuardEvent::Popup { .. } => GuardMode::Warn,
+                webprobe_driver::GuardEvent::Popup { .. } => popup_mode(self.guards.external),
                 _ => continue,
             };
             let status = match mode {
@@ -3258,7 +3277,15 @@ impl Interp<'_, '_> {
                 (Some(_), Some(cell)) => format!(" (in {cell})"),
                 _ => String::new(),
             };
-            detail.observed = Some(format!("{}: {}{cell}", observed.kind(), observed.message()));
+            let unheard = match observed {
+                webprobe_driver::GuardEvent::Popup { .. } => popup_unheard(self.guards.external),
+                _ => "",
+            };
+            detail.observed = Some(format!(
+                "{}: {}{unheard}{cell}",
+                observed.kind(),
+                observed.message()
+            ));
             detail.class = Some(self.class.clone());
             detail.started_ms = started_ms();
             detail.duration_ms = Some(1);

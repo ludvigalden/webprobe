@@ -437,7 +437,7 @@ impl Runner<'_> {
                 GuardEvent::ConsoleError { .. } => self.guards.console,
                 GuardEvent::PageError { .. } => self.guards.page_error,
                 GuardEvent::CspViolation { .. } => self.guards.csp_violation,
-                GuardEvent::Popup { .. } => GuardMode::Warn,
+                GuardEvent::Popup { .. } => crate::exec::popup_mode(self.guards.external),
                 _ => continue,
             };
             let status = match mode {
@@ -446,8 +446,16 @@ impl Runner<'_> {
                 GuardMode::Off => continue,
             };
             let kind = raised.kind();
+            let unheard = match raised {
+                GuardEvent::Popup { .. } => crate::exec::popup_unheard(self.guards.external),
+                _ => "",
+            };
             if !flood.past(kind, status) {
-                late.push((kind, status, format!("{kind}: {}", raised.message())));
+                late.push((
+                    kind,
+                    status,
+                    format!("{kind}: {}{unheard}", raised.message()),
+                ));
             }
         }
         let asked = page.take_request_urls();
