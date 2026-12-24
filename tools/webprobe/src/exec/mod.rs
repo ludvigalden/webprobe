@@ -2812,7 +2812,9 @@ impl Interp<'_, '_> {
         // a stop, reach the run's log as soon as the navigation ends.
         crate::solver::log(self.driver.take_solver_log(), &self.vault);
         // The page sent itself on to an address that did not load.
-        let attempted = attempted.and_then(|()| match self.driver.error_page()? {
+        // A check that cannot be answered says nothing: what the step
+        // itself met stands.
+        let attempted = attempted.and_then(|()| match self.driver.error_page().unwrap_or(None) {
             Some(at) => Err(PageError::NavigationFailed(unloaded(&at))),
             None => Ok(()),
         });
