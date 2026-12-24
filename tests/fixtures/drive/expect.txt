@@ -1663,3 +1663,4 @@ exec-told-cell-name-full  mode=exec doc=told-cell-name page=told26.html class=fu
 exec-told-cell-name-light mode=exec doc=told-cell-name page=told26.html class=light hops=1 exit=0
 exec-told-goto-empty-full  mode=exec doc=told-goto-empty page=told23.html class=full hops=1 exit=0 codes=navigation-failed
 exec-told-goto-empty-light mode=exec doc=told-goto-empty page=told23.html class=light hops=1 exit=3 codes=navigation-failed
+exec-told-short-derived-light mode=exec doc=told-short-derived page=told27.html class=light hops=1 exit=0 stdout=2%20rows

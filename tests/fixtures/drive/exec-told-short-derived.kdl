@@ -1,0 +1,12 @@
+probe "told-short-derived" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=li.row" as=rows secret=#true {
+            field "text" "text"
+        }
+        expect "${rows.count}" eq 2
+        html "document" as=doc save=#true
+    }
+}
