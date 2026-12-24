@@ -1,0 +1,9 @@
+probe "told-click-empty" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#empty"
+        expect "a" eq "a"
+    }
+}

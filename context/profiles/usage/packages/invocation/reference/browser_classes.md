@@ -100,9 +100,6 @@ check on light would pass or fail on made-up numbers. So:
   `@import`, ignores `adoptedStyleSheets` and applies a sheet marked
   `disabled`, so what such a sheet alone hides or shows is judged wrongly:
   check a page styled that way on full;
-- an error status with no body opens an empty page on light where an
-  action leads to it, and the step passes (full fails it): check for what
-  the page shows;
 - a page whose script never ends can cost light some twenty seconds
   beyond `run-ms` before the run ends `infra`;
 - light can tell of an error the page itself catches: a `response.json()`

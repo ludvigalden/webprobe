@@ -1649,3 +1649,5 @@ exec-told-click-lost-full    mode=exec doc=told-click-lost page=told20.html clas
 exec-told-click-lost-light   mode=exec doc=told-click-lost page=told20.html class=light exit=3 codes=navigation-failed stdout=did%20not%20load
 exec-told-sent-nowhere-full  mode=exec doc=told-sent-nowhere page=told21.html class=full exit=3 codes=navigation-failed stdout=did%20not%20load
 exec-told-sent-nowhere-light mode=exec doc=told-sent-nowhere page=told21.html class=light exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-click-empty-full   mode=exec doc=told-click-empty page=told22.html class=full hops=1 exit=3 codes=navigation-failed stdout=HTTP%20404
+exec-told-click-empty-light  mode=exec doc=told-click-empty page=told22.html class=light hops=1 exit=3 codes=navigation-failed stdout=HTTP%20404

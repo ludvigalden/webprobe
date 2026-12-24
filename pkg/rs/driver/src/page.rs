@@ -934,6 +934,8 @@ const OPENING_EVENTS: &[&str] = &[
     "Page.frameStoppedLoading",
     "Page.downloadWillBegin",
     "Network.loadingFailed",
+    "Network.requestWillBeSent",
+    "Network.responseReceived",
 ];
 
 /// What tells that the page a `goto` or `reload` brings has loaded, in
@@ -960,6 +962,8 @@ struct Opening {
     why: Option<String>,
     /// The address the browser shows its own error page for.
     unreachable: Option<String>,
+    /// The status its answer came with.
+    status: Option<u64>,
 }
 
 impl Opening {
@@ -980,6 +984,16 @@ impl Opening {
                     address: named("/url").map(str::to_owned),
                     ..Self::default()
                 };
+            }
+            // A redirect asks another address under the same request.
+            "Network.requestWillBeSent" if coming.is_some() && named("/requestId") == coming => {
+                self.address = named("/request/url").map(str::to_owned);
+            }
+            "Network.responseReceived" if coming.is_some() && named("/requestId") == coming => {
+                self.status = event
+                    .params
+                    .pointer("/response/status")
+                    .and_then(Json::as_u64);
             }
             "Page.frameNavigated" if coming.is_some() => {
                 self.stands |= named("/frame/loaderId") == coming;
@@ -2847,19 +2861,34 @@ impl CdpPage {
                 .is_some_and(|context| crate::context::aborts(&context.routes.lock().unwrap(), at))
     }
 
+    /// Whether the current page has no element and no text to show.
+    fn shows_nothing(&mut self) -> Result<bool, PageError> {
+        let empty = "String(!document.body||!document.body.firstElementChild\
+             &&!document.body.textContent.trim())";
+        Ok(self.reread(|page| page.text(empty))? == "true")
+    }
+
     /// An action whose page could not be loaded fails: the browser shows
     /// its own error page there, which reads as any page does.
     fn opened(&mut self, opening: Opening) -> Result<(), PageError> {
-        if opening.why.is_none() && opening.unreachable.is_none() {
+        // The light engine shows a reset connection as status 0 and an
+        // error status with no body as an empty page.
+        let failed = opening.why.is_some() || opening.unreachable.is_some();
+        let why = match opening.status {
+            Some(0) => Some("the connection gave no answer".to_owned()),
+            Some(status @ 400..) if failed || (self.light() && self.shows_nothing()?) => {
+                Some(format!("HTTP {status}"))
+            }
+            _ => opening.why,
+        };
+        if why.is_none() && opening.unreachable.is_none() {
             return Ok(());
         }
         let at = opening.unreachable.or(opening.address).unwrap_or_default();
         if self.refused_on_purpose(&at) {
             return Ok(());
         }
-        let why = opening
-            .why
-            .map_or_else(String::new, |why| format!(": {why}"));
+        let why = why.map_or_else(String::new, |why| format!(": {why}"));
         Err(PageError::NavigationFailed(format!(
             "the page it opened did not load{why} ({at})"
         )))

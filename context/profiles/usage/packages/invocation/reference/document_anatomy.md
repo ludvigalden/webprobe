@@ -424,7 +424,8 @@ it shares the opener's jar — and the nested `page "help"` runs its
 steps there; the opener is the current page again after it. A trigger
 that opens no popup within the block's bound, or one whose page has not
 loaded by then, fails `step-timeout` (exit 3); one whose page could not be
-loaded at all fails `navigation-failed`. A window the opener writes
+loaded at all fails `navigation-failed`. A click whose window only saves a file opens no
+page to bind: wrap it in a `download` instead. A window the opener writes
 into, with no address of its own, is bound once what was written has
 stood still for a second. The popup closes at the block's end whatever
 the outcome, so nothing leaks into the steps after it. The nested `page` carries the
@@ -503,7 +504,7 @@ document the navigation landed on is read after the load, and an http(s)
 document whose status cannot be observed fails the same way. A step that
 acts — a `click`, a `press`, a sent form — fails `navigation-failed` too
 where the page it opens cannot be loaded at all (no server, no such name,
-an error status with no body on full), unless the run's own route or guard
+an error status with no body), unless the run's own route or guard
 refused the address. A page such a step opens that does load is not judged
 by its status, a 404 among them: check what it shows. A page that sends
 itself on to an address that does not load fails the `goto` it happens
