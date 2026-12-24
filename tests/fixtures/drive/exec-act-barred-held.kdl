@@ -1,0 +1,10 @@
+// What stays disabled is not clicked, and the step fails.
+probe "act-barred-held" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-ready.html"
+        click "css=#held" timeout-ms=600
+        expect "1" eq 1
+    }
+}

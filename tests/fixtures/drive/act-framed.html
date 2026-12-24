@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>framed</title>
+<style>
+  body { margin: 0 }
+  #banner { position: fixed; inset: 0; background: #ccc }
+</style>
+<iframe id="fr" srcdoc="<button id=in onclick='parent.document.title=1'>in</button>"></iframe>
+<div id="banner"></div>

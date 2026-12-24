@@ -1,0 +1,37 @@
+// A drawer's entry is clicked once it has slid in, a button that shows
+// late is waited for, and one that never rests is clicked all the same.
+probe "act-moving" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "act-moving.html"
+        click "css=#open"
+        click "css=#entry"
+        click "css=#later"
+        click "css=#slotted"
+        // A toast at rest before it leaves is clicked while it rests.
+        click "css=#raise"
+        click "css=#undo"
+        // So is one whose single animation brings it in and takes it away.
+        click "css=#serve"
+        click "css=#dismiss" timeout-ms=2000
+        click "css=#shift"
+        click "css=#scoped"
+        // A click made as the page changes its view lands once it has.
+        click "css=#turn"
+        click "css=#turned"
+        click "css=#slide"
+        click "css=#beside"
+        click "css=#pulse" timeout-ms=600
+        attr "css=#heard" "data-scoped" as=scoped
+        expect "${scoped}" eq "1"
+        attr "css=#heard" "data-beside" as=beside
+        expect "${beside}" eq "1"
+        attr "css=#heard" "data-turned" as=turned
+        expect "${turned}" eq "1"
+        attr "css=#heard" "data-dismissed" as=dismissed
+        expect "${dismissed}" eq "1"
+        text "css=#heard" as=at
+        expect "${at}" eq "20"
+    }
+}

@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>moving</title>
+<style>
+  body { margin: 0; overflow: hidden }
+  #drawer { position: fixed; top: 40px; left: -240px; width: 200px; transition: left .4s linear }
+  #drawer.open { left: 20px }
+  #drawer button { width: 160px; height: 32px }
+  #later { display: none }
+  #host { position: fixed; top: 320px; left: 300px }
+  #pulse { position: fixed; top: 200px; left: 20px; animation: sway .3s linear infinite alternate }
+  @keyframes sway { to { left: 80px } }
+</style>
+<button id="open" onclick="drawer.classList.add('open'); setTimeout(() => wrap.style.display = '', 700); setTimeout(() => later.style.display = 'inline', 500)">menu</button>
+<div id="drawer"><button id="entry" onclick="this.dataset.at = Math.round(this.getBoundingClientRect().left); heard.textContent = this.dataset.at">entry</button></div>
+<button id="later">later</button>
+<button id="pulse">pulse</button>
+<div id="host"><button id="slotted">slotted</button></div>
+<p id="heard" style="margin-top: 260px">none</p>
+<p id="count">0</p>
+<!-- A transition of one element's view keeps clicks from what it holds. -->
+<div id="scope" style="position: fixed; top: 180px; left: 420px; width: 200px; height: 60px; contain: layout; view-transition-name: none">
+  <button id="scoped" onclick="heard.dataset.scoped = 1">scoped</button>
+  <div id="piece" style="width: 20px; height: 10px; background: #000"></div>
+</div>
+<button id="shift" style="position: fixed; top: 250px; left: 420px" onclick="
+  const change = () => { piece.style.marginLeft = '90px' };
+  if (!scope.startViewTransition) return change();
+  piece.style.viewTransitionName = 'piece';
+  scope.startViewTransition(change).finished.finally(() => { piece.style.viewTransitionName = '' })">shift</button>
+<!-- A transition that lets clicks through holds back nothing beside it. -->
+<div id="card" style="position: fixed; top: 140px; left: 420px; width: 60px; height: 20px">card</div>
+<button id="slide" style="position: fixed; top: 100px; left: 420px" onclick="
+  const sheet = document.createElement('style');
+  sheet.textContent = ':root{view-transition-name:none}#card{view-transition-name:card}::view-transition{pointer-events:none}::view-transition-group(card){animation-duration:8s}';
+  document.head.append(sheet);
+  window.begun = Date.now();
+  document.startViewTransition(() => { card.style.left = '520px' })">slide</button>
+<button id="beside" style="position: fixed; top: 100px; left: 520px" onclick="if (Date.now() - window.begun < 3000) heard.dataset.beside = 1">beside</button>
+<button id="turn" style="position: fixed; top: 420px; left: 20px" onclick="document.startViewTransition(() => { count.textContent = 1 })">turn</button>
+<button id="turned" style="position: fixed; top: 420px; left: 120px" onclick="this.dataset.on = 1; heard.dataset.turned = 1">turned</button>
+<style>
+  #snack { position: fixed; left: 420px; top: 40px; animation: stay 3s forwards }
+  @keyframes stay { 0% { transform: translateY(-80px); visibility: hidden } 10%, 90% { transform: none; visibility: visible } 100% { transform: translateY(-80px); visibility: hidden } }
+</style>
+<div id="snack" style="display: none"><button id="dismiss" onclick="heard.dataset.dismissed = 1">dismiss</button></div>
+<button id="serve" style="position: fixed; top: 380px; left: 420px" onclick="snack.style.display = 'block'">serve</button>
+<script>
+  const shadow = document.getElementById("host").attachShadow({ mode: "open" });
+  shadow.innerHTML = '<div id="wrap" style="display: none"><slot></slot></div>';
+  const wrap = shadow.getElementById("wrap");
+</script>
+<style>
+  #toast { position: fixed; right: 8px; bottom: 30px; animation: in .2s, out .3s 2s forwards }
+  #toast::after { content: ""; display: block; height: 2px; width: 0; background: #000; animation: run 60s linear }
+  @keyframes in { from { bottom: 0 } }
+  @keyframes out { to { bottom: 0; visibility: hidden } }
+  @keyframes run { to { width: 100% } }
+</style>
+<div id="toast" style="display: none"><button id="undo">undo</button></div>
+<button id="raise" style="position: fixed; top: 380px; left: 300px" onclick="toast.style.display = 'block'">raise</button>

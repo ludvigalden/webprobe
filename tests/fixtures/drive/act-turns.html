@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>turns</title>
+<style>
+  #veil { position: fixed; inset: 0; background: #ccc }
+</style>
+<!-- A page's own names are not the browser's. -->
+<script>const Document = "a page's own"</script>
+<button id="b" onclick="document.title = 'clicked'">go</button>
+<div id="veil"></div>
+<script>setTimeout(() => { veil.remove(); b.disabled = true; }, 300);</script>

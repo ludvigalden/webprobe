@@ -1,0 +1,12 @@
+change block-timeout-bounds-its-steps {
+    summary "Hold the steps of a block to its timeout"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-engine-spike" "tools/webprobe"
+    commit "e30e8cb80e77b2b8315fbb09df9d267b8f669a2f"
+    detail """
+        Probes that passed before can now fail: a block's `timeout-ms` now also ends a \
+        `click` inside it that would have run past the bound.
+        """
+}

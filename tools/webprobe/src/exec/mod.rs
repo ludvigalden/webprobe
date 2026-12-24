@@ -735,6 +735,11 @@ fn reads_the_page(step: &Step) -> bool {
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
+/// How long a `click` or `tap` waits for an element a person could not
+/// yet use (covered, disabled, not shown) before it fails, within the
+/// step's own bound.
+const ACTIONABLE_WAIT: Duration = Duration::from_secs(5);
+
 /// What a check over each item of a list saw where there is none: a page
 /// that lost its list must not read as a pass.
 const NO_ITEMS: &str = "an empty list, so nothing to judge";
@@ -1114,6 +1119,7 @@ pub(crate) fn execute(
         class: (*class).to_owned(),
         guards: program.guards,
         step_timeout_ms: program.step_timeout_ms,
+        block_until: None,
         report: webprobe_report::Run::new(),
         events: Vec::new(),
         scopes: vec![BTreeMap::new()],
@@ -1309,6 +1315,7 @@ pub(crate) fn execute_segment(
         class: (*class).to_owned(),
         guards: program.guards,
         step_timeout_ms: program.step_timeout_ms,
+        block_until: None,
         report: webprobe_report::Run::new(),
         events: Vec::new(),
         scopes: vec![seeded],
@@ -1449,6 +1456,9 @@ struct Interp<'a, 'p> {
     /// The header's `timeout step-ms`, the bound of a browser or `http`
     /// step that names none of its own.
     step_timeout_ms: Option<u64>,
+    /// When the `timeout-ms` of an enclosing block runs out: no step
+    /// inside waits past it.
+    block_until: Option<Instant>,
     report: webprobe_report::Run,
     events: Vec<Event>,
     /// The scope stack: the probe's frame first, then one frame per
@@ -2783,11 +2793,32 @@ impl Interp<'_, '_> {
     /// A browser or `http` step's bound: its own `timeout-ms`, else the
     /// header's `timeout step-ms`, else the built-in default.
     fn step_bound(&self, info: &Info) -> Duration {
-        Duration::from_millis(
+        let own = Duration::from_millis(
             info.timeout_ms
                 .or(self.step_timeout_ms)
                 .unwrap_or(DEFAULT_TIMEOUT_MS),
-        )
+        );
+        match self.block_until {
+            Some(until) => own.min(
+                until
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_millis(1)),
+            ),
+            None => own,
+        }
+    }
+
+    /// The steps of a block that waits for what they bring, held to the
+    /// block's own `timeout-ms` where it names one.
+    fn triggers(&mut self, info: &Info, children: &[Step]) -> Result<Flow, Failure> {
+        let before = self.block_until;
+        if let Some(ms) = info.timeout_ms {
+            let until = Instant::now() + Duration::from_millis(ms);
+            self.block_until = Some(before.map_or(until, |outer| outer.min(until)));
+        }
+        let flow = self.sequence(children);
+        self.block_until = before;
+        flow
     }
 
     /// `goto`, `reload`, `back`, `forward` and `wait-load`.
@@ -3849,9 +3880,11 @@ impl Interp<'_, '_> {
                 modifiers,
                 ..
             } => match self.interp(target) {
-                Ok(target) => self
-                    .driver
-                    .click(&target, *button, count.unwrap_or(1), modifiers),
+                Ok(target) => {
+                    let wait = self.step_bound(&info).min(ACTIONABLE_WAIT);
+                    self.driver
+                        .click(&target, *button, count.unwrap_or(1), modifiers, wait)
+                }
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             },
             Step::Fill { target, value, .. } => match (self.interp(target), self.interp(value)) {
@@ -3878,7 +3911,10 @@ impl Interp<'_, '_> {
                     TargetVerb::Focus => self.driver.focus(&target),
                     TargetVerb::Check => self.driver.check(&target, false),
                     TargetVerb::Uncheck => self.driver.check(&target, true),
-                    TargetVerb::Tap => self.driver.tap(&target),
+                    TargetVerb::Tap => {
+                        let wait = self.step_bound(&info).min(ACTIONABLE_WAIT);
+                        self.driver.tap(&target, wait)
+                    }
                 },
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             },
@@ -3973,7 +4009,9 @@ impl Interp<'_, '_> {
             _ => return Ok(Flow::Next),
         };
         let attempted = attempted.and_then(|observed| {
-            let late = opens && !self.driver.await_opening(self.step_bound(&info))?;
+            // What the action itself waited counts against the step.
+            let left = self.step_bound(&info).saturating_sub(started.elapsed());
+            let late = opens && !self.driver.await_opening(left)?;
             Ok((observed, late))
         });
         match attempted {
@@ -4717,7 +4755,7 @@ impl Interp<'_, '_> {
         if let Err(error) = self.driver.arm_response() {
             return self.failed(error, &strict, detail, started);
         }
-        let flow = self.sequence(children);
+        let flow = self.triggers(&info, children);
         if !matches!(flow, Ok(Flow::Next)) {
             self.driver.disarm(webprobe_driver::Armed::Response);
             return flow;
@@ -4824,7 +4862,7 @@ impl Interp<'_, '_> {
         if let Err(error) = self.driver.arm_requests() {
             return self.failed(error, &strict, detail, started);
         }
-        let flow = self.sequence(children);
+        let flow = self.triggers(&info, children);
         if !matches!(flow, Ok(Flow::Next)) {
             self.driver.disarm(webprobe_driver::Armed::Requests);
             return flow;
@@ -4994,7 +5032,7 @@ impl Interp<'_, '_> {
         if let Err(error) = self.driver.arm_download(self.downloads.clone()) {
             return self.failed(error, &strict, detail, started);
         }
-        let flow = self.sequence(children);
+        let flow = self.triggers(&info, children);
         if !matches!(flow, Ok(Flow::Next)) {
             self.driver.disarm(webprobe_driver::Armed::Download);
             return flow;
@@ -5185,7 +5223,7 @@ impl Interp<'_, '_> {
             .position(|child| matches!(child, Step::Page { .. }))
             .unwrap_or(children.len());
         let (triggers, rest) = children.split_at(split);
-        let flow = self.sequence(triggers)?;
+        let flow = self.triggers(info, triggers)?;
         if !matches!(flow, Flow::Next) {
             for child in rest {
                 self.not_run_cause(child, NotRunCause::AbortedPage);

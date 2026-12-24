@@ -1,0 +1,17 @@
+// A cover that clears and a button that comes alive are waited for, and
+// what only looks barred is clicked.
+probe "act-ready" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-ready.html"
+        click "css=#covered"
+        click "css=#late"
+        click "css=#legend"
+        click "css=#link"
+        click "css=#words"
+        click "css=#icon"
+        text "css=#heard" as=n
+        expect "${n}" eq 6
+    }
+}

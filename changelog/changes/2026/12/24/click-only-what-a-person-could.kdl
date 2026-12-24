@@ -1,0 +1,24 @@
+change click-only-what-a-person-could {
+    summary "Fail a click that a person could not make"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-engine-spike" "tools/webprobe"
+    commit "e30e8cb80e77b2b8315fbb09df9d267b8f669a2f"
+    commit "6047cfbc20517b843a464e747ce98a83d8e3be35"
+    commit "14abfc2acb8e0f76adc8a8354f000350e18d72f1"
+    commit "c11cefb2058e7a6099c0c22d6f7ff6ffc2a7f187"
+    commit "9241b306d0e25d4234729360906e0e255d037f5f"
+    commit "494c062640438c13b6bf17c921469aaeaba0f330"
+    commit "f38eb024f04b3c3825c6c9a23f7b930a139d2c71"
+    commit "ef674bebb1530a64da9c2ac150d98dcd4ea1449f"
+    commit "33684dda38d1fafc023e4c41b4462ee38ba920be"
+    detail """
+        Probes that passed before can now fail. A `click` or `tap` on an element that \
+        is disabled, not shown, inert, behind an open modal dialog or covered by \
+        another waits for that to pass, 5 seconds at most and never past its \
+        `timeout-ms`, then ends `action-no-effect` with no click made. One still \
+        moving is clicked once it rests. A `display: none` element still ends \
+        `hit-test-empty`. The light class has no geometry and knows no cover.
+        """
+}

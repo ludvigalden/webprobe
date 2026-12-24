@@ -1,0 +1,12 @@
+change console-assert-trips-the-guard {
+    summary "Count a failed console.assert as a console error"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-engine-spike" "tools/webprobe"
+    commit "e30e8cb80e77b2b8315fbb09df9d267b8f669a2f"
+    detail """
+        Probes that passed before can now fail: a page's `console.assert` that fails \
+        trips the console guard on both classes.
+        """
+}

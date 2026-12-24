@@ -1,0 +1,16 @@
+// A slotted label, a header that stays put, a link in the label of a
+// disabled box and a shown child of an unshown button are all clicked.
+probe "act-flat" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-flat.html"
+        click "role=button[name=\"Slotted words\"]"
+        click "css=#terms"
+        click "css=#veiled"
+        eval "document.getElementById('low').scrollIntoView(); 1" as=under reason="put it under the header"
+        click "css=#low"
+        text "css=#heard" as=n
+        expect "${n}${under}" eq "41"
+    }
+}

@@ -843,12 +843,61 @@ impl BrowserDriver for EnginePage {
         button: webprobe_kdl::types::Button,
         count: u64,
         modifiers: &[String],
+        wait: Duration,
     ) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
         if button != webprobe_kdl::types::Button::Left || count > 1 || !modifiers.is_empty() {
             self.gate(Capability::PointerCoordinate)?;
         }
-        let (x, y) = self.center(target)?;
+        let until = Instant::now() + wait;
+        let mut covered = 0;
+        let mut last = None;
+        let (x, y) = loop {
+            let tried = covered;
+            let read = self
+                .act_checked(target, crate::page::CLICKED)
+                .unwrap_or_default();
+            let why = match crate::page::barred(target, &read) {
+                Some(why) => match self.center(target) {
+                    Err(error @ PageError::NotLaidOut(_)) => error,
+                    _ => crate::page::not_made(&why),
+                },
+                None => {
+                    if covered > 0 {
+                        self.act_checked(target, &crate::page::scrolled_on(covered))?;
+                    }
+                    match self.center(target) {
+                        Ok((x, y)) => {
+                            let cover = self.act_checked(target, crate::page::COVER)?;
+                            if let Some(name) = cover.get("o").and_then(Json::as_str) {
+                                covered += 1;
+                                crate::page::not_made(&format!("{name} lies over {target}"))
+                            } else if (last.replace((x, y)) == Some((x, y))
+                                && read.get("m").and_then(Json::as_bool) != Some(true))
+                                || Instant::now() >= until
+                            {
+                                // Two looks in a row found it at one point.
+                                break (x, y);
+                            } else {
+                                std::thread::sleep(Duration::from_millis(50));
+                                continue;
+                            }
+                        }
+                        // What is not laid out yet may be on its way.
+                        Err(error @ PageError::NotLaidOut(_)) => error,
+                        Err(error) => return Err(error),
+                    }
+                }
+            };
+            if Instant::now() >= until
+                && (covered == tried
+                    || covered > crate::page::SCROLL_ROUNDS
+                    || Instant::now() >= until + crate::page::OVERRUN)
+            {
+                return Err(why);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
         self.click_at(x, y)?;
         Ok(format!("clicked {target} at {x},{y}"))
     }
@@ -916,7 +965,7 @@ impl BrowserDriver for EnginePage {
         ))
     }
 
-    fn tap(&mut self, _target: &str) -> Result<String, PageError> {
+    fn tap(&mut self, _target: &str, _wait: Duration) -> Result<String, PageError> {
         Err(PageError::CapabilityRefused(
             Capability::PointerCoordinate.spelling(),
         ))

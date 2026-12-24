@@ -1,0 +1,13 @@
+// A `console.assert` that fails trips the console guard; one that holds does not.
+probe "guard-assert" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=fail
+    page {
+        goto "act-ready.html"
+        eval "console.assert(true, 'held'); 1" as=a reason="an assertion that holds"
+        expect "${a}" eq 1
+        eval "console.assert(false, 'the total is wrong'); 1" as=b reason="one that fails"
+        expect "${b}" eq 1
+    }
+}

@@ -573,6 +573,7 @@ impl CdpPage {
             Some(context) => PageSetup {
                 init_scripts: context.init_scripts.clone(),
                 layout,
+                says_assert: self.driver.class() == webprobe_lease::Class::Light,
                 extra_headers: self.sent_headers(context),
                 // A proxy credential rides the Fetch domain's auth
                 // handling, which pauses every request for the router
@@ -604,6 +605,7 @@ impl CdpPage {
             },
             None => PageSetup {
                 layout,
+                says_assert: self.driver.class() == webprobe_lease::Class::Light,
                 webdriver_patch: !webprobe_solver::automation_reported(
                     self.solver.as_ref().map(webprobe_solver::Solver::launch),
                 ),
@@ -3194,6 +3196,11 @@ pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
     inner(pattern.as_bytes(), url.as_bytes())
 }
 
+/// `console.assert` as chromium hears it, where the engine reports none
+/// of it: a console guard trips on a failed one.
+const ASSERT_SAID: &str = "(()=>{const say=console.error.bind(console);\
+    console.assert=function assert(held,...args){if(!held)say('Assertion failed:',...args);};})()";
+
 /// What a context applies to every page it opens: its init scripts,
 /// whether the class carries the layout instruments, and its headers,
 /// routes, viewport and policy. A snapshot, so a popup's setup can run
@@ -3201,6 +3208,9 @@ pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
 #[derive(Clone, Default)]
 pub(crate) struct PageSetup {
     init_scripts: Vec<String>,
+    /// Whether `console.assert` has to be given words: lightpanda says
+    /// nothing where one fails.
+    pub(crate) says_assert: bool,
     layout: bool,
     extra_headers: Vec<(String, String)>,
     routes: Option<Arc<Mutex<Vec<RouteRule>>>>,
@@ -3247,8 +3257,9 @@ fn give_scripts(session: &Session, setup: &PageSetup) {
     let patch = setup
         .webdriver_patch
         .then_some(crate::challenge::WEBDRIVER_PATCH);
+    let said = setup.says_assert.then_some(ASSERT_SAID);
     let own = setup.init_scripts.iter().map(String::as_str);
-    for source in patch.into_iter().chain(own) {
+    for source in patch.into_iter().chain(said).chain(own) {
         session.give(
             "Page.addScriptToEvaluateOnNewDocument",
             &json!({ "source": source }),
@@ -3269,6 +3280,9 @@ pub(crate) fn prepare(
             session,
             &[crate::challenge::WEBDRIVER_PATCH.to_owned()],
         )?;
+    }
+    if setup.says_assert {
+        crate::geometry::install_init_scripts(session, &[ASSERT_SAID.to_owned()])?;
     }
     crate::geometry::install_init_scripts(session, &setup.init_scripts)?;
     // The layout-shift observer and the jump instrument arm on classes
@@ -3342,6 +3356,12 @@ pub(crate) fn prepare_paused(
     if setup.awake {
         let (awake, on) = crate::session::AWAKE;
         commands.push((awake, json!({ on: true })));
+    }
+    if setup.says_assert {
+        commands.push((
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": ASSERT_SAID }),
+        ));
     }
     if setup.webdriver_patch {
         commands.push((

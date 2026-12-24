@@ -183,8 +183,14 @@ fn leg_input(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
     if filled != "typed-by-webprobe" {
         return Err(format!("the fill read back {filled:?}"));
     }
-    page.click("css=#b", webprobe_kdl::types::Button::Left, 1, &[])
-        .map_err(why)?;
+    page.click(
+        "css=#b",
+        webprobe_kdl::types::Button::Left,
+        1,
+        &[],
+        std::time::Duration::ZERO,
+    )
+    .map_err(why)?;
     let after = page
         .read_element("css=#b", webprobe_plan::ElementKind::Text)
         .map_err(why)?;
