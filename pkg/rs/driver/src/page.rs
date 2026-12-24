@@ -2453,7 +2453,11 @@ impl CdpPage {
             // A read that fails says nothing: the click finds what is wrong.
             let read = self.act_checked(target, CLICKED).unwrap_or_default();
             let why = match barred(target, &read) {
-                Some(why) => not_made(&why),
+                // One with no box at all keeps the code that says so.
+                Some(why) => match self.center(target) {
+                    Err(error @ PageError::NotLaidOut(_)) => error,
+                    _ => not_made(&why),
+                },
                 None => match self.aimed(target, covered) {
                     Ok((x, y, over)) => {
                         // What still slides into its place takes no click

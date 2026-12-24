@@ -703,8 +703,8 @@ element that is
 not laid out (`display: none`) has no such point, nor does one that lies
 outside the window and does not scroll into it, as the button of a fixed
 dialog taller than the window, which a larger `viewport` reaches. A
-`click` or `tap` waits for either to change, as below; the rest end as
-`hit-test-empty` at once.
+`click` or `tap` waits for either to change, as below, before it ends as
+`hit-test-empty`; the rest end so at once.
 
 A `click` or `tap` is made only where a person could make it. Where the
 element is disabled, not shown, inert, behind an open modal dialog or

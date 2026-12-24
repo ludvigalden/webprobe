@@ -858,7 +858,10 @@ impl BrowserDriver for EnginePage {
                 .act_checked(target, crate::page::CLICKED)
                 .unwrap_or_default();
             let why = match crate::page::barred(target, &read) {
-                Some(why) => crate::page::not_made(&why),
+                Some(why) => match self.center(target) {
+                    Err(error @ PageError::NotLaidOut(_)) => error,
+                    _ => crate::page::not_made(&why),
+                },
                 None => {
                     if covered > 0 {
                         self.act_checked(target, &crate::page::scrolled_on(covered))?;
