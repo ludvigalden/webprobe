@@ -505,7 +505,11 @@ acts — a `click`, a `press`, a sent form — fails `navigation-failed` too
 where the page it opens cannot be loaded at all (no server, no such name,
 an error status with no body on full), unless the run's own route or guard
 refused the address. A page such a step opens that does load is not judged
-by its status, a 404 among them: check what it shows.
+by its status, a 404 among them: check what it shows. A page that sends
+itself on to an address that does not load fails the `goto` it happens
+under, and any read after it: the browser's own error page is never read as
+the site's. A link inside a frame that does so fails only the next step
+that enters the frame.
 
 `wait-network-idle quiet-ms=<ms>` holds once no request has been in
 flight for the quiet window, however short; a page that asks again

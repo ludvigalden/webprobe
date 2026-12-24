@@ -1,0 +1,10 @@
+probe "told-sent-nowhere" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait-at-least 900 reason="the refresh"
+        count "css=.error" as=errors
+        expect "${errors}" eq 0
+    }
+}

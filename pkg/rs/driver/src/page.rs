@@ -265,7 +265,7 @@ pub enum PageError {
     )]
     OutsideWindow(String, f64, f64),
     #[error(
-        "the frame {0:?} matched shows a document of another origin, which `in-frame` does not enter: open its address itself"
+        "the frame {0:?} matched shows a document of another origin or one that did not load, which `in-frame` does not enter: open its address itself"
     )]
     FrameElsewhere(String),
     /// An action the element did not take, and why.
@@ -556,6 +556,11 @@ pub trait BrowserDriver {
     ) -> Result<(), PageError>;
     fn wait_load(&mut self, state: LoadState, timeout: Duration) -> Result<(), PageError>;
     fn page_url(&mut self) -> Result<String, PageError>;
+    /// The address that did not load, where the current page is the
+    /// browser's own error page for it: nothing on it is the site's.
+    fn error_page(&mut self) -> Result<Option<String>, PageError> {
+        Ok(None)
+    }
     fn page_title(&mut self) -> Result<String, PageError>;
     fn count(&mut self, locator: &str) -> Result<u64, PageError>;
     fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError>;
@@ -2827,28 +2832,29 @@ impl CdpPage {
         }
     }
 
+    /// Whether the run itself keeps `at` from loading: the guard, which
+    /// reports its own, or a route that aborts and was asked to.
+    fn refused_on_purpose(&mut self, at: &str) -> bool {
+        let guarded = self
+            .host_guard
+            .as_ref()
+            .zip(self.session.as_ref())
+            .is_some_and(|(guard, page)| guard.refused_navigation(&page.target_id).is_some());
+        guarded
+            || self
+                .contexts
+                .get(self.current)
+                .is_some_and(|context| crate::context::aborts(&context.routes.lock().unwrap(), at))
+    }
+
     /// An action whose page could not be loaded fails: the browser shows
-    /// its own error page there, which reads as any page does. Not where
-    /// the run itself refused the address: the guard reports its own, and
-    /// a route that aborts was asked to.
-    fn opened(
-        &mut self,
-        opening: Opening,
-        page: &crate::session::Session,
-    ) -> Result<(), PageError> {
+    /// its own error page there, which reads as any page does.
+    fn opened(&mut self, opening: Opening) -> Result<(), PageError> {
         if opening.why.is_none() && opening.unreachable.is_none() {
             return Ok(());
         }
         let at = opening.unreachable.or(opening.address).unwrap_or_default();
-        let guarded = self
-            .host_guard
-            .as_ref()
-            .is_some_and(|guard| guard.refused_navigation(&page.target_id).is_some());
-        let routed = self
-            .contexts
-            .get(self.current)
-            .is_some_and(|context| crate::context::aborts(&context.routes.lock().unwrap(), &at));
-        if guarded || routed {
+        if self.refused_on_purpose(&at) {
             return Ok(());
         }
         let why = opening
@@ -3197,6 +3203,32 @@ impl BrowserDriver for CdpPage {
 
     fn page_url(&mut self) -> Result<String, PageError> {
         self.reread(|page| page.text("location.href"))
+    }
+
+    fn error_page(&mut self) -> Result<Option<String>, PageError> {
+        // Light's error page is a page of fixed markup at the address.
+        let shown = if self.light() {
+            "String(!!document.body&&document.body.innerHTML\
+             .startsWith('<h1>Navigation failed</h1><p>Reason: '))"
+        } else {
+            "String(location.protocol==='chrome-error:')"
+        };
+        if self.reread(|page| page.text(shown))? != "true" {
+            return Ok(None);
+        }
+        let at = if self.light() {
+            self.page_url()?
+        } else {
+            let tree = self
+                .page_mut()?
+                .call("Page.getFrameTree", json!({}))
+                .map_err(backend)?;
+            tree.pointer("/frameTree/frame/unreachableUrl")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok((!self.refused_on_purpose(&at)).then_some(at))
     }
 
     fn page_title(&mut self) -> Result<String, PageError> {
@@ -3571,7 +3603,7 @@ impl BrowserDriver for CdpPage {
                 }
             }
             if opening.coming.is_none() || opening.settled {
-                self.opened(opening, &page)?;
+                self.opened(opening)?;
                 return Ok(true);
             }
             let left = until.saturating_duration_since(Instant::now());
@@ -3579,7 +3611,7 @@ impl BrowserDriver for CdpPage {
                 Ok(event) => opening.note(&event, &page),
                 // The watch waits for what may be a file.
                 Err(_) => {
-                    self.opened(opening, &page)?;
+                    self.opened(opening)?;
                     return Ok(self.awaits_file());
                 }
             }

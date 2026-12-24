@@ -1647,3 +1647,5 @@ exec-told-old-jar-full       mode=exec doc=told-old-jar page=told20.html class=f
 exec-told-old-jar-light      mode=exec doc=told-old-jar page=told20.html class=light exit=0 stdout=1%20more%20had%20expired
 exec-told-click-lost-full    mode=exec doc=told-click-lost page=told20.html class=full exit=3 codes=navigation-failed stdout=did%20not%20load
 exec-told-click-lost-light   mode=exec doc=told-click-lost page=told20.html class=light exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-sent-nowhere-full  mode=exec doc=told-sent-nowhere page=told21.html class=full exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-sent-nowhere-light mode=exec doc=told-sent-nowhere page=told21.html class=light exit=3 codes=navigation-failed stdout=did%20not%20load

@@ -96,6 +96,10 @@ check on light would pass or fail on made-up numbers. So:
   full. It opens a WebSocket and tells of none, to neither;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
+- light's stylesheets are the linked ones alone: it requests no
+  `@import`, ignores `adoptedStyleSheets` and applies a sheet marked
+  `disabled`, so what such a sheet alone hides or shows is judged wrongly:
+  check a page styled that way on full;
 - an error status with no body opens an empty page on light where an
   action leads to it, and the step passes (full fails it): check for what
   the page shows;

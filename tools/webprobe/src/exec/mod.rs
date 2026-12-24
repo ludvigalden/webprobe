@@ -706,6 +706,32 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
     write
 }
 
+/// Whether a step reads what the current page holds; its address alone
+/// stays true of an error page.
+fn reads_the_page(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::PageRead { title: true, .. }
+            | Step::ElementRead { .. }
+            | Step::HtmlRead { .. }
+            | Step::AttrRead { .. }
+            | Step::Count { .. }
+            | Step::ListRead { .. }
+            | Step::StyleRead { .. }
+            | Step::BoxRead { .. }
+            | Step::OverflowRead { .. }
+            | Step::HitTest { .. }
+            | Step::Eval { .. }
+            | Step::Wait { .. }
+            | Step::WaitText { .. }
+            | Step::ExpectFocused { .. }
+    )
+}
+
+fn unloaded(at: &str) -> String {
+    format!("this is the browser's own error page: {at} did not load")
+}
+
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
@@ -2518,6 +2544,16 @@ impl Interp<'_, '_> {
     /// One step. Infrastructure failures end the run; step errors are
     /// recorded and abort their sequence; refusals end the run by name.
     fn step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        // A read of the browser's own error page would answer as the
+        // site's: nothing is there, and no `.error` element either.
+        if reads_the_page(step)
+            && let Ok(Some(at)) = self.driver.error_page()
+        {
+            let info = info(step);
+            let detail = self.detail(&info);
+            let why = PageError::NavigationFailed(unloaded(&at));
+            return self.failed(why, &info, detail, Instant::now());
+        }
         match step {
             Step::Unimplemented { name, site, detail } => {
                 let form = detail
@@ -2775,6 +2811,11 @@ impl Interp<'_, '_> {
         // The solver's lines, each a solve attempt with its outcome or
         // a stop, reach the run's log as soon as the navigation ends.
         crate::solver::log(self.driver.take_solver_log(), &self.vault);
+        // The page sent itself on to an address that did not load.
+        let attempted = attempted.and_then(|()| match self.driver.error_page()? {
+            Some(at) => Err(PageError::NavigationFailed(unloaded(&at))),
+            None => Ok(()),
+        });
         match attempted {
             Ok(()) => {
                 self.landed = self.driver.page_url().ok();
