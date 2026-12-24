@@ -2,6 +2,17 @@
 
 ## es
 
+### 0.6.0 (2026-12-24)
+
+Accept the webprobe 0.9 binary
+
+The es packages accept the webprobe 0.9 binary only; a 0.8 binary is no longer
+accepted.
+
+#### Breaking
+
+- Accept the webprobe 0.9 binary
+
 ### 0.5.0 (2026-12-24)
 
 Accept the webprobe 0.8 binary
@@ -36,11 +47,6 @@ cancelled, take request headers, and report its output and failed step.
 ### 0.3.1 (2026-12-12)
 
 Accept the 0.3 binary and install from git
-
-es 0.3.1 accepts the webprobe 0.3 binary released beside it, which es 0.3.0
-refused, and webprobe-vitest now installs from a git tag with core as its peer.
-
-#### Fixed
 
 - The es packages accept the 0.3 binary and install from git by path
 

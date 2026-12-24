@@ -1,0 +1,8 @@
+release es version="0.6.0" channel=stable {
+    summary "Accept the webprobe 0.9 binary"
+    paragraph """
+        The es packages accept the webprobe 0.9 binary only; a 0.8 binary is no longer \
+        accepted.
+        """
+    includes es-accepts-the-09-binary
+}
