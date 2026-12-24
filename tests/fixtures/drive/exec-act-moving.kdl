@@ -1,0 +1,16 @@
+// A drawer's entry is clicked once it has slid in, a button that shows
+// late is waited for, and one that never rests is clicked all the same.
+probe "act-moving" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "act-moving.html"
+        click "css=#open"
+        click "css=#entry"
+        click "css=#later"
+        click "css=#slotted"
+        click "css=#pulse" timeout-ms=600
+        text "css=#heard" as=at
+        expect "${at}" eq "20"
+    }
+}

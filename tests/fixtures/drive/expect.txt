@@ -1688,3 +1688,9 @@ exec-guard-assert-light mode=exec doc=guard-assert page=act-ready.html exit=1 st
 exec-guard-assert-full mode=exec doc=guard-assert page=act-ready.html class=full exit=1 stdout=the%20total%20is%20wrong
 exec-block-bound-light mode=exec doc=block-bound page=act-ready.html exit=3 codes=response-unmatched
 exec-block-bound-full mode=exec doc=block-bound page=act-ready.html class=full exit=3 codes=response-unmatched
+exec-act-flat-light mode=exec doc=act-flat page=act-flat.html exit=0
+exec-act-flat-full mode=exec doc=act-flat page=act-flat.html class=full exit=0
+exec-act-framed-full mode=exec doc=act-framed page=act-framed.html class=full exit=3 codes=action-no-effect stdout=div#banner
+exec-act-moving-full mode=exec doc=act-moving page=act-moving.html class=full exit=0
+exec-act-moving-firefox mode=exec doc=act-moving page=act-moving.html class=full exit=0 args=--engine,firefox
+exec-act-moving-webkit mode=exec doc=act-moving page=act-moving.html class=full exit=0 args=--engine,webkit

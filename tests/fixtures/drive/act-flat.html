@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>flat</title>
+<style>
+  body { margin: 0; padding: 0 8px 2000px }
+  header, footer { position: fixed; left: 0; right: 0; height: 80px; background: #ccc }
+  header { top: 0 }
+  footer { bottom: 0 }
+  #low { position: absolute; top: 1000px; width: 120px; height: 24px }
+  #veiled { visibility: hidden; display: inline-block }
+  #veiled span { visibility: visible }
+</style>
+<header>stays</header>
+<div style="height: 90px"></div>
+<x-btn id="xb">Slotted words</x-btn>
+<label><a id="terms" href="#read">terms</a> <input type="checkbox" disabled></label>
+<button id="veiled"><span>seen</span></button>
+<button id="low">low</button>
+<footer>stays</footer>
+<p id="heard">0</p>
+<script>
+  customElements.define("x-btn", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot></button>";
+    }
+  });
+  let n = 0;
+  document.addEventListener("click", () => { document.getElementById("heard").textContent = ++n; });
+</script>

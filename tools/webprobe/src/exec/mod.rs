@@ -4009,7 +4009,9 @@ impl Interp<'_, '_> {
             _ => return Ok(Flow::Next),
         };
         let attempted = attempted.and_then(|observed| {
-            let late = opens && !self.driver.await_opening(self.step_bound(&info))?;
+            // What the action itself waited counts against the step.
+            let left = self.step_bound(&info).saturating_sub(started.elapsed());
+            let late = opens && !self.driver.await_opening(left)?;
             Ok((observed, late))
         });
         match attempted {

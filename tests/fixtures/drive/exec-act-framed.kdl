@@ -1,0 +1,12 @@
+// What lies over the frame takes the click: none is made.
+probe "act-framed" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "act-framed.html"
+        expect "1" eq 1
+        in-frame "css=#fr" {
+            click "css=#in" timeout-ms=800
+        }
+    }
+}

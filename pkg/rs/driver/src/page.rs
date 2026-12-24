@@ -911,6 +911,26 @@ pub struct Scroll {
     pub to: Option<webprobe_kdl::types::ScrollTo>,
 }
 
+/// `flat(from,to)`: whether `to` is `from` or holds it, over slots and
+/// shadow hosts as a click travels. `above(x,y)`: what lies over the point
+/// in a document around this one's frame, where the browser tells.
+macro_rules! flat_tree {
+    () => {
+        "const flat=(n,to)=>{while(n){if(n===to)return true;\
+         n=P(n,'assignedSlot')||P(n,'parentNode')||P(n,'host');}return false;};\
+         const above=(x,y)=>{let w=P(e,'ownerDocument').defaultView;\
+         while(w&&w!==w.parent&&w.frameElement){\
+         const k=w.frameElement,f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
+         x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/k.offsetWidth||1);\
+         y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*(f.height/k.offsetHeight||1);\
+         w=w.parent;const r=k.getRootNode(),q=r.elementFromPoint&&r.elementFromPoint(x,y);\
+         if(q&&!flat(k,q))return q;}return null;};\
+         const hosts=g=>{let r=M(e,'getRootNode');\
+         while(r&&r.nodeType===11&&r.host){if(r.host===g)return true;r=r.host.getRootNode();}\
+         return false;};"
+    };
+}
+
 /// Two JavaScript functions over an element `e`. `hit(e)` is the point a
 /// pointer aims at: the middle of its box where that is the element's own
 /// and in view, else the middle of the first of its lines or visible
@@ -2061,6 +2081,14 @@ impl CdpPage {
                     *cell = values.get(at as usize).cloned().unwrap_or(Json::Null);
                 }
             }
+            if rows
+                .iter()
+                .filter_map(Json::as_array)
+                .flatten()
+                .any(password)
+            {
+                return Err(password_refused("a `value` field of the list"));
+            }
         }
         Ok(rows.iter().map(list_row_of).collect())
     }
@@ -2070,6 +2098,7 @@ impl CdpPage {
     fn kept_values(&mut self) -> Result<Vec<Json>, PageError> {
         const GROUP: &str = "webprobe-list";
         let page = self.session()?.clone();
+        let attached = self.driver.owned().is_some();
         let read = || -> Result<Vec<Json>, PageError> {
             let kept = page.evaluate_in_world(
                 json!({
@@ -2117,11 +2146,19 @@ impl CdpPage {
             let Some(first) = elements.first() else {
                 return Ok(Vec::new());
             };
+            let read = if attached {
+                "function(...all){const s='input[type=password]';return JSON.stringify(all.map(e=>\
+                 e.type==='password'||e.getAttribute('type')==='password'||e.querySelector(s)||\
+                 e.shadowRoot&&e.shadowRoot.querySelector(s)?{p:1}:\
+                 e.value===undefined?null:String(e.value)));}"
+            } else {
+                "function(...all){return JSON.stringify(all.map(e=>\
+                 e.value===undefined?null:String(e.value)));}"
+            };
             let out = page.call(
                 "Runtime.callFunctionOn",
                 json!({
-                    "functionDeclaration": "function(...all){return JSON.stringify(all.map(e=>\
-                         e.value===undefined?null:String(e.value)));}",
+                    "functionDeclaration": read,
                     "objectId": first["objectId"],
                     "arguments": elements,
                     "returnByValue": true,
@@ -2371,7 +2408,8 @@ impl CdpPage {
             concat!(
                 "{",
                 hit_point!(),
-                "const own=h=>{if(h===e||M(e,'contains',h))return true;\
+                flat_tree!(),
+                "const own=h=>{if(flat(h,e))return true;\
              const l=M(h,'closest','label');return !!l&&l.control===e;};\
              const brief=(k,s)=>s.length>200?' (its '+(k==='#'?'id':'class')+' of '+s.length+' characters)':k+s;\
              const name=h=>{const c=P(h,'classList');return P(h,'tagName').toLowerCase()+\
@@ -2388,9 +2426,11 @@ impl CdpPage {
              w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
              Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
              w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
-             const h=at(hit(e));\
-             if(!h||own(h))return JSON.stringify({x:!!(h&&M(h,'closest',':disabled:not(fieldset)'))});\
-             return JSON.stringify({i:M(h,'contains',e),o:name(h)});}"
+             const point=hit(e),h=at(point),wg=above(point[0],point[1]);\
+             if(wg)return JSON.stringify({i:false,o:name(wg)});\
+             if(!h||own(h)||hosts(h))\
+             return JSON.stringify({x:!!(h&&M(h,'closest',':disabled:not(fieldset)'))});\
+             return JSON.stringify({i:flat(e,h),o:name(h)});}"
             ),
         )?;
         let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
@@ -2411,26 +2451,66 @@ impl CdpPage {
     /// comes with the words for an element around it that takes the click.
     fn reached(&mut self, target: &str, wait: Duration) -> Result<Reached, PageError> {
         let until = Instant::now() + wait;
+        let mut covered = 0;
+        let mut last = None;
         loop {
             // A read that fails says nothing: the click finds what is wrong.
             let read = self.act_checked(target, CLICKED).unwrap_or_default();
             let why = match barred(target, &read) {
-                Some(why) => why,
-                None => {
-                    self.scroll_into_view(target)?;
-                    let (x, y) = self.center(target)?;
-                    match self.over(target)? {
-                        Over::Clear => return Ok((x, y, String::new(), read)),
-                        Over::Around(said) => return Ok((x, y, said, read)),
-                        Over::Cover(why) => why,
+                Some(why) => not_made(&why),
+                None => match self.aimed(target, covered) {
+                    Ok((x, y, over)) => {
+                        // What still slides into its place takes no click
+                        // there: two looks in a row find it at one point.
+                        let still = last.replace((x, y)).is_some_and(|(a, b): (f64, f64)| {
+                            (a - x).abs() < 1.0 && (b - y).abs() < 1.0
+                        });
+                        match over {
+                            Over::Clear if still => return Ok((x, y, String::new(), read)),
+                            Over::Around(said) if still => return Ok((x, y, said, read)),
+                            // What never comes to rest is clicked as it goes.
+                            Over::Clear if Instant::now() >= until => {
+                                let moving = format!("; {target} was still moving");
+                                return Ok((x, y, moving, read));
+                            }
+                            Over::Around(said) if Instant::now() >= until => {
+                                return Ok((x, y, said, read));
+                            }
+                            Over::Clear | Over::Around(_) => {
+                                std::thread::sleep(Duration::from_millis(50));
+                                continue;
+                            }
+                            Over::Cover(why) => {
+                                covered += 1;
+                                not_made(&why)
+                            }
+                        }
                     }
-                }
+                    // What is not laid out yet, or not in the window yet,
+                    // may be on its way there.
+                    Err(error @ (PageError::NotLaidOut(_) | PageError::OutsideWindow(..))) => error,
+                    Err(error) => return Err(error),
+                },
             };
-            if Instant::now() >= until {
-                return Err(not_made(&why));
+            // Each place has been tried before a cover is believed.
+            if Instant::now() >= until && (covered == 0 || covered > SCROLL_ROUNDS) {
+                return Err(why);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Bring `target` into the window and read where its middle is and what
+    /// lies there, in the `covered`th round after something did.
+    fn aimed(&mut self, target: &str, covered: usize) -> Result<(f64, f64, Over), PageError> {
+        // Under a header that stays put, a person scrolls on.
+        if covered == 0 {
+            self.scroll_into_view(target)?;
+        } else {
+            self.act_checked(target, &scrolled_on(covered))?;
+        }
+        let (x, y) = self.center(target)?;
+        Ok((x, y, self.over(target)?))
     }
 
     /// What got the click just dispatched, where the target moved from
@@ -2658,9 +2738,11 @@ pub(crate) fn box_took(
 /// whether it is not shown, what keeps a person from it, and the field that keeps the form it sends
 /// from being sent.
 pub(crate) const CLICKED: &str = "\
-     let h=false;for(let p=e;p&&!h;p=P(p,'parentElement'))\
+     const up=p=>P(p,'assignedSlot')||P(p,'parentElement')||M(p,'getRootNode').host||null;\
+     let h=false;for(let p=e;p&&!h;p=up(p))\
      h=P(p,'ownerDocument').defaultView.getComputedStyle(p).display==='none';\
-     h=h||P(e,'ownerDocument').defaultView.getComputedStyle(e).visibility!=='visible';\
+     const seen=n=>P(e,'ownerDocument').defaultView.getComputedStyle(n).visibility==='visible';\
+     h=h||!seen(e)&&![...M(e,'querySelectorAll','*')].slice(0,100).some(seen);\
      const b=M(e,'closest','button,input'),o=b&&/^(submit|image)$/.test(b.type)&&b.form;\
      const i=o&&!M(o,'hasAttribute','novalidate')&&!M(b,'hasAttribute','formnovalidate')\
      &&M(o,'querySelector','input:invalid,select:invalid,textarea:invalid');\
@@ -2670,7 +2752,8 @@ pub(crate) const CLICKED: &str = "\
      value:()=>{w.removeEventListener('invalid',told,true);return held;}});}\
      const own=P(e,'ownerDocument'),modal=M(own,'querySelector','dialog:modal');\
      const kept=M(e,'closest','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
-     const wl=M(e,'closest','label'),wc=wl&&wl.control;\
+     const wa=M(e,'closest','a[href],button,input,select,textarea,summary');\
+     const wl=M(e,'closest','label'),wc=wl&&!(wa&&M(wl,'contains',wa))&&wl.control;\
      const d=!!M(e,'closest',':disabled:not(fieldset)')||!!(wc&&M(wc,'matches',':disabled'));\
      return JSON.stringify({d:d,h:h,k:kept,\
      f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
@@ -2687,6 +2770,21 @@ enum Over {
 /// A point to click, the words for what takes the click there, and the
 /// [`CLICKED`] read.
 type Reached = (f64, f64, String, Json);
+
+/// Where in the window a covered element is tried, one place a round.
+const SCROLL_PLACES: [&str; 3] = ["center", "end", "start"];
+
+/// The script of the `round`th scroll of a covered element.
+pub(crate) fn scrolled_on(round: usize) -> String {
+    let place = SCROLL_PLACES[(round - 1) % SCROLL_PLACES.len()];
+    format!(
+        "M(e,'scrollIntoView',{{block:'{place}',inline:'nearest',behavior:'instant'}});\
+         return JSON.stringify({{done:1}});"
+    )
+}
+
+/// The rounds in which each place has been tried.
+pub(crate) const SCROLL_ROUNDS: usize = SCROLL_PLACES.len();
 
 /// Why a person could not click the element a [`CLICKED`] read is of.
 pub(crate) fn barred(target: &str, read: &Json) -> Option<String> {
@@ -2715,18 +2813,26 @@ pub(crate) fn not_made(why: &str) -> PageError {
 /// What lies over the middle of an element, for the engines, which click
 /// there: neither the element, nor what it holds or is held by, nor its
 /// label.
-pub(crate) const COVER: &str = "\
-     const r=M(e,'getBoundingClientRect'),root=M(e,'getRootNode');\
-     const h=root.elementFromPoint&&root.elementFromPoint(r.x+r.width/2,r.y+r.height/2);\
-     const wl=h&&M(h,'closest','label');\
-     if(!h||h===e||M(e,'contains',h)||M(h,'contains',e)||wl&&wl.control===e)\
-     return JSON.stringify({done:1});\
-     const wc=P(h,'classList');return JSON.stringify({o:P(h,'tagName').toLowerCase()+\
-     (P(h,'id')?'#'+P(h,'id').slice(0,200):wc.length?'.'+wc[0].slice(0,200):'')});";
+pub(crate) const COVER: &str = concat!(
+    flat_tree!(),
+    "const wr=M(e,'getBoundingClientRect'),x=wr.x+wr.width/2,y=wr.y+wr.height/2,\
+     root=M(e,'getRootNode');\
+     const h=root.elementFromPoint&&root.elementFromPoint(x,y),wl=h&&M(h,'closest','label');\
+     const own=!h||flat(h,e)||flat(e,h)||hosts(h)||wl&&wl.control===e;\
+     const wg=above(x,y)||(own?null:h);if(!wg)return JSON.stringify({done:1});\
+     const wc=P(wg,'classList');return JSON.stringify({o:P(wg,'tagName').toLowerCase()+\
+     (P(wg,'id')?'#'+P(wg,'id').slice(0,200):wc.length?'.'+wc[0].slice(0,200):'')});"
+);
 
 /// Whether an element holds a password, which an attached browser may
 /// have filled in from what its person saved.
 const PASSWORD: &str = "return JSON.stringify({p:e.type==='password'});";
+
+/// The same of a custom element, asked of its page: its `type`, or a
+/// password field inside it.
+const PASSWORD_CUSTOM: &str = "const s='input[type=password]';\
+     return JSON.stringify({p:e.type==='password'||e.getAttribute('type')==='password'\
+     ||!!e.querySelector(s)||!!(e.shadowRoot&&e.shadowRoot.querySelector(s))});";
 
 fn password_refused(locator: &str) -> PageError {
     PageError::AttachRefused(format!(
@@ -2923,7 +3029,14 @@ impl CdpPage {
                                     "the attribute name: {error}"
                                 )))
                             })?;
-                    format!("(function(e){{return M(e,'getAttribute',{name});}})")
+                    let value = field.attr_name.as_deref().unwrap_or_default();
+                    let kept =
+                        if self.driver.owned().is_some() && value.eq_ignore_ascii_case("value") {
+                            "if(e.type==='password')return{p:1};"
+                        } else {
+                            ""
+                        };
+                    format!("(function(e){{{kept}return M(e,'getAttribute',{name});}})")
                 }
                 FieldKind::Style => {
                     let property =
@@ -3711,6 +3824,12 @@ impl BrowserDriver for CdpPage {
             )?;
             // The page's own property is the value of a custom element.
             if read.get("c").is_some() {
+                if attached {
+                    let field = page.act_in_page(locator, PASSWORD_CUSTOM)?;
+                    if field.get("p").and_then(Json::as_bool) == Some(true) {
+                        return Err(password_refused(locator));
+                    }
+                }
                 return page.act_in_page(locator, &script);
             }
             Ok(read)
@@ -3750,7 +3869,17 @@ impl BrowserDriver for CdpPage {
             "const v=M(e,'getAttribute',{attribute});\
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
-        let read = self.reread(|page| page.act_checked(locator, &script))?;
+        // A page may write what was typed back into the markup.
+        let kept = self.driver.owned().is_some() && name.eq_ignore_ascii_case("value");
+        let read = self.reread(|page| {
+            if kept {
+                let field = page.act_checked(locator, PASSWORD)?;
+                if field.get("p").and_then(Json::as_bool) == Some(true) {
+                    return Err(password_refused(locator));
+                }
+            }
+            page.act_checked(locator, &script)
+        })?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
             _ => Err(PageError::AttrAbsent(locator.to_owned(), name.to_owned())),

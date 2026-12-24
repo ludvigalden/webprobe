@@ -575,11 +575,15 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
     }
     // A password the person's browser may have filled in is not read, by
     // `value` or by a list's field; the text field beside it is.
-    let filled = "eval \"document.body.insertAdjacentHTML('beforeend', '<form><input id=n value=plain><input id=p type=password value=hunter2hunter2></form>'); 1\" \
+    let filled = "eval \"document.body.insertAdjacentHTML('beforeend', '<form><input id=n value=plain><input id=p type=password value=hunter2hunter2></form><x-pw id=x></x-pw>'); \
+                  Object.defineProperty(document.getElementById('x'), 'type', {value: 'password'}); \
+                  Object.defineProperty(document.getElementById('x'), 'value', {value: 'hunter2hunter2'}); 1\" \
                   as=laid reason=\"a sign-in form\"\n expect \"${laid}\" eq 1\n value \"css=#n\" as=name\n";
     for read in [
         "value \"css=#p\" as=secret",
         "list \"css=form\" as=rows {\n field \"word\" value of=\"css=#p\"\n }",
+        "attr \"css=#p\" \"value\" as=secret",
+        "value \"css=#x\" as=secret",
     ] {
         let doc = document("", &page(&site, &format!("{filled} {read}")));
         let command = tool.command("run", &["--attach", &endpoint, "--format", "text"])?;

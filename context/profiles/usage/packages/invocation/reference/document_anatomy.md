@@ -700,19 +700,25 @@ On the full class `click`, `check`, `uncheck`, `hover` and `tap` act at
 the middle of the element, scrolled into view first; one without a box of
 its own (`display: contents`) at the first part inside it that has one. An
 element that is
-not laid out (`display: none`) has no such point, and the step ends as
-`hit-test-empty`; so does one that lies outside the window and does not
-scroll into it, as the button of a fixed dialog taller than the window,
-which a larger `viewport` reaches.
+not laid out (`display: none`) has no such point, nor does one that lies
+outside the window and does not scroll into it, as the button of a fixed
+dialog taller than the window, which a larger `viewport` reaches. A
+`click` or `tap` waits for either to change, as below; the rest end as
+`hit-test-empty` at once.
 
 A `click` or `tap` is made only where a person could make it. Where the
 element is disabled, not shown, inert, behind an open modal dialog or
-covered by another, the step waits for that to pass, 5 seconds at most
+covered by another (in its own document or over the frame it is in),
+the step waits for that to pass, 5 seconds at most
 and never past its own `timeout-ms`, so a spinner that clears or a button
 that comes alive costs nothing. Then it ends as `action-no-effect`
 (exit 3) and no click is made, so nothing else takes it in the target's
 place (`div#banner lies over css=#save: a person could not click it, so
-no click was made`). An element around the target that gets the click, as
+no click was made`). Under something that stays put, as a sticky header,
+the element is first tried in the middle, at the bottom and at the top of
+the window. One that is still moving, as in a drawer that slides in, is
+clicked once two looks in a row find it at one point, and as it goes
+where it never rests. An element around the target that gets the click, as
 around a child with `pointer-events: none`, is no cover: the click is
 made and the step names it. The light class has no geometry, so it knows
 no cover, only the rest. Where the page asks a `confirm` or a `prompt`,
@@ -740,8 +746,8 @@ A page that closes itself before a step, or goes on to another while the
 step works on it, ends the step as `page-gone` (exit 3); an `eval` that
 waits as the page closes runs to its bound first.
 
-On the light class a `click` also reaches an element that is not shown,
-which no person could click; the step ends `ok` and says so. On both,
+The light class has no layout, so among stacked modal dialogs it takes a
+click on any of them, not only the top one. On both classes,
 one that sends a form names the field that keeps the browser from
 sending it (`the browser does not send its form while input[name=email]
 is not valid`). A `goto` the server sends to another address says where it
