@@ -834,14 +834,17 @@ one say, and an element with no box end as `action-no-effect` (exit 3).
 So does a `fill` of an element that holds no text, a button say, of an
 editable element (`contenteditable`) on light and chromium, where `press`
 types into it key by key, or of
-text its type refuses (`abc` in a number field), and a `select` of an
-element that offers no options. A read-only or disabled field is
-`action-no-effect` on the light class, firefox and webkit; chromium sets
-its value by script and the step says that a person could not. So it is
-with a text longer than the field's `maxlength` or shorter than its
-`minlength` (the browser holds a form back only after a person's typing,
-so a form a person could not send is sent), and with a `select` of a
-disabled option. `fill` asks the page's `beforeinput` for each
+text its type refuses (`abc` in a number field; in a range, also a value
+it would move to another, past `max` or off its `step`), and a `select`
+of an element that offers no options. A `fill` or `select` is made only
+where a person could make it: a field or select that is disabled,
+read-only, not shown (`type=hidden` too), inert or behind an open modal
+dialog is waited for as a `click` waits, then ends as `action-no-effect`
+and keeps what it held, and so does a `select` of a disabled option. So
+it is on every engine. A text longer than the field's `maxlength` or
+shorter than its `minlength` is set, and the step says that a person
+could not (the browser holds a form back only after a person's typing,
+so a form a person could not send is sent). `fill` asks the page's `beforeinput` for each
 character: where it cancels one, as an input mask does, chromium sets
 the value all the same and the step says that a person could not, and
 light ends it `action-no-effect`. A secret is not asked about. Test a

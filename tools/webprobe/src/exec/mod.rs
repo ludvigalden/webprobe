@@ -3888,7 +3888,10 @@ impl Interp<'_, '_> {
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             },
             Step::Fill { target, value, .. } => match (self.interp(target), self.interp(value)) {
-                (Ok(target), Ok(value)) => self.driver.fill(&target, &value),
+                (Ok(target), Ok(value)) => {
+                    let wait = self.step_bound(&info).min(ACTIONABLE_WAIT);
+                    self.driver.fill(&target, &value, wait)
+                }
                 (Err(why), _) | (_, Err(why)) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
@@ -3946,7 +3949,10 @@ impl Interp<'_, '_> {
             Step::Select {
                 target, option, by, ..
             } => match (self.interp(target), self.interp(option)) {
-                (Ok(target), Ok(option)) => self.driver.select(&target, &option, *by),
+                (Ok(target), Ok(option)) => {
+                    let wait = self.step_bound(&info).min(ACTIONABLE_WAIT);
+                    self.driver.select(&target, &option, *by, wait)
+                }
                 (Err(why), _) | (_, Err(why)) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }

@@ -678,7 +678,9 @@ pub trait BrowserDriver {
         wait: Duration,
     ) -> Result<String, PageError>;
     /// Type into one field.
-    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError>;
+    /// A field a person cannot use is waited for, at most `wait`, then
+    /// left as it is.
+    fn fill(&mut self, target: &str, value: &str, wait: Duration) -> Result<String, PageError>;
     /// Whether the last `click` or `fill` did what a person could not
     /// have, which its words then say; asking clears it.
     fn take_doubt(&mut self) -> bool {
@@ -713,7 +715,13 @@ pub trait BrowserDriver {
     /// Scroll the page or one element, by offsets or to an end.
     fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError>;
     /// Choose one option of a select element.
-    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError>;
+    fn select(
+        &mut self,
+        target: &str,
+        option: &str,
+        by: SelectBy,
+        wait: Duration,
+    ) -> Result<String, PageError>;
     /// Give one file input its files.
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError>;
     /// Move the pointer to an element in bounded steps.
@@ -2840,6 +2848,36 @@ pub(crate) fn not_made(why: &str) -> PageError {
     ))
 }
 
+/// Look until nothing keeps a person from an element, at most `wait`, and
+/// answer what still did at the end.
+pub(crate) fn kept_for(wait: Duration, mut look: impl FnMut() -> Option<String>) -> Option<String> {
+    let until = Instant::now() + wait;
+    loop {
+        let why = look()?;
+        if Instant::now() >= until {
+            return Some(why);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Why a person could not use the field or select the two reads are of: a
+/// [`CLICKED`] read, and, of one that takes text, a [`FIELD_STATE`] read.
+pub(crate) fn unsettable(target: &str, at: &Json, field: Option<&Json>) -> Option<String> {
+    barred(target, at).or_else(|| {
+        let field = field?;
+        let takes = |key: &str| field.get(key).and_then(Json::as_bool) == Some(true);
+        (takes("v") || takes("h"))
+            .then(|| locked(field))?
+            .map(|why| format!("{target} is {why}"))
+    })
+}
+
+/// The error of a `fill` or `select` that set nothing.
+pub(crate) fn not_set(why: &str) -> PageError {
+    PageError::NoEffect(format!("{why}: a person could not, so nothing was set"))
+}
+
 /// What lies over the middle of an element, for the engines, which click
 /// there: neither the element, nor what it holds or is held by, nor its
 /// label.
@@ -2908,9 +2946,9 @@ pub(crate) fn longer(read: &Json, value: &str) -> Option<String> {
 /// Whether the field's type refuses the text, asked of a copy so that
 /// the field keeps what it holds.
 pub(crate) const FIELD_REFUSES: &str = "\
-     {if(VALUE!==''&&(e.tagName==='INPUT'||e.tagName==='SELECT')&&e.type!=='file'){\
+     {if((VALUE!==''||e.type==='range')&&(e.tagName==='INPUT'||e.tagName==='SELECT')&&e.type!=='file'){\
      const c=e.cloneNode(true);c.value=VALUE;\
-     if(c.value===''||e.type==='color'&&c.value==='#000000'&&!/^(#0+|black)$/i.test(VALUE))\
+     if(c.value===''||e.type==='range'&&!(VALUE.trim()!==''&&Number(c.value)===Number(VALUE))||e.type==='color'&&c.value==='#000000'&&!/^(#0+|black)$/i.test(VALUE))\
      return JSON.stringify({t:e.type||''});}\
      return JSON.stringify({v:1});}";
 
@@ -2932,13 +2970,15 @@ pub(crate) fn selectable(target: &str, read: &Json) -> Result<(), PageError> {
     }
 }
 
-/// What a `select` that chose says, and whether a person could not have.
-pub(crate) fn selected(read: &Json, option: &str) -> (String, bool) {
-    let value = read.get("v").and_then(Json::as_str).unwrap_or(option);
-    match read.get("p").and_then(Json::as_str) {
-        Some(why) => (format!("{value}, {why}: a person could not"), true),
-        None => (value.to_owned(), false),
+/// The value a `select` chose, or why it chose none.
+pub(crate) fn selected(target: &str, read: &Json, option: &str) -> Result<String, PageError> {
+    if let Some(why) = read.get("p").and_then(Json::as_str) {
+        return Err(not_set(&format!(
+            "{option:?} of {target} is in a select or is an option, {why}"
+        )));
     }
+    let value = read.get("v").and_then(Json::as_str).unwrap_or(option);
+    Ok(value.to_owned())
 }
 
 /// Turn a [`FIELD_REFUSES`] answer into its error.
@@ -2951,8 +2991,8 @@ pub(crate) fn not_refused(target: &str, asked: &Json) -> Result<(), PageError> {
     }
 }
 
-/// Refuse a `fill` the element cannot take: one that holds no value,
-/// and, where the engine types as a person does, a locked one.
+/// Refuse a `fill` the element cannot take: one that holds no value, or a
+/// locked one. `typed` is where the engine types as a person does.
 pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), PageError> {
     let is = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
     if !is("v") && !(typed && is("h")) {
@@ -2972,10 +3012,10 @@ pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), Pag
         )));
     }
     match locked(read) {
-        Some(why) if typed => Err(PageError::NoEffect(format!(
+        Some(why) => Err(PageError::NoEffect(format!(
             "{target} takes no text: it is {why}"
         ))),
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
@@ -4204,8 +4244,14 @@ impl BrowserDriver for CdpPage {
         }
     }
 
-    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
+    fn fill(&mut self, target: &str, value: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        // A read that fails says nothing: what follows finds what is wrong.
+        let kept = kept_for(wait, || {
+            let at = self.act_checked(target, CLICKED).unwrap_or_default();
+            let field = self.act_checked(target, FIELD_STATE).unwrap_or_default();
+            unsettable(target, &at, Some(&field))
+        });
         let mut act: PageAct = Self::act_checked;
         let mut read = act(self, target, FIELD_STATE)?;
         // A custom element's `value` is its page's, and so is its setter.
@@ -4214,6 +4260,9 @@ impl BrowserDriver for CdpPage {
             read = act(self, target, FIELD_STATE)?;
         }
         fillable(target, &read, self.light())?;
+        if let Some(why) = kept {
+            return Err(not_set(&why));
+        }
         let quoted = quote(value)?;
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
@@ -4272,8 +4321,7 @@ impl BrowserDriver for CdpPage {
                  return JSON.stringify({v:VALUE});";
             act(self, target, &body.replace("VALUE", &quoted))?;
             let longer = longer(&read, value);
-            let why = locked(&read)
-                .or_else(|| cancelled.then_some("the page cancels typing it (beforeinput)"));
+            let why = cancelled.then_some("the page cancels typing it (beforeinput)");
             self.doubtful = why.is_some() || longer.is_some();
             Ok(match why {
                 Some(why) => format!("filled {target}, {why}: a person could not"),
@@ -4529,8 +4577,18 @@ impl BrowserDriver for CdpPage {
         Ok(format!("scrolled{on}"))
     }
 
-    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError> {
+    fn select(
+        &mut self,
+        target: &str,
+        option: &str,
+        by: SelectBy,
+        wait: Duration,
+    ) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
+        let kept = kept_for(wait, || {
+            let at = self.act_checked(target, CLICKED).unwrap_or_default();
+            unsettable(target, &at, None)
+        });
         const VALUE: &str = "o.value===WANT";
         const LABEL: &str = r#"o.textContent.replace(/\s+/g," ").trim()===WANT"#;
         let (matcher, other, otherwise) = match by {
@@ -4538,14 +4596,23 @@ impl BrowserDriver for CdpPage {
             SelectBy::Label => (LABEL, VALUE, "value"),
         };
         let body = format!(
-            "{NO_SELECT}for(const o of e.options){{if({matcher}){{e.value=o.value;\
+            "{NO_SELECT}for(const o of e.options){{if({matcher}){{\
+             if(off(o))return JSON.stringify({{p:off(o)}});e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value,p:off(o)}});}}}}\
+             return JSON.stringify({{v:o.value}});}}}}\
              return JSON.stringify({{o:[...e.options].some(o=>{other})}});"
         );
-        let read = self.act_checked(target, &body.replace("WANT", &quote(option)?))?;
+        // Nothing is set in what a person could not use.
+        let body = match &kept {
+            Some(_) => format!("{NO_SELECT}return JSON.stringify({{v:1}});"),
+            None => body.replace("WANT", &quote(option)?),
+        };
+        let read = self.act_checked(target, &body)?;
         selectable(target, &read)?;
+        if let Some(why) = kept {
+            return Err(not_set(&why));
+        }
         if let Some(other) = read.get("o") {
             let hint = match other.as_bool() {
                 Some(true) => format!("; one has that {otherwise}: by={otherwise}"),
@@ -4555,9 +4622,7 @@ impl BrowserDriver for CdpPage {
                 "an option {option:?} of {target}{hint}"
             )));
         }
-        let (said, doubtful) = selected(&read, option);
-        self.doubtful = doubtful;
-        Ok(said)
+        selected(target, &read, option)
     }
 
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError> {

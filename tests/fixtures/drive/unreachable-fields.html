@@ -1,0 +1,13 @@
+<!doctype html>
+<title>fields a person cannot use</title>
+<input id="gone" style="display: none" value="a">
+<input id="unseen" style="visibility: hidden" value="a">
+<input id="hid" type="hidden" value="a">
+<div inert><input id="dead" value="a"></div>
+<fieldset disabled><input id="off" value="a"></fieldset>
+<input id="ro" readonly value="a">
+<input id="soon" disabled value="a">
+<script>setTimeout(function () { document.querySelector("#soon").disabled = false }, 500)</script>
+<select id="away" style="display: none"><option>x</option><option>y</option></select>
+<select id="plan"><option>x</option><option disabled>y</option></select>
+<input id="level" type="range" min="0" max="10" value="3">

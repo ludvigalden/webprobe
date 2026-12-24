@@ -1323,6 +1323,8 @@ exec-act-no-effect-country-full  mode=exec doc=act-no-effect-country page=act-bo
 exec-act-state-light             mode=exec doc=act-state page=act-state.html exit=0
 exec-act-state-full              mode=exec doc=act-state page=act-state.html class=full exit=0
 exec-act-covered-full            mode=exec doc=act-covered page=act-state.html class=full exit=3 codes=action-no-effect stdout=lies%20over
+exec-act-unreachable-light mode=exec doc=act-unreachable page=unreachable-fields.html exit=0 stdout=nothing%20was%20set elisions=optional_misses:11
+exec-act-unreachable-full mode=exec doc=act-unreachable page=unreachable-fields.html class=full exit=0 stdout=nothing%20was%20set elisions=optional_misses:11
 exec-operand-invalid-number      mode=exec doc=operand-invalid-number class=light exit=3 codes=operand-invalid
 exec-operand-invalid-fields      mode=exec doc=operand-invalid-fields class=light exit=3 codes=operand-invalid
 exec-operand-invalid-ordered     mode=exec doc=operand-invalid-ordered class=light exit=3 codes=operand-invalid
@@ -1353,8 +1355,8 @@ exec-fields-honest-light mode=exec doc=fields-honest page=aims.html exit=0 hops=
 exec-fields-honest-full mode=exec doc=fields-honest page=aims.html class=full exit=0 hops=1
 exec-download-twice-light mode=exec doc=download-twice page=save-paused.html exit=0 hops=1
 exec-download-twice-full mode=exec doc=download-twice page=save-paused.html class=full exit=0 hops=1
-exec-acts-told-light mode=exec doc=acts-told page=aims.html exit=0 stdout=maxlength elisions=optional_misses:1
-exec-acts-told-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=maxlength elisions=optional_misses:1
+exec-acts-told-light mode=exec doc=acts-told page=aims.html exit=0 stdout=maxlength elisions=optional_misses:2
+exec-acts-told-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=maxlength elisions=optional_misses:2
 exec-selector-broken-light mode=exec doc=selector-broken page=aims.html exit=3 codes=operand-invalid hops=1
 exec-selector-broken-full mode=exec doc=selector-broken page=aims.html class=full exit=3 codes=operand-invalid hops=1
 exec-selector-broken-optional-light mode=exec doc=selector-broken-optional page=aims.html exit=3 codes=operand-invalid hops=1
@@ -1393,7 +1395,7 @@ exec-secret-spelled-light mode=exec doc=secret-spelled page=secret-spelled.html 
 exec-secret-spelled-full mode=exec doc=secret-spelled page=secret-spelled.html class=full exit=0 hops=1 secret=lantern%26co,lantern&co,lantern&amp;co,lantern\u0026co,%3clantern,&apos;x args=--set,pw=<lantern&co!'x' stdout=«redacted»
 exec-label-kinds-light mode=exec doc=label-kinds page=label-kinds.html exit=0
 exec-label-kinds-full mode=exec doc=label-kinds page=label-kinds.html class=full exit=0
-exec-acts-told-short-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=minlength elisions=optional_misses:1
+exec-acts-told-short-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=minlength elisions=optional_misses:2
 exec-wait-text-told-light mode=exec doc=wait-text-told page=aims.html exit=3 codes=step-timeout stdout=zzz hops=1
 exec-wait-text-told-full mode=exec doc=wait-text-told page=aims.html class=full exit=3 codes=step-timeout stdout=wrapped hops=1
 exec-download-status-light mode=exec doc=download-status page=save-paused.html exit=3 codes=download-failed stdout=500 hops=1
