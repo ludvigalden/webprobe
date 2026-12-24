@@ -97,6 +97,8 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
                     || message.contains("ERR_TOO_MANY_REDIRECTS")
                     || message.contains("TooManyRedirects")
                     || message.contains("ERR_UNSAFE_PORT")
+                    // A form's answer is not asked for again unasked.
+                    || message.contains("ERR_CACHE_MISS")
                     || message.contains("ERR_UNKNOWN_URL_SCHEME")),
             )
         }

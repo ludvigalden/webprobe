@@ -1019,6 +1019,17 @@ impl Opening {
     }
 }
 
+/// The cause chromium's own error page shows, spelled as a navigation's
+/// failure spells it.
+pub(crate) fn error_code(page: &crate::session::Session) -> Option<String> {
+    let look = "document.querySelector('.error-code')?.textContent??''";
+    let params = json!({ "expression": look, "returnByValue": true });
+    let answer = page.evaluate_in_world(params, CALL_TIMEOUT).ok()?;
+    let code = crate::session::value_of(&answer).ok()?.ok()?;
+    let code = code.as_str()?.trim().replace("HTTP ERROR ", "HTTP ");
+    (!code.is_empty()).then_some(code)
+}
+
 /// Where a navigation to `url` had been sent on to, for one that failed:
 /// the address of `loader`'s last request, where it is another.
 fn led_to(sent: &Receiver<Event>, loader: Option<&str>, url: &str) -> String {
@@ -2846,15 +2857,17 @@ impl CdpPage {
         }
     }
 
+    fn guard_refused(&self) -> bool {
+        self.host_guard
+            .as_ref()
+            .zip(self.session.as_ref())
+            .is_some_and(|(guard, page)| guard.refused_navigation(&page.target_id).is_some())
+    }
+
     /// Whether the run itself keeps `at` from loading: the guard, which
     /// reports its own, or a route that aborts and was asked to.
     fn refused_on_purpose(&mut self, at: &str) -> bool {
-        let guarded = self
-            .host_guard
-            .as_ref()
-            .zip(self.session.as_ref())
-            .is_some_and(|(guard, page)| guard.refused_navigation(&page.target_id).is_some());
-        guarded
+        self.guard_refused()
             || self
                 .contexts
                 .get(self.current)
@@ -2936,7 +2949,16 @@ impl CdpPage {
         Err(PageError::NavigationFailed(match said {
             _ if blocked => "net::ERR_BLOCKED_BY_CLIENT: a route aborted the document".to_owned(),
             Some(text) => text.to_owned(),
-            None => "the browser shows its own error page: the document did not load".to_owned(),
+            None => {
+                let cause = self
+                    .session
+                    .as_ref()
+                    .and_then(error_code)
+                    .map_or_else(String::new, |code| format!(": {code}"));
+                format!(
+                    "the browser shows its own error page: the document did not load{cause} ({unloaded})"
+                )
+            }
         }))
     }
 
@@ -3257,7 +3279,9 @@ impl BrowserDriver for CdpPage {
                 .unwrap_or_default()
                 .to_owned()
         };
-        Ok((!self.refused_on_purpose(&at)).then_some(at))
+        // What the guard refused is its own finding; a route's abort
+        // leaves the same error page as any other, not to be read.
+        Ok((!self.guard_refused()).then_some(at))
     }
 
     fn page_title(&mut self) -> Result<String, PageError> {

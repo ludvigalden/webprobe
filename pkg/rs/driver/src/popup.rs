@@ -324,8 +324,10 @@ impl CdpPage {
                 .pointer("/frameTree/frame/unreachableUrl")
                 .and_then(Json::as_str)
                 .map_or_else(String::new, |url| format!(" ({url})"));
+            let cause = crate::page::error_code(&session)
+                .map_or_else(String::new, |code| format!(": {code}"));
             return Err(PageError::NavigationFailed(format!(
-                "the popup's page did not load{at}"
+                "the popup's page did not load{cause}{at}"
             )));
         }
         // The text zoom rides a stylesheet of the loaded document.

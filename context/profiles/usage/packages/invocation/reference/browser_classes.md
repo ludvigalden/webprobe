@@ -96,6 +96,9 @@ check on light would pass or fail on made-up numbers. So:
   full. It opens a WebSocket and tells of none, to neither;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
+- `back` onto the answer to a sent form asks its address again with GET
+  on light, where full fails the step or shows the answer it kept: check
+  such a journey on full;
 - light moves no focus when a dialog opens or for `autofocus`, so
   `expect-focused`, `text "focused"` and `press "Tab"` after either can
   answer wrongly: check focus order on full;
