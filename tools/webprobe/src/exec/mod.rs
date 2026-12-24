@@ -97,6 +97,8 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
                     || message.contains("ERR_TOO_MANY_REDIRECTS")
                     || message.contains("TooManyRedirects")
                     || message.contains("ERR_UNSAFE_PORT")
+                    // Light loses the page to such an answer every time.
+                    || message.contains("the light browser left the page")
                     // A form's answer is not asked for again unasked.
                     || message.contains("ERR_CACHE_MISS")
                     || message.contains("ERR_UNKNOWN_URL_SCHEME")),
@@ -728,10 +730,6 @@ fn reads_the_page(step: &Step) -> bool {
             | Step::WaitText { .. }
             | Step::ExpectFocused { .. }
     )
-}
-
-fn unloaded(at: &str) -> String {
-    format!("this is the browser's own error page: {at} did not load")
 }
 
 /// The step timeout when a step names none.
@@ -2553,7 +2551,7 @@ impl Interp<'_, '_> {
         {
             let info = info(step);
             let detail = self.detail(&info);
-            let why = PageError::NavigationFailed(unloaded(&at));
+            let why = PageError::NavigationFailed(at);
             return self.failed(why, &info, detail, Instant::now());
         }
         match step {
@@ -2817,7 +2815,7 @@ impl Interp<'_, '_> {
         // A check that cannot be answered says nothing: what the step
         // itself met stands.
         let attempted = attempted.and_then(|()| match self.driver.error_page().unwrap_or(None) {
-            Some(at) => Err(PageError::NavigationFailed(unloaded(&at))),
+            Some(why) => Err(PageError::NavigationFailed(why)),
             None => Ok(()),
         });
         match attempted {

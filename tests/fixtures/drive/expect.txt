@@ -1653,3 +1653,5 @@ exec-told-click-empty-full   mode=exec doc=told-click-empty page=told22.html cla
 exec-told-click-empty-light  mode=exec doc=told-click-empty page=told22.html class=light hops=1 exit=3 codes=navigation-failed stdout=HTTP%20404
 exec-told-read-aborted-full   mode=exec doc=told-read-aborted page=told22.html class=full hops=1 exit=3 codes=navigation-failed stdout=did%20not%20load
 exec-told-read-aborted-light  mode=exec doc=told-read-aborted page=told22.html class=light hops=1 exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-emptied-full   mode=exec doc=told-emptied page=told23.html class=full hops=1 exit=0
+exec-told-emptied-light  mode=exec doc=told-emptied page=told23.html class=light hops=1 exit=3 codes=navigation-failed stdout=left%20the%20page

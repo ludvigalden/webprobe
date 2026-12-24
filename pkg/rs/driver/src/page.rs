@@ -964,6 +964,9 @@ struct Opening {
     unreachable: Option<String>,
     /// The status its answer came with.
     status: Option<u64>,
+    /// Its answer is one a browser keeps the page for: none at all, or a
+    /// file.
+    keeps_page: bool,
 }
 
 impl Opening {
@@ -994,6 +997,21 @@ impl Opening {
                     .params
                     .pointer("/response/status")
                     .and_then(Json::as_u64);
+                let headers = event
+                    .params
+                    .pointer("/response/headers")
+                    .and_then(Json::as_object);
+                let header = |wanted: &str| {
+                    headers.and_then(|all| {
+                        all.iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                            .and_then(|(_, value)| value.as_str())
+                    })
+                };
+                self.keeps_page = matches!(self.status, Some(204 | 205))
+                    || header("content-disposition")
+                        .is_some_and(|value| value.trim_start().starts_with("attachment"))
+                    || header("content-type").is_some_and(|value| !value.contains("html"));
             }
             "Page.frameNavigated" if coming.is_some() => {
                 self.stands |= named("/frame/loaderId") == coming;
@@ -1152,6 +1170,9 @@ pub struct CdpPage {
     pub(crate) source: Option<crate::source::SourceWatch>,
     /// The url and name of the download the last take returned.
     pub(crate) last_download: Option<DownloadInfo>,
+    /// The page, and the address, that answered an action on light with
+    /// nothing to show in place of the page there was.
+    emptied: Option<(String, String)>,
     /// A persistent-profile run shares the browser's own default
     /// context: its jar is the reused profile's, so no context is
     /// created or disposed.
@@ -1286,6 +1307,7 @@ impl CdpPage {
             har: None,
             source: None,
             last_download: None,
+            emptied: None,
             shared_profile: false,
             inspector_sheet: None,
             css_on: false,
@@ -2884,6 +2906,13 @@ impl CdpPage {
     /// An action whose page could not be loaded fails: the browser shows
     /// its own error page there, which reads as any page does.
     fn opened(&mut self, opening: Opening) -> Result<(), PageError> {
+        if self.light() && opening.keeps_page {
+            let at = opening.address.clone().unwrap_or_default();
+            self.emptied = self
+                .session
+                .as_ref()
+                .map(|page| (page.target_id.clone(), at));
+        }
         // The light engine shows a reset connection as status 0 and an
         // error status with no body as an empty page.
         let failed = opening.why.is_some() || opening.unreachable.is_some();
@@ -3221,6 +3250,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
+        self.emptied = None;
         let gone = self.goto_impl(url, until, timeout);
         self.stop_cancelled(&gone);
         gone
@@ -3257,6 +3287,19 @@ impl BrowserDriver for CdpPage {
     }
 
     fn error_page(&mut self) -> Result<Option<String>, PageError> {
+        // Light leaves an empty page where a full browser keeps the one it
+        // had, so nothing missing there says anything.
+        if let Some((target, at)) = self.emptied.clone()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|page| page.target_id == target)
+            && self.shows_nothing()?
+        {
+            return Ok(Some(format!(
+                "the light browser left the page for what {at} answered and has nothing to read: goto again, or use class full"
+            )));
+        }
         // Light's error page is a page of fixed markup at the address.
         let shown = if self.light() {
             "String(!!document.body&&document.body.innerHTML\
@@ -3281,7 +3324,8 @@ impl BrowserDriver for CdpPage {
         };
         // What the guard refused is its own finding; a route's abort
         // leaves the same error page as any other, not to be read.
-        Ok((!self.guard_refused()).then_some(at))
+        Ok((!self.guard_refused())
+            .then(|| format!("this is the browser's own error page: {at} did not load")))
     }
 
     fn page_title(&mut self) -> Result<String, PageError> {
