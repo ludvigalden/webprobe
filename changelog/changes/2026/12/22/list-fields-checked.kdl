@@ -1,6 +1,6 @@
 change list-fields-checked {
     summary "`vet` refuses a list field's argument that its kind does not read"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" "tools/webprobe"
     commit "a4203c06741739f08be041a136dcb307d7433fae"

@@ -1,0 +1,1038 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "c4b8f757c25fd4546b3dacf35b2b32ac2c2ec63f"
+      ],
+      "id": "action-ends-on-opened-page",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e9419ac1c30afd6666f3edab78994cbd30d613be"
+      ],
+      "id": "action-outside-the-window",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "1b80774fbe1a741664938f33935c8e76ed197dbd",
+        "7f4c936f2e6034e85a8f96d8f9a1e730d41eb764"
+      ],
+      "id": "actions-land-on-their-element",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "92e446d6b18139670f2a9740056b282d51c9a5b8"
+      ],
+      "id": "actions-meet-their-element",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "372ae61b1aef240a36d29bd1592e35a677c22a8f"
+      ],
+      "id": "actions-without-effect-fail",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "9b6a8095e7d2a6c11e5e51aa2b6546bb29f871c2"
+      ],
+      "id": "agent-summary-one-code",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "bb384c030b785b16fc4627b0682837b48cb7359e"
+      ],
+      "id": "allow-hosts-path-filter",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "f477adbe7387b942bc579cf265db5fc4e471b8dd"
+      ],
+      "id": "attach-keeps-off-debugging-port",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "38a0fbe59d98f047ba3f30e7bc37346729ed6cf9",
+        "a966cba9715c5b3a35a87dd22d506f32c1a7d2ec",
+        "dda867ab107e513c365d61448fb0d576828d8dc0"
+      ],
+      "id": "attach-running-browser",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "28961350580e0286647103f0982a1334bb751ca5",
+        "3845f8d3beb97d30ab2604c4b74b27069cc399aa"
+      ],
+      "id": "attached-browser-kept-out",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+      ],
+      "id": "beside",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "91704204b2464f82d8b931e8f54b9cc51f230a9c"
+      ],
+      "id": "calls-without-wait",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+      ],
+      "id": "cancel-hung",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+      ],
+      "id": "cancel-stops",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+      ],
+      "id": "click-tells-who-got-it",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "f0d546f11a6ca08236a2d0197d451c88c2c79b18"
+      ],
+      "id": "cut-short-runs-keep-steps",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "15c1416a0e6a68f8d4104d4fd306248d4236d4d7",
+        "3f2d2446157e46a181c0fd5398c7a53a6d72b171",
+        "5e115bc8a7cdb5405d73945671097774b4fe7aea",
+        "6cd7a5fc847b830fa0e3238d56ba055fdff22a80",
+        "b694bb33d76cc939571b82c8e863aef07b6c9818",
+        "c8c77018e79c9d709267a9e6cd2b9e5e83a3b246",
+        "d42ae7a884405be0e1ba4dc08794f714d790ada2",
+        "ed2256260fa6f5431c9bf7a675598b66cbfa2e4f"
+      ],
+      "id": "dead-page-after-action-fails",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "38ea5bc9f66dface0b09666f8198a5127c0258da"
+      ],
+      "id": "declared-automation",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e69147a313a2d353190e8e0b69331e0987b8af64"
+      ],
+      "id": "dialogs-answered-on-full",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+      ],
+      "id": "diff-own-directory",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "07511ad7d4eef700a7a27b27fcba21000fe1dadb"
+      ],
+      "id": "diff-repeated-paths",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "55bb1fb1deeee40e542a9f0c4dca8bbc5ee5b938",
+        "a4203c06741739f08be041a136dcb307d7433fae"
+      ],
+      "id": "diff-tells-pictures-apart",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e3a893d16c38e991547b7f172993e9e2d1c78d15"
+      ],
+      "id": "download-ways",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "40bbebaa56bed39c30f404fd0082a9b27a7b0599",
+        "bec4792bd7e0e8ecd003128c1c5cd9c2d8db296e"
+      ],
+      "id": "downloads-kept-apart",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0029de26dbc1f6ab045e3b5b79656549ee0ce657",
+        "037544cc07863b5f7fe0b569dada1e6dbfb7fb9d",
+        "1c9f3882cd0294a6f9db5b57fcde60282fab19ec",
+        "5b4a3980d6c1e16e1052b2f3f74b1eac317d16c0",
+        "72523abf31a3201d16aadcfa4ee596bfe9ab69d8",
+        "7db80671f7084a5f08ebd7a5fd96cac3b803559c",
+        "99e50785cfc72b8e1b04af3bff6388149fe369ed",
+        "a29757d4e138f1a60dc1fbce9e21f9df9353ee2d",
+        "ae08a2d8c8fbf21bd83021ece9119686a970e0ad",
+        "b5f9d91d6fcf14e7e1fec429d6ff47c002ac4854",
+        "ccfd8e8e76470eff63cad05be23d3065ca98c149",
+        "f0e143dd1e12bda4e0d04cd061b678d02e0048f7"
+      ],
+      "id": "empty-ledger-and-docs",
+      "via": [
+        "pkg/rs/lease",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "a3c66846b83e3e7d54915736166c61b0d91f2044"
+      ],
+      "id": "engines-keep-goto-contract",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "06a6da06dadda2fecea2c6c11cc72bfc32ebbc44",
+        "45f8185c055fc8e7f18a848e08d318b6e38fefb7",
+        "4c8a1abf95e62865291c00808de9d935cdac4a4b",
+        "c3aa58e109dea6c079532c98a6ca4fbf82346651"
+      ],
+      "id": "external-guard-hears-windows",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "aba0db95beccd5a8395df268283c704774ca104a",
+        "bcce2b2496bc5e57bc938aefeba57a744d60bef8",
+        "e80592b2a3ca492fc0f6887d45cc67b1e31b9761"
+      ],
+      "id": "failed-checks-say-why",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e9419ac1c30afd6666f3edab78994cbd30d613be"
+      ],
+      "id": "file-names-in-utf8",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "58f8d6607e3512b926a423bd51f2047f9c916705"
+      ],
+      "id": "files-have-their-time",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "277702dc9a137e2a4bda01ac4bb4015e429b8225"
+      ],
+      "id": "finished-runs-provable",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "9892e6e96952dfafd15a75dcbd336956ac7413b6"
+      ],
+      "id": "first-use-lightpanda-install",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "89c99254b4c932da9f6b6ade190df6b785d1b97e"
+      ],
+      "id": "focus-named",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+      ],
+      "id": "frame-setup",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+      ],
+      "id": "frames-swap",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "1f5cf409ed690688d664328ab56e307135645dab"
+      ],
+      "id": "goto-waits-for-its-own-load",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "beaa75a58c9726f8e3d6b7ed45b6359cdd06a4d1"
+      ],
+      "id": "guard-elsewhere",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "89c99254b4c932da9f6b6ade190df6b785d1b97e"
+      ],
+      "id": "guard-last-step",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "53c60eb1c6fb56f97582df919b996a2112567c4f"
+      ],
+      "id": "har-as-sent",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "3151fe80d65655201cddc96916c356df6ab4be7b",
+        "7074f1a7f3fff2582b7f5eca8d431266a08ba5fb"
+      ],
+      "id": "history-steps",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0cfed9e8ce1a9e8ba32a5745eb8bac1ce11dcbdf",
+        "934e1e50960788c79ff9e718faafbb1a58586be6"
+      ],
+      "id": "history-steps-judge-status",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "a0cbe4c12bdcb9402179a8fd72dd86116d5e216e"
+      ],
+      "id": "host-refused",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "8ed21c75752011209a8c06eade1b0d1ca8a42d39"
+      ],
+      "id": "http-and-fill-follow-the-browser",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0a1a72406b25a87f6fda39b5e35e9d9781834074"
+      ],
+      "id": "http-fields",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "56d6e5d286691cb8f77ae12d992717ed8ae4d72b"
+      ],
+      "id": "idle-queue-reading",
+      "via": [
+        "pkg/rs/lease",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "993eb2e1842754aa3a4a325e6a0e281af9082290"
+      ],
+      "id": "idle-with-worker",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+      ],
+      "id": "jar-after-page",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0cfed9e8ce1a9e8ba32a5745eb8bac1ce11dcbdf",
+        "934e1e50960788c79ff9e718faafbb1a58586be6"
+      ],
+      "id": "label-finds-every-control",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+      ],
+      "id": "late-external",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+      ],
+      "id": "late-guard",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+      ],
+      "id": "left-watch",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "89999c0fd4ec27d8e2a3e397e9387f12151c2996",
+        "a4f41e036e417cbd64e5bd4dc705d5010acca227"
+      ],
+      "id": "light-downloads-whole",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "8e0c23e9dad02675d58f57e01956dd5357037b81"
+      ],
+      "id": "light-goto-asks-once",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "58f8d6607e3512b926a423bd51f2047f9c916705"
+      ],
+      "id": "light-goto-file",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "1f50c555636e57d501efedbf13683f91a7ef2d30"
+      ],
+      "id": "light-history-redirects",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "c97efe70c5659c217e3c1c91ceea356e42d821ba"
+      ],
+      "id": "light-opens-blank-page",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "181f62983a02bdd0669d90a3aa82f5bd1f90e945",
+        "366fcd70ff5dae7390a9b176de640519436dcd3b",
+        "54637039fc2793a6e5273fe854248a89e5cdb8a1",
+        "6abd5ef12eeecda2ef97af8933b24ac1536b11dc",
+        "fd6ee9898fdce80bbcc027b16dae7cd97b24156d"
+      ],
+      "id": "light-reads-of-no-page-fail",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "a4203c06741739f08be041a136dcb307d7433fae"
+      ],
+      "id": "list-fields-checked",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0a1a72406b25a87f6fda39b5e35e9d9781834074"
+      ],
+      "id": "list-items",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "bcab1c0633e64ae4e8f5b7f9f63a42c1e63cff10"
+      ],
+      "id": "list-without-field-says-so",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "d2d301c08219d09073e0e4acceb6ac2f4a2ab66e"
+      ],
+      "id": "matrix-values-kept",
+      "via": [
+        "pkg/rs/report",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "bcd6880aa9671aa9d1f4becc1bed7478c8916ddc"
+      ],
+      "id": "memory-kill-named",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "738829aafd10cf2b994e4c6dfb9ca6d2cf0f88cb",
+        "818555abce2fe5f8c58e110d3fc04fd2b66c1a2d"
+      ],
+      "id": "messages-name-next-step",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+      ],
+      "id": "named-page",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+      ],
+      "id": "network-idle-counts-brief-requests",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "8dae415b7031dcd181efcf453e439ce32b23df1f"
+      ],
+      "id": "neutral-page-kind",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "1fd0e690d36e6e110c217f8a703047c55ffe6cb9",
+        "49ef840d0f38dd7ebc53b7b9540361ca420c9e92",
+        "c9830288e236befee1078c38c05fc0afe4b7e591",
+        "e14a3874bcf1c42e97991da11f9239d2eb0fbc2c",
+        "ffcbb25e3bea6fc8c6808ebd331af62d0c14febc"
+      ],
+      "id": "new-refusals-at-vet",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "58f8d6607e3512b926a423bd51f2047f9c916705"
+      ],
+      "id": "no-request-elsewhere",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "00dad86b66c4a99379f72e98b18e5a4fef0a846e"
+      ],
+      "id": "operand-invalid-code",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "2712598ac2da2e5b9d6695dafe44e7db41985259",
+        "d7e5c09625fac2e2f6f3adf561638125a9c3aa2f"
+      ],
+      "id": "operand-locator-refused",
+      "via": [
+        "pkg/rs/plan",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "1fa25e267aef950e247d3791a61dcf5764fe9438",
+        "7d27a3f3637a90da5bd342b130171b9fe8262889"
+      ],
+      "id": "page-text-contained",
+      "via": [
+        "pkg/rs/report",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0642206aeab64d8185e97b61721ee9c9ddff339c"
+      ],
+      "id": "page-throw-is-the-pages",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "8480e173cb1ef07f9f6a3acb6e165ae4c9f444c1"
+      ],
+      "id": "pattern-invalid-at-run-time",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "af9af1b00982884d60259e37c3e8387a9931c0b1"
+      ],
+      "id": "patterns-that-match-nothing",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0a1a72406b25a87f6fda39b5e35e9d9781834074"
+      ],
+      "id": "pixels-fraction",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "13bb82b5ae787c5a9df3cf2ef582897658248a69"
+      ],
+      "id": "pre-grant-tools-default-mask",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "0642206aeab64d8185e97b61721ee9c9ddff339c"
+      ],
+      "id": "read-survives-navigation",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "733e0d7e57e8f17dd240abf06f36f15b1e069126",
+        "89cd25a86d37e4a73faba38edecf09faf30efd05",
+        "a294dbaa43343deb6f3bbc257deb03fc4105fd16"
+      ],
+      "id": "reads-out-of-the-pages-reach",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+      ],
+      "id": "reasons-name-the-way",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e9419ac1c30afd6666f3edab78994cbd30d613be"
+      ],
+      "id": "refused-question-told",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "3a94d4b9d814dc41e486087f11cd46eb84c82689",
+        "973675a7c283b63eafc4be3f3ac5174d2b5c8be4",
+        "eb4ce259c9e0fb7f2d8774ee32ac913c931016f2"
+      ],
+      "id": "reset-and-hung-pages",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "018ab60b9648622d6d0ba05f9559395328ddd77b"
+      ],
+      "id": "runs-dir-before-verb",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "46bc0feb6d7450a3724be2fa2334ef65dfc626c7"
+      ],
+      "id": "same-page-name-own-context",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "c9cfdc63a992e31338217fdd6257be0a0ff5d15a"
+      ],
+      "id": "screenshot-of-hidden-element",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e9419ac1c30afd6666f3edab78994cbd30d613be"
+      ],
+      "id": "scroll-lands-at-once",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "5f30904479338d755e801706731e61a41b692b10"
+      ],
+      "id": "secret-any-escape",
+      "via": [
+        "pkg/rs/report",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "9cb81e826b1f4381c2596df9e2e6f7129b017ac4"
+      ],
+      "id": "secret-number",
+      "via": [
+        "pkg/rs/report",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "451dcd1906d17eab53c5300f5ce65a31130ba02e",
+        "934e1e50960788c79ff9e718faafbb1a58586be6"
+      ],
+      "id": "secret-page-spellings",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "f2339d28f023f0d7fea3b5d6a29945a032f00dc3"
+      ],
+      "id": "secret-read-unnamed",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "372e8f1d05777dc46766f5d8f214b14d0458739f",
+        "6acde8056808fc4775f6ac0b0dc9d5b1828e3fae",
+        "fa341b241b440c01968486ae54b1cfd06e093adf",
+        "fddbf3e0d7d875e8b51abcc06d7403cdcd242272"
+      ],
+      "id": "secrets-known-in-more-forms",
+      "via": [
+        "pkg/rs/report",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "6bd5d235bb25efa5dbc44bd8a871b9bf516fd7e9",
+        "a8ccb45eafc982ac0158f1fff8bfd50675109a20"
+      ],
+      "id": "serve-port-not-refused",
+      "via": [
+        "pkg/rs/ext",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "29b57309ce941268e21cfb2381a17c62af913cc9"
+      ],
+      "id": "session-output-and-failed-step",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "934e1e50960788c79ff9e718faafbb1a58586be6",
+        "9ba592d6f97d4d056806ebb31db97dab2393a8f3"
+      ],
+      "id": "session-reads-every-line",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "66d99989dd9ec1ccecc45aa35160a37e22412fab",
+        "7c5853451bd20d0da9c9c23202db16e6a6fc7da9"
+      ],
+      "id": "session-run-headers",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "5a1a6282cad90124551efa1ff3908ccae55dac36",
+        "66da89b9e50902609a74f1c718b647654d269410",
+        "fde1afda82f63606341782e6fdbe0eb342c41092"
+      ],
+      "id": "session-summary-limits",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "3244d2da1dbee0b7ca343e39c5b3b05b063df794",
+        "3e1a244c9c9e7f0213c872891e3da482339308fd",
+        "4163baa3100d436fae89c7c77ae5aa70823a5633",
+        "4bd31940cefa2b097ad56af9dc7734189acd71b8",
+        "57defee1cba9e72eaf452228bb31fcceacf7ac03",
+        "5a68f4165239cb4fa4ad48907de813b4625a2d27",
+        "60c45d64b3915d4e4d709dff604ad4501a3c03c1",
+        "61fd1f165a4221844278686a72465711d9974f0e",
+        "be5838a9b9d89d5be1cc6442b147754bdb2625b5",
+        "c5a9c1fa8482c8336487eef1853a472f11384be9",
+        "d803bb31cb8f8415a57f0aea54aef14761daf071",
+        "ddd44ffe522f63405dd5786ce6009134c1284b9f",
+        "e88de9bf9330a70ea61045d7871e09f4015d23c7",
+        "f4f3cb9a911eaa1626a1957a564b851b24a56f85",
+        "fc14de57baf3574fde32648143e1a51f5dc84881"
+      ],
+      "id": "steps-that-came-to-nothing",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e3a893d16c38e991547b7f172993e9e2d1c78d15"
+      ],
+      "id": "tab-requests",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "4754c0d5f363e73caee0e8b7ed9acc24bed0df17",
+        "dcbb2155a2a62c9810dba7186957d8c0f7a32094"
+      ],
+      "id": "whole-numbers-compared-exactly",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:c0fdcadb0c2ac2903bce82c2bf8ec5faee9fdd9f605a42f1912c4d25a150dca7",
+  "heads": [
+    "fa341b241b440c01968486ae54b1cfd06e093adf"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:87848b215de65ec3e47b7db3c65fbb9274ce666350b082453321e13ecab8484b",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "fa341b241b440c01968486ae54b1cfd06e093adf",
+  "release": "changelog/releases/2026/12/24/webprobe-0.7.0.kdl",
+  "schema": 2,
+  "version": "0.7.0"
+}

@@ -1,6 +1,6 @@
 change list-items {
     summary "A check never passes over list items it cannot compare"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/ext" "pkg/rs/plan" "tools/webprobe"
     commit "0a1a72406b25a87f6fda39b5e35e9d9781834074"

@@ -1,6 +1,6 @@
 change patterns-that-match-nothing {
     summary "Patterns no address can match are refused; routes hold past workers"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" "pkg/rs/vet" \
             "tests/tools/webprobe-drive" "tools/webprobe"

@@ -1,6 +1,6 @@
 change engines-keep-goto-contract {
     summary "Firefox and webkit fail on the pages the classes fail on"
-    category changed
+    category breaking
     impact public
     touches "pkg/rs/driver"
     commit "a3c66846b83e3e7d54915736166c61b0d91f2044"

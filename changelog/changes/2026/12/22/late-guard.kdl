@@ -1,6 +1,6 @@
 change late-guard {
     summary "An error raised by a page the run has left is heard"
-    category fixed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
     commit "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"

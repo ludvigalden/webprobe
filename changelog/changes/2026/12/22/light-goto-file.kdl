@@ -1,6 +1,6 @@
 change light-goto-file {
     summary "`goto` on light fails on a file or a 304, as on full"
-    category fixed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" \
             "tests/tools/webprobe-fixtures" "tools/webprobe"

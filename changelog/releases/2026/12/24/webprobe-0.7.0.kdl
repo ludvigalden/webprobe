@@ -1,0 +1,40 @@
+release webprobe version="0.7.0" channel=stable {
+    summary "Probes can now fail where they passed"
+    paragraph """
+        A step that did nothing, a page that cannot load and a window on another \
+        origin under external=block now fail. Light fails answers that are no page, \
+        and vet refuses more. See Breaking below before upgrading CI.
+        """
+    includes action-ends-on-opened-page action-outside-the-window \
+            actions-land-on-their-element actions-meet-their-element \
+            actions-without-effect-fail agent-summary-one-code allow-hosts-path-filter \
+            attach-keeps-off-debugging-port attach-running-browser attached-browser-kept-out \
+            beside calls-without-wait cancel-hung cancel-stops click-tells-who-got-it \
+            cut-short-runs-keep-steps dead-page-after-action-fails declared-automation \
+            dialogs-answered-on-full diff-own-directory diff-repeated-paths \
+            diff-tells-pictures-apart download-ways downloads-kept-apart \
+            empty-ledger-and-docs engines-keep-goto-contract external-guard-hears-windows \
+            failed-checks-say-why file-names-in-utf8 files-have-their-time \
+            finished-runs-provable first-use-lightpanda-install focus-named frame-setup \
+            frames-swap goto-waits-for-its-own-load guard-elsewhere guard-last-step \
+            har-as-sent history-steps history-steps-judge-status host-refused \
+            http-and-fill-follow-the-browser http-fields idle-queue-reading idle-with-worker \
+            jar-after-page label-finds-every-control late-external late-guard left-watch \
+            light-downloads-whole light-goto-asks-once light-goto-file \
+            light-history-redirects light-opens-blank-page light-reads-of-no-page-fail \
+            list-fields-checked list-items list-without-field-says-so matrix-values-kept \
+            memory-kill-named messages-name-next-step named-page \
+            network-idle-counts-brief-requests neutral-page-kind new-refusals-at-vet \
+            no-request-elsewhere operand-invalid-code operand-locator-refused \
+            page-text-contained page-throw-is-the-pages pattern-invalid-at-run-time \
+            patterns-that-match-nothing pixels-fraction pre-grant-tools-default-mask \
+            read-survives-navigation reads-out-of-the-pages-reach reasons-name-the-way \
+            refused-question-told reset-and-hung-pages runs-dir-before-verb \
+            same-page-name-own-context screenshot-of-hidden-element scroll-lands-at-once \
+            secret-any-escape secret-number secret-page-spellings secret-read-unnamed \
+            secrets-known-in-more-forms serve-port-not-refused \
+            session-output-and-failed-step session-reads-every-line session-run-headers \
+            session-summary-limits steps-that-came-to-nothing tab-requests \
+            whole-numbers-compared-exactly
+    sealed at="0e2f583815fd1f8f0a07ed707ebd8f5074d31f5c"
+}

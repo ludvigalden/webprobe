@@ -1,6 +1,6 @@
 change agent-summary-one-code {
     summary "The agent summary has one `code`, the exit's number"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/report" "tools/webprobe"
     commit "9b6a8095e7d2a6c11e5e51aa2b6546bb29f871c2"

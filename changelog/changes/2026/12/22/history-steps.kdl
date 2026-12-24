@@ -2,7 +2,7 @@ change history-steps {
     summary """
         Settle `back` and `forward`, and fail a history step that loaded nothing
         """
-    category fixed
+    category breaking
     impact public
     touches "pkg/rs/driver" "tests/tools/webprobe-drive"
     commit "3151fe80d65655201cddc96916c356df6ab4be7b"

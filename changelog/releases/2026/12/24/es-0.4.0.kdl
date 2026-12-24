@@ -1,0 +1,10 @@
+release es version="0.4.0" channel=stable {
+    summary "Accept the 0.7 binary; cancel a command"
+    paragraph """
+        es 0.4.0 accepts the webprobe 0.7 binary only. A session command can be \
+        cancelled, take request headers, and report its output and failed step.
+        """
+    includes external-guard-hears-windows session-client-cancellation \
+            session-output-and-failed-step session-run-headers
+    sealed at="0e2f583815fd1f8f0a07ed707ebd8f5074d31f5c"
+}

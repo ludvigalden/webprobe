@@ -2,6 +2,26 @@
 
 ## es
 
+### 0.4.0 (2026-12-24)
+
+Accept the 0.7 binary; cancel a command
+
+es 0.4.0 accepts the webprobe 0.7 binary only. A session command can be
+cancelled, take request headers, and report its output and failed step.
+
+#### Breaking
+
+- Judge each window's address under `guard external=block`
+
+#### Added
+
+- Give a session `run` its own `headers` and a `reset`
+- Session commands name their output capture and report the failing step
+
+#### Fixed
+
+- A cancelled command leaves the JavaScript session open
+
 ### 0.3.1 (2026-12-12)
 
 Accept the 0.3 binary and install from git
@@ -28,12 +48,6 @@ for a misspelt name, or the members of the enum it expected.
 
 Hostname mapping and TLS fronts in run
 
-run in webprobe-core takes mapHost, resolving exact hostnames to loopback inside
-the run, and tlsHost, fronting those hostnames with run-scoped TLS; they pass
---map-host and --tls-host, which webprobe 0.2.0 adds.
-
-#### Added
-
 - Map exact hostnames to loopback with the mapHost option
 - Front a mapped hostname with run-scoped TLS using tlsHost
 
@@ -42,6 +56,127 @@ the run, and tlsHost, fronting those hostnames with run-scoped TLS; they pass
 Baseline of the TypeScript packages
 
 ## webprobe
+
+### 0.7.0 (2026-12-24)
+
+Probes can now fail where they passed
+
+A step that did nothing, a page that cannot load and a window on another origin
+under external=block now fail. Light fails answers that are no page, and vet
+refuses more. See Breaking below before upgrading CI.
+
+#### Breaking
+
+- Fail an action or read on a page that cannot be loaded
+- Judge each window's address under `guard external=block`
+- Redirect `http` as `fetch` does, and ask a field before filling it
+- Fail light's reads after no page, and name table cells by text
+- Refuse at vet a locator, a name or a check that cannot mean what it says
+- Say why a step came to nothing, and fail one that did nothing
+- An action on an element outside the window fails as `hit-test-empty`
+- End a `check` or `fill` that changed nothing as `action-no-effect`
+- The agent summary has one `code`, the exit's number
+- Firefox and webkit fail on the pages the classes fail on
+- Settle `back` and `forward`, and fail a history step that loaded nothing
+- `reload`, `back` and `forward` fail on an error page, as `goto` does
+- End a navigation `allow-hosts` refuses as `host-refused`, final
+- An error raised by a page the run has left is heard
+- A `goto` on the light class asks for its page once
+- `goto` on light fails on a file or a 304, as on full
+- `vet` refuses a list field's argument that its kind does not read
+- A check never passes over list items it cannot compare
+- `wait-network-idle` no longer passes on a page that keeps asking
+- `vet` refuses a check that compares a locator's own text
+- Patterns no address can match are refused; routes hold past workers
+- A session loses no command after an empty line
+- Breaking: --declared-automation replaces the flag's earlier name
+
+#### Added
+
+- Work in a running Chromium with `--attach 127.0.0.1:PORT`
+- Give a session `run` its own `headers` and a `reset`
+- Add allow-hosts to guard the hosts a page reaches, and the path filter
+- A run can install a missing lightpanda on first use when asked
+- Session commands name their output capture and report the failing step
+
+#### Changed
+
+- An attached browser's downloads reach the run, its cookies do not
+- A step no longer waits for the reader's next turn
+- A failed check records what it saw and what it wanted
+- A download on its way has all the time it takes
+- A failed `expect-focused` names what has the focus
+- A HAR holds the headers sent and got, without what signs in
+- Messages say where a run stopped and what to do next
+- Report an operand a check cannot compare as `operand-invalid`
+- A step says when the page asked a question that was answered no
+- A run-time pattern that does not compile is now pattern-invalid
+- The page kind and the embedded widget kinds carry neutral names
+
+#### Fixed
+
+- Read an empty ledger root in `doctor`, and correct the docs
+- `serve` never picks a port the browsers refuse to open
+- A click that opens a page ends once that page is there
+- Pointer and key actions reach the element they name
+- An action meets the element it names, or says what kept it from it
+- What a context is given reaches its pages open beside
+- A cancel no longer waits for a slow server or a hung page
+- A cancelled `goto` no longer lands under the next command
+- A click that lands on another element than its target says so
+- Keep the finished steps of a run that is cut short
+- Page dialogs no longer hang a run on the full class
+- `webprobe diff` finds two runs that kept the same files equal
+- `diff` two runs that repeat a step path unequally often
+- `webprobe diff` reports a screenshot or download whose bytes changed
+- A `download` follows files from tabs, frames and scripts
+- Files of one name that arrive together are each kept
+- An `upload` or `download` keeps a file name that is not ASCII
+- Runs a restart or a kill left behind can be cleaned up
+- A frame of another site is set up as its page is
+- Frames that change site under an `identity` never close the page
+- A `goto` or `reload` waits for its own page to load
+- Guards hear a page's frames of other sites and its workers
+- A guard judges what the last step of a page raised
+- `expect-fields` judges a whole `http` answer
+- `wait-network-idle` settles beside a worker or a foreign frame
+- `cookies` after its context's page closed reads the whole jar
+- `label=` finds date, colour and file inputs and wrapped selects
+- A session fails on a forbidden request made between commands
+- A failed block no longer changes how later steps are judged
+- A light download waits for its transfer to end
+- `back` and `forward` follow a redirect on the light class
+- `goto "about:blank"` works on the light class
+- A `list` without a `field` says that it only counts
+- Keep a matrix run whose axis value holds `=` or repeats
+- A browser killed for its memory is always named as such
+- A named page is come back to as it was left
+- `expect-no-request` hears frames, workers, sockets and tabs
+- What the page throws as it is read ends as `eval-failed`
+- `pixels at=` takes the fractions of a pixel a `box` gives
+- A read that a navigation interrupts is asked of the next page
+- A `select` and a light session's `context` say which form works
+- A reset connection is no page, and a hung page is a failed step
+- Run the verb that follows `--runs-dir`
+- Two contexts of one run no longer share a page of the same name
+- A `screenshot` of an element without an area is a failed step
+- `scroll to=bottom` moves the page, and no step acts on a moving one
+- A secret is withheld however its characters are escaped
+- A step's own timing is no longer taken for a secret
+- A session's summary lists what limits its evidence
+- `expect-no-request` hears a tab that is sent on or stays empty
+- Compare whole numbers of any length exactly
+- Stop an ended run's CPU reading from holding the queue shut
+- Tools webprobe starts before a grant begin with the default mask
+
+#### Security
+
+- Know a secret in more forms, and keep short fields of one hidden
+- An attached run's page does not open the browser's debugging port
+- A page's text no longer passes for a line of the output
+- A page can no longer forge what webprobe reads from it
+- A secret is redacted as a form, HTML or JSON spells it
+- `secret=#true` hides a read that binds no name
 
 ### 0.6.0 (2026-12-13)
 
@@ -79,41 +214,29 @@ relative luminance; capture a document navigation, mailto and tel included.
 
 Fetch to file, secrets by reference, more checks
 
-Fetch a response body to a file byte-exact; name secrets by reference, failing
-closed; check regex matches, absent requests, response headers and JSON; iterate
-JSON with each; take matrix axes from a host file.
-
-#### Added
-
 - Check that every regex match in a text satisfies a comparison
+- Refuse a bad literal matches pattern at vet; describe it as unanchored
 - Bind a default for a let whose reference names an absent key
+- A run with no managed browser names the install command
 - Take a matrix axis's values from a host file read before the lease
 - Quote field names in references and filter or interpolate json-paths
+- Children take signals, a step ends what it left, a fetch by origin
 - each iterates JSON records and objects, with addressable fields
 - eval awaits a promise on full and refuses one by name on light
 - expect-no-request checks that no matching request is sent
+- Fetch keeps its session on its site, bounds waits, checks body length
 - http binds a manual redirect's 3xx and a binary answer's bytes and head
+- A step's label takes its references' values when it runs
+- A list a path names compares under count-eq and contains-any at run time
 - A response read-back binds the browser's headers and JSON body fields
 - The latest matching route wins, and route takes method= and body=
-- Fetch a response body to a file byte-exact, whole and within a ceiling
-- Name a secret by reference: from op, the environment or a command
-- Solve challenges and CAPTCHAs by default when a CapSolver key is set
-
-#### Changed
-
-- A step's label takes its references' values when it runs
-
-#### Fixed
-
-- Refuse a bad literal matches pattern at vet; describe it as unanchored
-- A run with no managed browser names the install command
-- Children take signals, a step ends what it left, a fetch by origin
-- Fetch keeps its session on its site, bounds waits, checks body length
-- A list a path names compares under count-eq and contains-any at run time
 - A secret binds only a whole answer, never one the step cut short
 - Secrets by reference fail closed on a source's status and answer
 - Secret sources take SIGTERM, refuse huge answers, resolve each ref once
 - The session reader refuses every field the wire contract types wrongly
+- Fetch a response body to a file byte-exact, whole and within a ceiling
+- Name a secret by reference: from op, the environment or a command
+- Solve challenges and CAPTCHAs by default when a CapSolver key is set
 
 ### 0.3.0 (2026-12-09)
 

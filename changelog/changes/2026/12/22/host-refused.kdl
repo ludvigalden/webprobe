@@ -1,6 +1,6 @@
 change host-refused {
     summary "End a navigation `allow-hosts` refuses as `host-refused`, final"
-    category fixed
+    category breaking
     impact public
     touches "context" "context.internal" "pkg/rs/driver" "pkg/rs/report" \
             "tools/webprobe"

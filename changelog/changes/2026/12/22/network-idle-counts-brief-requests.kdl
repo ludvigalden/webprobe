@@ -1,6 +1,6 @@
 change network-idle-counts-brief-requests {
     summary "`wait-network-idle` no longer passes on a page that keeps asking"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" \
             "tests/tools/webprobe-drive" "tools/webprobe"
