@@ -25,7 +25,10 @@ pub struct SolverLaunch {
     pub later: Option<Later>,
 }
 
-type Read = Box<dyn Fn() -> Result<Client, String> + Send + Sync>;
+type Read = Box<dyn Fn(Duration) -> Result<Client, String> + Send + Sync>;
+
+/// The most a read of the key may take.
+pub const KEY_WAIT: Duration = Duration::from_secs(20);
 
 /// A key that is read only when a solve is about to be started, once:
 /// every browser of the process shares what the one read answered.
@@ -33,14 +36,27 @@ type Read = Box<dyn Fn() -> Result<Client, String> + Send + Sync>;
 pub struct Later(Arc<(Read, OnceLock<Result<Client, String>>)>);
 
 impl Later {
-    /// `read` answers the client, or why there is none. Its words are
-    /// shown, so they hold no part of a key.
-    pub fn new(read: impl Fn() -> Result<Client, String> + Send + Sync + 'static) -> Self {
+    /// `read` answers the client within the time it is given, or why
+    /// there is none. Its words are shown, so they hold no part of a key.
+    pub fn new(read: impl Fn(Duration) -> Result<Client, String> + Send + Sync + 'static) -> Self {
         Self(Arc::new((Box::new(read), OnceLock::new())))
     }
 
-    fn client(&self) -> Result<Client, String> {
-        self.0.1.get_or_init(|| (self.0.0)()).clone()
+    /// A read that used up less than [`KEY_WAIT`] may have failed for the
+    /// step's lack of time, so that one is not held against the next.
+    fn client(&self, left: Duration) -> Result<Client, String> {
+        if let Some(held) = self.0.1.get() {
+            return held.clone();
+        }
+        if left.is_zero() {
+            return Err("no time was left to read the key".to_owned());
+        }
+        let (given, began) = (left.min(KEY_WAIT), Instant::now());
+        let answer = (self.0.0)(given);
+        if answer.is_ok() || given == KEY_WAIT || began.elapsed() < given {
+            return self.0.1.get_or_init(|| answer).clone();
+        }
+        answer
     }
 }
 
@@ -267,7 +283,14 @@ impl Solver {
                 && self.ledger.max_solves() > 0
                 && let Some(later) = &self.launch.later
             {
-                match later.client() {
+                let left = || budget.saturating_sub(started.elapsed());
+                let read = later
+                    .client(left())
+                    .and_then(|client| match left().is_zero() {
+                        true => Err("reading the key left no time to solve".to_owned()),
+                        false => Ok(client),
+                    });
+                match read {
                     Ok(client) => self.client = Some(client),
                     Err(why) => {
                         return self.stop(

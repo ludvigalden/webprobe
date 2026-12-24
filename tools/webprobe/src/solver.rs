@@ -5,7 +5,6 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 
 use clap::Args;
@@ -39,8 +38,8 @@ pub(crate) enum Key {
     Named(Later),
 }
 
-/// How long `op` may take to answer.
-const OP_WAIT: Duration = Duration::from_secs(20);
+/// The most bytes a key may hold.
+const KEY_MAX: u64 = 4096;
 
 impl SolverArgs {
     /// The key the environment holds, bound as a secret of the run so
@@ -109,44 +108,47 @@ fn named(vault: SecretVault) -> Option<Later> {
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with('#'))?
         .to_owned();
-    Some(Later::new(move || {
-        let key = op_read(&file, &reference)?;
-        vault.bind("solving-key", SecretSource::Env, &key);
+    Some(Later::new(move |bound| {
+        let key = op_read(&file, &reference, bound)?;
+        vault.bind("solving-key", SecretSource::OnePassword, &key);
         Ok(Client::production(key))
     }))
 }
 
-/// One `op read` of `reference`. What goes wrong is said without a word
-/// of what `op` printed, and a line that is no reference is not shown: it
-/// may be a key put there by mistake.
-fn op_read(file: &std::path::Path, reference: &str) -> Result<String, String> {
+/// One `op read` of `reference`, within `bound`. `op` gets what the
+/// `secret` step's `op` gets of the environment. What goes wrong is said
+/// without a word of what it printed, and a line that is no reference is
+/// not shown: it may be a key put there by mistake.
+fn op_read(file: &std::path::Path, reference: &str, bound: Duration) -> Result<String, String> {
     if !reference.starts_with("op://") {
         return Err(format!("{} holds no op:// reference", file.display()));
     }
     let unread = |why: &str| format!("the key could not be read from {reference} ({why})");
-    let mut command = webprobe_lease::launch_tool("op");
-    command
-        .args(["read", "--no-newline", reference])
-        .stdin(Stdio::null());
-    // Waited for on the side, so an `op` that hangs ends the wait, not
-    // the run. What it prints on stderr is taken and never shown.
-    let (tell, told) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tell.send(command.output());
-    });
-    let out = told
-        .recv_timeout(OP_WAIT)
-        .map_err(|_| unread("`op read` did not answer"))?
-        .map_err(|_| unread("`op` could not be run"))?;
-    if !out.status.success() {
+    let env: Vec<(&str, std::ffi::OsString)> = ["PATH", "HOME", "LANG"]
+        .into_iter()
+        .chain(webprobe_provider::secret::OP_ENV_PASS)
+        .filter_map(|name| Some((name, std::env::var_os(name)?)))
+        .collect();
+    let (ended_well, out) = webprobe_lease::launch_bounded(
+        webprobe_provider::secret::OP_PROGRAM,
+        &["read", "--no-newline", reference],
+        &env,
+        KEY_MAX + 1,
+        bound,
+    )
+    .map_err(|_| unread("`op` could not be run"))?
+    .ok_or_else(|| unread("`op read` did not answer in time"))?;
+    if !ended_well {
         return Err(unread("`op read` failed; the item or field may be missing"));
     }
-    let out = String::from_utf8(out.stdout).map_err(|_| unread("it holds no key"))?;
-    let key = out.trim();
-    if key.len() < SECRET_FLOOR {
+    let key = String::from_utf8(out).map_err(|_| unread("it holds no key"))?;
+    if key.len() < SECRET_FLOOR
+        || key.len() as u64 > KEY_MAX
+        || webprobe_provider::secret::validate(&key).is_err()
+    {
         return Err(unread("it holds no key"));
     }
-    Ok(key.to_owned())
+    Ok(key)
 }
 
 /// Write the solving step's log lines to the run's log, one line each,

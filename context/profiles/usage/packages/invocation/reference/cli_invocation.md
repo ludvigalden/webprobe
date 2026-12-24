@@ -303,7 +303,8 @@ Where the variable is unset or empty, `webprobe/solver-key.ref` under
 line that is no `#` comment, an `op://VAULT/ITEM/FIELD` reference. It is
 used only where `OP_SERVICE_ACCOUNT_TOKEN` is set, so no unlock is ever
 asked of a person. `op read` runs only when a solve is about to be
-started, once in a process. Where it fails, as while the item is missing,
+started, once in a process, within what the step has left and at most 20 s.
+Where it fails, as while the item is missing,
 nothing is sent and the challenge is reported as it is without a key,
 naming the item.
 

@@ -63,9 +63,11 @@ const TOOL_LAUNCH: &str = "launch_tool";
 const TOOL_LAUNCH_CALLERS: &[&str] = &[
     "tools/webprobe/src/browsers/realize.rs",
     "tools/webprobe/src/browsers/served.rs",
-    // The `op` read of the solving step's key.
-    "tools/webprobe/src/solver.rs",
 ];
+/// The third start, a tool run to its end within a bound, and the one
+/// file that may call it: the `op` read of the solving step's key.
+const BOUNDED_LAUNCH: &str = "launch_bounded";
+const BOUNDED_CALLER: &str = "tools/webprobe/src/solver.rs";
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image, each matched
@@ -1336,10 +1338,49 @@ fn grant_seam(
             ));
         }
     }
+    // The bounded tool run: at most one, public, naming no `Grant`, and
+    // named outside the lease crate by its one caller alone.
+    let mut bounded = Vec::new();
+    for src in lease {
+        for f in functions(src)
+            .into_iter()
+            .filter(|f| f.name == BOUNDED_LAUNCH)
+        {
+            let whole = whole_fn(src, &f);
+            if !is_public(src, &f) || !words(&src.code, GRANT, whole.0, whole.1).is_empty() {
+                problems.push(format!(
+                    "{}:{}: {BOUNDED_LAUNCH} is not a public function that names no {GRANT}",
+                    src.name,
+                    src.line(whole.0)
+                ));
+            }
+            bounded.push((src.name.clone(), whole));
+        }
+    }
+    if bounded.len() > 1 {
+        problems.push(format!(
+            "expected at most one {BOUNDED_LAUNCH}, found {}",
+            bounded.len()
+        ));
+    }
+    for file in scanned {
+        let src = file.source;
+        if lease.iter().any(|l| l.name == src.name) || src.name == BOUNDED_CALLER {
+            continue;
+        }
+        for at in words(&src.code, BOUNDED_LAUNCH, 0, src.code.len()) {
+            problems.push(format!(
+                "{}:{}: {BOUNDED_LAUNCH} is named outside its one caller, {BOUNDED_CALLER}",
+                src.name,
+                src.line(at)
+            ));
+        }
+    }
     let in_launch = |src: &Source, at: usize| {
         launches
             .iter()
             .chain(&tool_launches)
+            .chain(&bounded)
             .any(|(name, span)| *name == src.name && inside(*span, at))
     };
     // Every way to start a process sits inside the launch or the tool

@@ -179,11 +179,9 @@ impl Program {
 }
 
 /// A command for a tool webprobe runs before any grant exists to start
-/// it under [`launch`], or one that is no browser and runs outside the
-/// budget: the NSS tools that provision a client certificate, the request
-/// to relmap for a browser build, and the `op` read of the solving
-/// step's key. It is
-/// the crate's other process start. Its child starts with the default
+/// it under [`launch`]: the NSS tools that provision a client
+/// certificate, and the request to relmap for a browser build. It is
+/// the crate's second process start. Its child starts with the default
 /// signal mask like every child the launch starts — whatever webprobe
 /// blocks in its own threads, and whatever was left blocked for webprobe
 /// itself — so the caller only sets the arguments, the environment and
@@ -197,6 +195,76 @@ pub fn launch_tool(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comman
         command.pre_exec(Program::default_signal_mask);
     }
     command
+}
+
+/// Runs a tool that is no browser, outside any grant and the budget, and
+/// answers what it printed: the `op` read of the solving step's key, made
+/// while a browser is up, where no grant can be reached. The crate's third
+/// process start. The child gets `env` and nothing else, leads a group of
+/// its own and starts with the default signal mask; its stderr is dropped
+/// unread. At `bound` the whole group is killed, and what it left behind
+/// is killed too when it ends in time. `Ok(None)` is a tool that did not
+/// answer within the bound; `Ok(Some)` carries whether it exited zero and
+/// at most `cap` bytes of its output.
+pub fn launch_bounded(
+    program: &str,
+    args: &[&str],
+    env: &[(&str, std::ffi::OsString)],
+    cap: u64,
+    bound: std::time::Duration,
+) -> std::io::Result<Option<(bool, Vec<u8>)>> {
+    use std::io::Read as _;
+    use std::os::unix::process::CommandExt as _;
+    use std::process::Stdio;
+    let mut command = std::process::Command::new(program);
+    command
+        .args(args)
+        .env_clear()
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0);
+    // SAFETY: the hook calls only the async-signal-safe mask
+    // functions and allocates nothing.
+    unsafe {
+        command.pre_exec(Program::default_signal_mask);
+    }
+    let until = std::time::Instant::now() + bound;
+    let mut child = command.spawn()?;
+    let group = child.id() as libc::pid_t;
+    let end_group = move || {
+        // SAFETY: signals the group the child leads, and no other.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    };
+    let out = child.stdout.take();
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut read = Vec::new();
+        if let Some(out) = out {
+            let _ = out.take(cap).read_to_end(&mut read);
+        }
+        let _ = tell.send(read);
+    });
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if std::time::Instant::now() >= until {
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    end_group();
+    let Some(status) = status else {
+        let _ = child.wait();
+        return Ok(None);
+    };
+    let left = until.saturating_duration_since(std::time::Instant::now());
+    Ok(told
+        .recv_timeout(left.max(std::time::Duration::from_secs(1)))
+        .ok()
+        .map(|read| (status.success(), read)))
 }
 
 /// Starts `program` for the holder of `grant`: the crate's launch under

@@ -149,7 +149,7 @@ fn solver(stub: &stub::Stub, keyed: bool, max_solves: usize, proxy: Option<&str>
 fn late(stub: &stub::Stub, found: bool, max_solves: usize) -> (Solver, Arc<Mutex<usize>>) {
     let reads = Arc::new(Mutex::new(0));
     let (counted, base) = (Arc::clone(&reads), stub.base().to_owned());
-    let later = Later::new(move || {
+    let later = Later::new(move |_| {
         *counted.lock().expect("the count") += 1;
         match found {
             true => Ok(Client::at(&base, STUB_KEY)),

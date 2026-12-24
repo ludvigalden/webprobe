@@ -7,7 +7,7 @@ mod pass;
 mod service;
 
 pub use ledger::{Kind, Ledger, Stop, Target, Ticket};
-pub use pass::{Found, Later, Site, Solver, SolverLaunch};
+pub use pass::{Found, KEY_WAIT, Later, Site, Solver, SolverLaunch};
 pub use service::{Client, PRODUCTION, Solution, SolveError, Task};
 
 /// Whether a browser is left to report itself as automation. It is
