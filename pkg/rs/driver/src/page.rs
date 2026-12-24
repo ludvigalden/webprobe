@@ -983,10 +983,11 @@ impl Opening {
             "Page.frameStoppedLoading" | "Page.downloadWillBegin" => {
                 self.settled |= own && coming.is_some()
             }
-            "Network.loadingFailed" => {
-                self.settled |= coming.is_some()
-                    && named("/requestId") == coming
-                    && named("/errorText") == Some("net::ERR_ABORTED");
+            "Network.loadingFailed" if coming.is_some() && named("/requestId") == coming => {
+                match named("/errorText") {
+                    Some("net::ERR_ABORTED") => self.settled = true,
+                    why => self.unloaded = why.map(str::to_owned),
+                }
             }
             _ => {}
         }

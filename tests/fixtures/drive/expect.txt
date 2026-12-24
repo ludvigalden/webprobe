@@ -1640,3 +1640,8 @@ exec-told-popup-unanswered-full mode=exec doc=told-popup-unanswered page=told18.
 exec-told-lost-hop-full     mode=exec doc=told-lost-hop page=told18.html class=full hops=1 exit=3 codes=navigation-failed stdout=HTTP%20500%20after%20a%20redirect
 exec-told-lost-hop-light    mode=exec doc=told-lost-hop page=told18.html class=light hops=1 exit=3 codes=navigation-failed stdout=after%20a%20redirect
 exec-told-nowhere-full      mode=exec doc=told-nowhere page=told18.html class=full hops=1 exit=3 codes=http-failed stdout=HTTP%20status%20302
+exec-told-sheet-hidden-light mode=exec doc=told-sheet-hidden page=told19.html class=light exit=0
+exec-told-sheet-hidden-full  mode=exec doc=told-sheet-hidden page=told19.html class=full exit=0
+exec-told-popup-lost-full    mode=exec doc=told-popup-lost page=told20.html class=full exit=3 codes=navigation-failed stdout=popup's%20page%20did%20not%20load
+exec-told-old-jar-full       mode=exec doc=told-old-jar page=told20.html class=full exit=0 stdout=1%20more%20had%20expired
+exec-told-old-jar-light      mode=exec doc=told-old-jar page=told20.html class=light exit=0 stdout=1%20more%20had%20expired

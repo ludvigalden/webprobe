@@ -1,0 +1,10 @@
+probe "told-sheet-hidden" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "css=button" hidden timeout-ms=2000
+        count "role=button[name=Delete]" as=offered
+        expect "${offered}" eq 0
+    }
+}

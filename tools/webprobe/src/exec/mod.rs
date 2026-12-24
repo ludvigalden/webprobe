@@ -4901,7 +4901,7 @@ impl Interp<'_, '_> {
             }
             // No light page asks for these, so none is no news.
             None if self.class == "light" && unasked_on_light(kind.as_deref()) => {
-                "none (light asks for no image, stylesheet or font and sends no beacon: run it on \
+                "none (light asks for no image or font and sends no beacon: run it on \
                  full if one is meant)"
                     .to_owned()
             }
@@ -6130,6 +6130,7 @@ impl Interp<'_, '_> {
         let info = info(step);
         let detail = self.detail(&info);
         let mut loaded = 0;
+        let mut expired = 0;
         let attempted = match step {
             Step::SetCookie {
                 name,
@@ -6184,7 +6185,15 @@ impl Interp<'_, '_> {
                         break;
                     }
                 }
-                loaded = writes.len();
+                // A browser keeps none of a cookie whose time has passed.
+                let now = std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0.0, |since| since.as_secs_f64());
+                expired = writes
+                    .iter()
+                    .filter(|cookie| cookie.expires.is_some_and(|at| at > 0.0 && at <= now))
+                    .count();
+                loaded = writes.len() - expired;
                 written
             }
             _ => return Ok(Flow::Next),
@@ -6195,7 +6204,11 @@ impl Interp<'_, '_> {
                 detail.observed = Some(match step {
                     Step::SetCookie { name, .. } => format!("set {name} in the jar"),
                     Step::LoadCookies { path, .. } => {
-                        format!("loaded {loaded} cookie(s) from {path} into the jar")
+                        let past = match expired {
+                            0 => String::new(),
+                            n => format!("; {n} more had expired and are not in it"),
+                        };
+                        format!("loaded {loaded} cookie(s) from {path} into the jar{past}")
                     }
                     Step::ClearCookies {
                         name: Some(name), ..
@@ -6203,7 +6216,12 @@ impl Interp<'_, '_> {
                     _ => "cleared the jar".to_owned(),
                 });
                 detail.duration_ms = Some(elapsed_ms(started));
-                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                let record = Record::new(Status::Ok, None).with_detail(detail);
+                self.record(if expired > 0 {
+                    record.reporting()
+                } else {
+                    record
+                });
                 Ok(Flow::Next)
             }
             Err(error) => self.failed(error, &info, detail, started),
@@ -8182,10 +8200,12 @@ impl Interp<'_, '_> {
                     Val::List(rows) => {
                         let holds = rows.len();
                         rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
-                            Miss::absent(format!(
-                                "`${{{name}}}` holds {holds} of a kind, so `[{at}]` names none \
-                                 (the first is `[0]`)"
-                            ))
+                            let rows = match holds {
+                                0 => "is empty".to_owned(),
+                                1 => "holds one row, `[0]`".to_owned(),
+                                n => format!("holds {n} rows, counted from `[0]`"),
+                            };
+                            Miss::absent(format!("`${{{name}}}` {rows}, so `[{at}]` names none"))
                         })?
                     }
                     _ => {
@@ -9426,6 +9446,12 @@ fn resolve_url(base: Option<&str>, template: &str) -> Result<String, (Code, Stri
         let why = "is relative and no `base` is declared: write the whole address";
         (Code::UnsetVariable, format!("{template:?} {why}"))
     })?;
+    // `//host/path` names its own host, and takes the base's scheme alone.
+    if template.starts_with("//")
+        && let Some((scheme, _)) = base.split_once("//")
+    {
+        return Ok(format!("{scheme}{template}"));
+    }
     Ok(format!(
         "{}/{}",
         base.trim_end_matches('/'),

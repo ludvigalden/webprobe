@@ -1,0 +1,14 @@
+probe "told-popup-lost" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        popup "report" {
+            click "css=#lost"
+            page "report" {
+                count "css=a" as=links
+            }
+        }
+        expect "${links}" eq 0
+    }
+}

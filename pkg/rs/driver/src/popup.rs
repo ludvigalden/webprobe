@@ -315,6 +315,19 @@ impl CdpPage {
             }
             std::thread::sleep(POLL);
         };
+        // The browser's own error page is no page the site answered.
+        if url.starts_with("chrome-error:") {
+            let tree = session
+                .call("Page.getFrameTree", json!({}))
+                .map_err(PageError::Backend)?;
+            let at = tree
+                .pointer("/frameTree/frame/unreachableUrl")
+                .and_then(Json::as_str)
+                .map_or_else(String::new, |url| format!(" ({url})"));
+            return Err(PageError::NavigationFailed(format!(
+                "the popup's page did not load{at}"
+            )));
+        }
         // The text zoom rides a stylesheet of the loaded document.
         self.apply_text_zoom()?;
         self.apply_emulated()?;

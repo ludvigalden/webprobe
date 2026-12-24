@@ -1,0 +1,11 @@
+probe "told-old-jar" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        load-cookies "tests/fixtures/drive/data/old-jar.json"
+        page {
+            goto "/"
+            expect "a" eq "a"
+        }
+    }
+}

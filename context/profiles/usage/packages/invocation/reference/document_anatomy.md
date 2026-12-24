@@ -63,7 +63,7 @@ if "${status}" eq "open" {
 | Item                                                  | Meaning                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `class light\|full`                                   | the browser class; absent means full (see `browser_classes.md`)                                                                                                                                                                                                                                                                                                                                              |
-| `base "<url>"`                                        | the origin relative URLs resolve against                                                                                                                                                                                                                                                                                                                                                                     |
+| `base "<url>"`                                        | what a relative URL is joined behind, its own path kept                                                                                                                                                                                                                                                                                                                                                                     |
 | `root "<dir>"`                                        | the document root, when `--root` is not given                                                                                                                                                                                                                                                                                                                                                                |
 | `param <name> [<default>] [secret=#true]`             | a parameter the caller binds with `--set` or `--set-env`                                                                                                                                                                                                                                                                                                                                                                  |
 | `import "<path>" as=<alias>`                          | a fragment file, relative to the document root                                                                                                                                                                                                                                                                                                                                                               |
@@ -422,7 +422,8 @@ popup. The popup is bound as page `help` of the opener's own context —
 it shares the opener's jar — and the nested `page "help"` runs its
 steps there; the opener is the current page again after it. A trigger
 that opens no popup within the block's bound, or one whose page has not
-loaded by then, fails `step-timeout` (exit 3). A window the opener writes
+loaded by then, fails `step-timeout` (exit 3); one whose page could not be
+loaded at all fails `navigation-failed`. A window the opener writes
 into, with no address of its own, is bound once what was written has
 stood still for a second. The popup closes at the block's end whatever
 the outcome, so nothing leaks into the steps after it. The nested `page` carries the
@@ -1013,7 +1014,7 @@ those it was sent on from. The browser
 tells of no request a page sends while it is left (a beacon on
 `pagehide`), the block takes none from a shared or a service worker, and
 the light engine tells of no WebSocket, loads no frame, asks for no
-image, stylesheet or font and sends no beacon (the record says so where
+image or font and sends no beacon (the record says so where
 one may be meant): check those on full or at the server.
 
 `navigation "<pattern>" as=<name> [timeout-ms=<ms>] { <steps> }` binds

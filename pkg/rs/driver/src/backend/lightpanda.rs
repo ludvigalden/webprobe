@@ -49,6 +49,9 @@ pub(crate) fn argv(
         // The engine ends every transfer after 15 seconds of its own
         // accord. A step's limit is the document's to set.
         argv.extend(["--http-timeout".to_owned(), "0".to_owned()]);
+        // Unasked, the engine loads no linked stylesheet, and what one
+        // hides counts as shown.
+        argv.extend(["--load-resources".to_owned(), "stylesheet".to_owned()]);
     }
     if let Some(proxy) = proxy {
         // Vet refuses these under `class light`; a launch reached
