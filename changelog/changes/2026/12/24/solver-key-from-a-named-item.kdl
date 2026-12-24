@@ -6,6 +6,7 @@ change solver-key-from-a-named-item {
             "tools/webprobe" "tests/tools/webprobe-lease-fixtures" \
             "tests/tools/webprobe-solver-fixtures"
     commit "92f1b55a37421f4b47ee5abe93bd6ac0715688bf"
+    commit "dc2d38950d57427f3aa58727d79f5c6b34d22da0"
     commit "6ea92956fd64fbd39a3971065550d3c6270026a1"
     detail """
         Where CAPSOLVER_API_KEY is unset, webprobe/solver-key.ref under the config \
