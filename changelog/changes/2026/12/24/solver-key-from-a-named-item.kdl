@@ -1,0 +1,14 @@
+change solver-key-from-a-named-item {
+    summary "Read the solving key from the 1Password item a file names"
+    category added
+    impact public
+    touches "context" "pkg/rs/lease" "pkg/rs/solver" "tools/webprobe" \
+            "tests/tools/webprobe-lease-fixtures" "tests/tools/webprobe-solver-fixtures"
+    commit "92f1b55a37421f4b47ee5abe93bd6ac0715688bf"
+    detail """
+        Where CAPSOLVER_API_KEY is unset, webprobe/solver-key.ref under the config \
+        directory may name a 1Password item. `op read` runs only when a solve is about \
+        to be started, once in a process, and only where OP_SERVICE_ACCOUNT_TOKEN is \
+        set.
+        """
+}
