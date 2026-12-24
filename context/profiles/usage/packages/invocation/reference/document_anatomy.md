@@ -1091,11 +1091,12 @@ and `**` does not, so a `mailto:` pattern whose address or query holds a
 `/` needs `**`. An ordinary link's document request is captured the same
 way (`navigation "**/pricing" as=to`). External protocols are captured on
 the full class only: the light engine reports no request for them, so the
-capture times out. Observed on headless chromium: after a click that
-launched an external protocol, a later pointer click on a link that
-navigates the same page does nothing, though the click ends `ok`, and a
-`goto` does not mend it. Capture a page link before an external one, or
-go on in a new `page`.
+capture times out. On the full class, headless chromium holds a tab's
+input for good once a page of it asks for such an application (`tel:`,
+`sms:`, an app's own scheme; not `mailto:`): the next `click`, `tap`,
+`hover`, `press`, `check` or `uncheck` in that tab ends as
+`action-no-effect`, and a `goto` does not mend it. Capture it last, or go
+on in a new `page`.
 Its steps are those of a `response` block, and it needs network events.
 
 A paginated list accumulates with `list "<locator>" append-to=<name>

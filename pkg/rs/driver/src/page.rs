@@ -1135,6 +1135,10 @@ pub struct CdpPage {
     pub(crate) current_name: Option<String>,
     /// What tells of a page the action in hand opens.
     opening: Option<Receiver<Event>>,
+    /// What tells of a link a page handed to another application, and the
+    /// scheme of the last one of each page's session.
+    asked: Receiver<Event>,
+    handed: std::collections::HashMap<String, String>,
     /// The browser contexts, in the order they opened; `current` picks
     /// the one whose settings and parked pages the page operations
     /// address. The unnamed entry is the session's (or run's) default.
@@ -1323,12 +1327,17 @@ impl ContextPolicy {
 
 impl CdpPage {
     pub fn new(driver: Driver) -> Self {
+        let asked = driver
+            .transport()
+            .subscribe("Page.frameRequestedNavigation");
         let host_guard = driver.owned().map(|owned| owned.guard());
         Self {
             driver,
             session: None,
             current_name: None,
             opening: None,
+            asked,
+            handed: Default::default(),
             contexts: Vec::new(),
             command_headers: Vec::new(),
             current: 0,
@@ -2527,6 +2536,83 @@ impl CdpPage {
         Ok((x, y, self.over(target)?))
     }
 
+    /// Refuse an action on a page that takes no input any more. The full
+    /// browser's headless chromium holds a tab's input for good once a
+    /// page of it has asked for another application (`tel:`, `sms:`, a
+    /// scheme of an app), while it still answers each event sent: every
+    /// later click would read as made. Only such a page is asked, with a
+    /// mouse move, so no other page can fail here.
+    fn heard(&mut self, target: Option<&str>) -> Result<(), PageError> {
+        if self.light() {
+            return Ok(());
+        }
+        let mut new = false;
+        for event in self.asked.try_iter() {
+            let url = event.params.get("url").and_then(Json::as_str);
+            let Some((scheme, _)) = url.and_then(|url| url.split_once(':')) else {
+                continue;
+            };
+            let web = [
+                "http",
+                "https",
+                "about",
+                "data",
+                "blob",
+                "file",
+                "javascript",
+            ];
+            if !web.contains(&scheme)
+                && let Some(session) = event.session_id
+            {
+                self.handed.insert(session, scheme.to_owned());
+                new = true;
+            }
+        }
+        let Some(scheme) = self
+            .session
+            .as_ref()
+            .and_then(|page| self.handed.get(&page.session_id))
+            .cloned()
+        else {
+            return Ok(());
+        };
+        // The browser takes a moment to hold the input.
+        if new {
+            std::thread::sleep(HANDOVER);
+        }
+        let page = self.session()?.clone();
+        let read = |script: &str| -> Option<Json> {
+            let params = json!({ "expression": script, "returnByValue": true });
+            let answer = page.evaluate_in_world(params, CALL_TIMEOUT).ok()?;
+            crate::session::value_of(&answer).ok()?.ok()
+        };
+        // A point of the top document itself: a frame there would hear the
+        // move in its stead.
+        let Some(point) = read(LISTEN) else {
+            return Ok(());
+        };
+        let at = |index: usize| point.get(index).and_then(Json::as_f64);
+        let (Some(x), Some(y)) = (at(0), at(1)) else {
+            return Ok(());
+        };
+        for x in [x, x + 1.0] {
+            self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        }
+        let until = Instant::now() + HANDOVER;
+        while read("globalThis.wpHeard").and_then(|heard| heard.as_bool()) == Some(false) {
+            if Instant::now() >= until {
+                let what = target.unwrap_or("the page");
+                return Err(PageError::NoEffect(format!(
+                    "{what} takes no input: its page asked for another application \
+                     ({scheme}:), which leaves this headless browser's tab deaf; go on in a \
+                     new `page`"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
     /// What got the click just dispatched, where the target moved from
     /// under it after [`Self::over`] had looked: a clause as there. A page
     /// the click has left says nothing.
@@ -2877,6 +2963,19 @@ pub(crate) fn unsettable(target: &str, at: &Json, field: Option<&Json>) -> Optio
 pub(crate) fn not_set(why: &str) -> PageError {
     PageError::NoEffect(format!("{why}: a person could not, so nothing was set"))
 }
+
+/// How long the browser is given to hold a tab's input after a handover,
+/// and to deliver a mouse move to a page that takes it.
+const HANDOVER: Duration = Duration::from_millis(500);
+
+/// Listen for a mouse move, and answer a point of the window where the
+/// top document would hear one, or null.
+const LISTEN: &str = "(()=>{globalThis.wpHeard=false;\
+     addEventListener('mousemove',()=>{globalThis.wpHeard=true;},{capture:true,once:true});\
+     for(const fy of [0.5,0.05,0.95,0.3,0.7])for(const fx of [0.5,0.02,0.98,0.3,0.7]){\
+     const x=Math.floor(innerWidth*fx),y=Math.floor(innerHeight*fy),e=document.elementFromPoint(x,y);\
+     if(e&&!/^(IFRAME|FRAME|OBJECT|EMBED)$/i.test(e.tagName))return [x,y];}\
+     return null;})()";
 
 /// What lies over the middle of an element, for the engines, which click
 /// there: neither the element, nor what it holds or is held by, nor its
@@ -4147,6 +4246,7 @@ impl BrowserDriver for CdpPage {
             // The coordinate forms hit-test at real geometry.
             self.gate(Capability::PointerCoordinate)?;
         }
+        self.heard(Some(target))?;
         if self.light() && !coordinate {
             let until = Instant::now() + wait;
             let read = loop {
@@ -4341,6 +4441,7 @@ impl BrowserDriver for CdpPage {
 
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {
         self.gate(Capability::Keyboard)?;
+        self.heard(on)?;
         if let Some(on) = on {
             self.focus(on)?;
         }
@@ -4396,6 +4497,7 @@ impl BrowserDriver for CdpPage {
 
     fn hover(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::HoverElement)?;
+        self.heard(Some(target))?;
         self.scroll_into_view(target)?;
         let (x, y) = self.center(target)?;
         self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
@@ -4436,6 +4538,7 @@ impl BrowserDriver for CdpPage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        self.heard(Some(target))?;
         let mut act: PageAct = Self::act_checked;
         let mut read = act(self, target, BOX_STATE)?;
         // No box the browser knows, and a custom element: whether that is
@@ -4485,6 +4588,7 @@ impl BrowserDriver for CdpPage {
 
     fn tap(&mut self, target: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::PointerCoordinate)?;
+        self.heard(Some(target))?;
         let (x, y, around, _) = self.reached(target, wait)?;
         let page = self.session()?;
         page.call(

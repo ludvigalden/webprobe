@@ -1323,6 +1323,7 @@ exec-act-no-effect-country-full  mode=exec doc=act-no-effect-country page=act-bo
 exec-act-state-light             mode=exec doc=act-state page=act-state.html exit=0
 exec-act-state-full              mode=exec doc=act-state page=act-state.html class=full exit=0
 exec-act-covered-full            mode=exec doc=act-covered page=act-state.html class=full exit=3 codes=action-no-effect stdout=lies%20over
+exec-handover-deaf-full mode=exec doc=handover-deaf page=handover.html class=full exit=0 stdout=takes%20no%20input elisions=optional_misses:3
 exec-strays-wait-light mode=exec doc=strays-wait page=strays-off.html exit=3 codes=navigation-failed
 exec-strays-wait-full mode=exec doc=strays-wait page=strays-off.html class=full exit=3 codes=navigation-failed
 exec-strays-url-light mode=exec doc=strays-url page=strays-off.html exit=3 codes=navigation-failed
