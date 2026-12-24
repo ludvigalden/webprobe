@@ -15,12 +15,16 @@ probe "act-moving" {
         // So is one whose single animation brings it in and takes it away.
         click "css=#serve"
         click "css=#dismiss" timeout-ms=2000
+        click "css=#shift"
+        click "css=#scoped"
         // A click made as the page changes its view lands once it has.
         click "css=#turn"
         click "css=#turned"
         click "css=#slide"
         click "css=#beside"
         click "css=#pulse" timeout-ms=600
+        attr "css=#heard" "data-scoped" as=scoped
+        expect "${scoped}" eq "1"
         attr "css=#heard" "data-beside" as=beside
         expect "${beside}" eq "1"
         attr "css=#heard" "data-turned" as=turned

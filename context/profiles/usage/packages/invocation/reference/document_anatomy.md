@@ -718,7 +718,10 @@ no click was made`). Under something that stays put, as a sticky header,
 the element is first tried in the middle, at the bottom and at the top of
 the window. One that is still moving, as in a drawer that slides in, is
 clicked once two looks in a row find it at one point, and as it goes
-where it never rests. An element around the target that gets the click, as
+where it never rests.
+One made in the first moments of a view transition, before the browser
+shows any animation of it (webkit, with a named element), can still be
+lost. An element around the target that gets the click, as
 around a child with `pointer-events: none`, is no cover: the click is
 made and the step names it. The light class has no geometry, so it knows
 no cover, only the rest. Where the page asks a `confirm` or a `prompt`,

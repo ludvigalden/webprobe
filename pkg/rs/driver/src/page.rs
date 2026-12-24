@@ -2764,15 +2764,16 @@ pub(crate) const CLICKED: &str = "\
      const moves=/^(transform|translate|scale|rotate|left|top|right|bottom|width|height|margin|inset|maxHeight|padding|flex)/;\
      const proto=globalThis.Document&&globalThis.Document.prototype;\
      const of=k=>Reflect.get(proto,k,own);\
-     const overlaid=()=>{const r=M(e,'getBoundingClientRect');\
-     return of('elementFromPoint').call(own,r.x+r.width/2,r.y+r.height/2)===of('documentElement');};\
+     const overlaid=t=>{const r=M(e,'getBoundingClientRect'),root=M(t,'getRootNode');\
+     const hit=root===own?of('elementFromPoint'):P(root,'elementFromPoint');\
+     return hit.call(root,r.x+r.width/2,r.y+r.height/2)===t;};\
      let m=false;try{m=of('getAnimations').call(own).some(a=>{const f=a.effect,t=f&&f.target,u=f&&f.pseudoElement;\
      const view=!!u&&u.startsWith('::view-transition');\
      if(a.playState!=='running'||!t||u&&!view||a.timeline!==of('timeline')\
      ||!t.contains(e))return false;\
      const c=f.getComputedTiming(),at=c.localTime;\
      if(c.endTime===Infinity||at>=c.delay+c.activeDuration)return false;\
-     if(view)return overlaid();\
+     if(view)return overlaid(t);\
      if(at<c.delay)return false;\
      const p=c.progress,all=f.getKeyframes();\
      return [...new Set(all.flatMap(k=>Object.keys(k)))].filter(n=>moves.test(n)).some(n=>{\

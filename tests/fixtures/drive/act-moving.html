@@ -18,6 +18,16 @@
 <div id="host"><button id="slotted">slotted</button></div>
 <p id="heard" style="margin-top: 260px">none</p>
 <p id="count">0</p>
+<!-- A transition of one element's view keeps clicks from what it holds. -->
+<div id="scope" style="position: fixed; top: 180px; left: 420px; width: 200px; height: 60px; contain: layout; view-transition-name: none">
+  <button id="scoped" onclick="heard.dataset.scoped = 1">scoped</button>
+  <div id="piece" style="width: 20px; height: 10px; background: #000"></div>
+</div>
+<button id="shift" style="position: fixed; top: 250px; left: 420px" onclick="
+  const change = () => { piece.style.marginLeft = '90px' };
+  if (!scope.startViewTransition) return change();
+  piece.style.viewTransitionName = 'piece';
+  scope.startViewTransition(change).finished.finally(() => { piece.style.viewTransitionName = '' })">shift</button>
 <!-- A transition that lets clicks through holds back nothing beside it. -->
 <div id="card" style="position: fixed; top: 140px; left: 420px; width: 60px; height: 20px">card</div>
 <button id="slide" style="position: fixed; top: 100px; left: 420px" onclick="
