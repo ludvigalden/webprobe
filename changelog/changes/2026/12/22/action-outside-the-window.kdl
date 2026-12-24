@@ -1,6 +1,6 @@
 change action-outside-the-window {
     summary "An action on an element outside the window fails as `hit-test-empty`"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "tools/webprobe"
     commit "e9419ac1c30afd6666f3edab78994cbd30d613be"

@@ -1,6 +1,6 @@
 change http-and-fill-follow-the-browser {
     summary "Redirect `http` as `fetch` does, and ask a field before filling it"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "tools/webprobe"
     commit "8ed21c75752011209a8c06eade1b0d1ca8a42d39"

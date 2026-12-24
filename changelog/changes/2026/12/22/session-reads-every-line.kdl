@@ -1,6 +1,6 @@
 change session-reads-every-line {
     summary "A session loses no command after an empty line"
-    category fixed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
     commit "9ba592d6f97d4d056806ebb31db97dab2393a8f3"

@@ -1,6 +1,6 @@
 change actions-without-effect-fail {
     summary "End a `check` or `fill` that changed nothing as `action-no-effect`"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
     commit "372ae61b1aef240a36d29bd1592e35a677c22a8f"

@@ -1,6 +1,6 @@
 change history-steps-judge-status {
     summary "`reload`, `back` and `forward` fail on an error page, as `goto` does"
-    category changed
+    category breaking
     impact public
     touches "context" "pkg/rs/driver" "pkg/rs/report" "tests/tools/webprobe-drive" \
             "tools/webprobe"
