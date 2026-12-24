@@ -7,7 +7,7 @@
   if (location.pathname === "/") document.getElementById("add").onclick = () => {
     const frame = document.createElement("iframe");
     frame.id = "late";
-    frame.src = "/pause/2500";
+    frame.src = "/late-frame";
     document.getElementById("slot").append(frame);
   };
   else document.write('<li class="row">one</li>');
