@@ -63,6 +63,25 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.9.0 (2026-12-24)
+
+Fail what a step did not actually do
+
+Probes that passed before can now fail: fill and select on fields a person could
+not set; url reads on an error page; input to a deaf tab; unwrapped windows
+under external=block. The solving key can be named in 1Password.
+
+#### Breaking
+
+- Fill and select only what a person could
+- Fail input to a tab an app link left deaf
+- Fail an unwrapped window under external=block
+- Fail a url read of a page that did not load
+
+#### Added
+
+- Read the solving key from the 1Password item a file names
+
 ### 0.8.0 (2026-12-24)
 
 Click only what a person could click
@@ -202,12 +221,6 @@ refuses more. See Breaking below before upgrading CI.
 ### 0.6.0 (2026-12-13)
 
 Budget shares for single-tenant hosts
-
-A single-tenant host such as a CI runner sets the lease budget's shares of its
-memory and CPU with WEBPROBE_BUDGET_MEMORY_PERCENT and
-WEBPROBE_BUDGET_CPU_PERCENT, so a 2-core runner fits a full browser.
-
-#### Added
 
 - Set the lease budget's shares of a single-tenant host
 
