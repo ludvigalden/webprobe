@@ -8,4 +8,5 @@ release webprobe version="0.9.0" channel=stable {
     includes fill-and-select-as-a-person input-to-a-deaf-tab-fails \
             solver-key-from-a-named-item unwrapped-window-fails-under-block \
             url-reads-of-an-error-page-fail
+    sealed at="4778a1705829141a8d8eb90a5956f331e6a14c55"
 }
