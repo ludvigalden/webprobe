@@ -5,4 +5,5 @@ release es version="0.6.0" channel=stable {
         accepted.
         """
     includes es-accepts-the-09-binary
+    sealed at="24aaa9ca8cb911a2c4a86f3ea853c00f37063675"
 }
