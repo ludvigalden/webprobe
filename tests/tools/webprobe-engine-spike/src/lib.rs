@@ -179,7 +179,13 @@ fn leg_input(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
         bound(),
     )
     .map_err(why)?;
-    let filled = page.fill("css=#u", "typed-by-webprobe").map_err(why)?;
+    let filled = page
+        .fill(
+            "css=#u",
+            "typed-by-webprobe",
+            std::time::Duration::from_secs(5),
+        )
+        .map_err(why)?;
     if filled != "typed-by-webprobe" {
         return Err(format!("the fill read back {filled:?}"));
     }
@@ -210,7 +216,8 @@ fn leg_keyboard(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
         bound(),
     )
     .map_err(why)?;
-    page.fill("css=#u", "k").map_err(why)?;
+    page.fill("css=#u", "k", std::time::Duration::from_secs(5))
+        .map_err(why)?;
     page.press(&["b".to_owned()], Some("css=#u")).map_err(why)?;
     let value = page
         .read_element("css=#u", webprobe_plan::ElementKind::Value)

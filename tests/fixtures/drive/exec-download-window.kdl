@@ -1,0 +1,16 @@
+// A window that only brings a file is the `download` block's own, under
+// `external=block` too.
+probe "download-window" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    guard external=block
+    page {
+        goto "download-window.html"
+        download as=f {
+            click "css=#get"
+        }
+        wait-at-least 300 reason="the window is gone"
+        expect "1" eq 1
+    }
+}

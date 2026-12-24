@@ -104,6 +104,9 @@ fn release(
 /// written.
 const WRITTEN_STILL: Duration = Duration::from_secs(1);
 
+/// How long a window that brought a file is given to close itself.
+const DOWNLOAD_CLOSES: Duration = Duration::from_secs(1);
+
 /// How long the bind sleeps between looks.
 const POLL: Duration = Duration::from_millis(30);
 
@@ -434,6 +437,51 @@ impl CdpPage {
     }
 
     /// The pages opened since the last look, with what opened each.
+    /// The window a `download` opened and that brought its file is the
+    /// block's own, not a stray, once it has closed itself: the one whose
+    /// frame began the file. It is not seen to ask, so the file's address
+    /// is judged in its stead. Every other window stays to be judged.
+    pub(crate) fn claim_download_window(&mut self) {
+        let Some(frame) = self.download_frame.take() else {
+            return;
+        };
+        self.note_created();
+        let brought = self
+            .popup_log
+            .as_ref()
+            .is_some_and(|log| log.pending.iter().any(|(target, _)| *target == frame));
+        if !brought {
+            return;
+        }
+        let until = Instant::now() + DOWNLOAD_CLOSES;
+        while self
+            .driver
+            .transport()
+            .call("Target.getTargets", json!({}), None, CALL_TIMEOUT)
+            .ok()
+            .as_ref()
+            .and_then(|answered| answered.get("targetInfos")?.as_array())
+            .is_none_or(|targets| {
+                targets
+                    .iter()
+                    .any(|info| info.get("targetId").and_then(Json::as_str) == Some(&frame))
+            })
+        {
+            if Instant::now() >= until {
+                return;
+            }
+            std::thread::sleep(POLL);
+        }
+        let file = self
+            .last_download
+            .as_ref()
+            .and_then(|file| file.url.clone());
+        self.window_urls.extend(file);
+        if let Some(log) = self.popup_log.as_mut() {
+            log.pending.retain(|(target, _)| *target != frame);
+        }
+    }
+
     fn note_created(&mut self) {
         let owned = self.driver.owned();
         let Some(log) = self.popup_log.as_mut() else {

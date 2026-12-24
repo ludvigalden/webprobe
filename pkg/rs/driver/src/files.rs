@@ -106,6 +106,8 @@ pub struct SavedFile {
     /// The name the site gave it.
     pub name: String,
     pub url: Option<String>,
+    /// The frame that began it, where the browser said.
+    pub frame: Option<String>,
     pub kept: Result<PathBuf, String>,
 }
 
@@ -217,6 +219,7 @@ impl Inner {
                 let file = SavedFile {
                     name,
                     url: Some(url),
+                    frame: None,
                     kept: Err(UNANSWERED.to_owned()),
                 };
                 self.done.push_back((asked.order, file));
@@ -642,6 +645,7 @@ impl Files {
             let saved = SavedFile {
                 name: file.name,
                 url: file.url,
+                frame: file.frame,
                 kept,
             };
             inner.done.push_back((file.order, saved));
@@ -809,6 +813,7 @@ impl Files {
             let saved = SavedFile {
                 name: file.name,
                 url: file.url,
+                frame: file.frame,
                 kept: Err(why.to_owned()),
             };
             inner.done.push_back((file.order, saved));

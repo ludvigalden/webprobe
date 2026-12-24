@@ -1,3 +1,5 @@
+// A window written into from a blank page is not heard, so the guard
+// cannot pass it.
 probe "told-blank-window" {
     class {{CLASS}}
     base "{{BASE}}"

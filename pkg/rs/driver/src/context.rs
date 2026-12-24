@@ -1837,6 +1837,7 @@ impl CdpPage {
         firm: bool,
     ) -> Result<std::path::PathBuf, PageError> {
         self.last_download = None;
+        self.download_frame = None;
         let bound = Bound::new(timeout, firm);
         let Some(watch) = self.download.take() else {
             return Err(PageError::DownloadFailed("no download was armed".into()));
@@ -1861,6 +1862,9 @@ impl CdpPage {
                     owned.files().unmark(vain.then_some(&*coming.session));
                     owned.await_file(false);
                 }
+                if taken.is_ok() {
+                    self.claim_download_window();
+                }
                 return taken;
             }
             DownloadWatch::Poll {
@@ -1870,6 +1874,7 @@ impl CdpPage {
             } => self.take_download_poll(dir, present, transfers, bound),
         };
         let file = taken?;
+        self.claim_download_window();
         let arrivals = self.arrivals.as_mut();
         arrivals
             .map_or(Ok(file.clone()), |arrivals| arrivals.keep(&file))
@@ -1895,6 +1900,7 @@ impl CdpPage {
                 let path = file
                     .kept
                     .map_err(|why| PageError::DownloadFailed(format!("{:?}: {why}", file.name)))?;
+                self.download_frame = file.frame;
                 self.last_download = Some(crate::page::DownloadInfo {
                     url: file.url,
                     suggested_name: Some(file.name),
@@ -2003,6 +2009,11 @@ impl CdpPage {
                     url = event
                         .params
                         .get("url")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned);
+                    self.download_frame = event
+                        .params
+                        .get("frameId")
                         .and_then(Json::as_str)
                         .map(str::to_owned);
                     guid = event

@@ -1,0 +1,23 @@
+// A tab that asked for another application takes no input on the full
+// class, and the step says so; a mail link and a new page do not.
+probe "handover-deaf" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "handover.html"
+        click "css=#mail"
+        click "css=#go"
+        click "css=#call"
+        click "css=#go" optional=#true
+        press "Enter" on="css=#go" optional=#true
+        hover "css=#go" optional=#true
+        text "css=#count" as=n
+        expect "${n}" eq "1"
+    }
+    page "next" {
+        goto "handover.html"
+        click "css=#go"
+        text "css=#count" as=m
+        expect "${m}" eq "1"
+    }
+}

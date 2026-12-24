@@ -902,10 +902,22 @@ impl BrowserDriver for EnginePage {
         Ok(format!("clicked {target} at {x},{y}"))
     }
 
-    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
+    fn fill(&mut self, target: &str, value: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        let kept = crate::page::kept_for(wait, || {
+            let at = self
+                .act_checked(target, crate::page::CLICKED)
+                .unwrap_or_default();
+            let field = self
+                .act_checked(target, crate::page::FIELD_STATE)
+                .unwrap_or_default();
+            crate::page::unsettable(target, &at, Some(&field))
+        });
         let read = self.act_checked(target, crate::page::FIELD_STATE)?;
         crate::page::fillable(target, &read, true)?;
+        if let Some(why) = kept {
+            return Err(crate::page::not_set(&why));
+        }
         let refuses = crate::page::FIELD_REFUSES.replace("VALUE", &crate::interact::quote(value)?);
         let asked = self.act_checked(target, &refuses)?;
         crate::page::not_refused(target, &asked)?;
@@ -1018,8 +1030,20 @@ impl BrowserDriver for EnginePage {
         Ok("scrolled".to_owned())
     }
 
-    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError> {
+    fn select(
+        &mut self,
+        target: &str,
+        option: &str,
+        by: SelectBy,
+        wait: Duration,
+    ) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
+        let kept = crate::page::kept_for(wait, || {
+            let at = self
+                .act_checked(target, crate::page::CLICKED)
+                .unwrap_or_default();
+            crate::page::unsettable(target, &at, None)
+        });
         let quoted = serde_json::to_string(option)
             .map_err(|error| PageError::Backend(Error::Protocol(format!("the option: {error}"))))?;
         let matcher = match by {
@@ -1027,20 +1051,30 @@ impl BrowserDriver for EnginePage {
             SelectBy::Label => format!("o.label==={quoted}"),
         };
         let body = format!(
-            "{}for(const o of e.options){{if({matcher}){{e.value=o.value;\
+            "{}let kept;for(const o of e.options){{if({matcher}){{\
+             if(off(o)){{kept=off(o);continue;}}e.selectedIndex=o.index;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value,p:off(o)}});}}}}return JSON.stringify({{o:0}});",
+             return JSON.stringify({{v:o.value}});}}}}\
+             if(kept)return JSON.stringify({{p:kept}});return JSON.stringify({{o:0}});",
             crate::page::NO_SELECT
         );
+        // Nothing is set in what a person could not use.
+        let body = match &kept {
+            Some(_) => format!("{}return JSON.stringify({{v:1}});", crate::page::NO_SELECT),
+            None => body,
+        };
         let read = self.act_checked(target, &body)?;
         crate::page::selectable(target, &read)?;
+        if let Some(why) = kept {
+            return Err(crate::page::not_set(&why));
+        }
         if read.get("o").is_some() {
             return Err(PageError::LocatorZero(format!(
                 "an option {option:?} of {target}"
             )));
         }
-        Ok(crate::page::selected(&read, option).0)
+        crate::page::selected(target, &read, option)
     }
 
     fn upload(

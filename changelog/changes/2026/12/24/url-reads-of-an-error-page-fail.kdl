@@ -1,0 +1,12 @@
+change url-reads-of-an-error-page-fail {
+    summary "Fail a url read of a page that did not load"
+    category breaking
+    impact public
+    touches "context" "tools/webprobe"
+    commit "6cd42242107eba390977476566504127fe2ee767"
+    detail """
+        On light and full, a `url` read and `wait-url` on the browser's error page \
+        fail `navigation-failed` instead of answering that page's address. Probes that \
+        passed on such a page now fail.
+        """
+}

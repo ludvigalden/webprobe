@@ -1,0 +1,14 @@
+// A mail link, and a phone link in a tab that goes on hearing, leave a
+// menu the pointer opened as it was.
+probe "handover-menu" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "handover-menu.html"
+        click "css=#mail"
+        hover "css=#menu"
+        click "css=#item"
+        text "css=#count" as=n
+        expect "${n}" eq "clicked"
+    }
+}

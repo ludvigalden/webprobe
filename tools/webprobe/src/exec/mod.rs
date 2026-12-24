@@ -710,12 +710,34 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
     write
 }
 
-/// Whether a step reads what the current page holds; its address alone
-/// stays true of an error page.
+/// A popup no block wrapped is closed and recorded. What it asked for
+/// while it stood is not heard, so `external=block`, which holds that
+/// nothing left, cannot pass it; else it is a warning.
+pub(crate) fn popup_mode(external: ExternalMode) -> GuardMode {
+    match external {
+        ExternalMode::Block => GuardMode::Fail,
+        _ => GuardMode::Warn,
+    }
+}
+
+/// The words a popup's failure under `external=block` ends on.
+pub(crate) fn popup_unheard(external: ExternalMode) -> &'static str {
+    match external {
+        ExternalMode::Block => {
+            "; what it asked for is not heard, so external=block cannot hold: wrap it in a \
+             `popup` block"
+        }
+        _ => "",
+    }
+}
+
+/// Whether a step reads the current page: what it holds, or its address,
+/// which a page that did not load must not answer for either.
 fn reads_the_page(step: &Step) -> bool {
     matches!(
         step,
-        Step::PageRead { title: true, .. }
+        Step::PageRead { .. }
+            | Step::WaitUrl { .. }
             | Step::ElementRead { .. }
             | Step::HtmlRead { .. }
             | Step::AttrRead { .. }
@@ -3059,6 +3081,11 @@ impl Interp<'_, '_> {
                         .unwrap_or(false)),
                         Err(error) => Err(error),
                     };
+                    // The address of a page that did not load is no
+                    // answer, whether it matches or not.
+                    if let Ok(Some(at)) = self.driver.error_page() {
+                        break Err(PageError::NavigationFailed(at));
+                    }
                     match held {
                         Ok(true) => {
                             detail.observed = Some(format!("{} {expected}", op_spelling(*op)));
@@ -3230,9 +3257,7 @@ impl Interp<'_, '_> {
                 webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
                 webprobe_driver::GuardEvent::PageError { .. } => self.guards.page_error,
                 webprobe_driver::GuardEvent::CspViolation { .. } => self.guards.csp_violation,
-                // A popup no block wrapped is closed and recorded, never
-                // a failure: nothing it would have shown was checked.
-                webprobe_driver::GuardEvent::Popup { .. } => GuardMode::Warn,
+                webprobe_driver::GuardEvent::Popup { .. } => popup_mode(self.guards.external),
                 _ => continue,
             };
             let status = match mode {
@@ -3252,7 +3277,15 @@ impl Interp<'_, '_> {
                 (Some(_), Some(cell)) => format!(" (in {cell})"),
                 _ => String::new(),
             };
-            detail.observed = Some(format!("{}: {}{cell}", observed.kind(), observed.message()));
+            let unheard = match observed {
+                webprobe_driver::GuardEvent::Popup { .. } => popup_unheard(self.guards.external),
+                _ => "",
+            };
+            detail.observed = Some(format!(
+                "{}: {}{unheard}{cell}",
+                observed.kind(),
+                observed.message()
+            ));
             detail.class = Some(self.class.clone());
             detail.started_ms = started_ms();
             detail.duration_ms = Some(1);
@@ -3888,7 +3921,10 @@ impl Interp<'_, '_> {
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             },
             Step::Fill { target, value, .. } => match (self.interp(target), self.interp(value)) {
-                (Ok(target), Ok(value)) => self.driver.fill(&target, &value),
+                (Ok(target), Ok(value)) => {
+                    let wait = self.step_bound(&info).min(ACTIONABLE_WAIT);
+                    self.driver.fill(&target, &value, wait)
+                }
                 (Err(why), _) | (_, Err(why)) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
@@ -3946,7 +3982,10 @@ impl Interp<'_, '_> {
             Step::Select {
                 target, option, by, ..
             } => match (self.interp(target), self.interp(option)) {
-                (Ok(target), Ok(option)) => self.driver.select(&target, &option, *by),
+                (Ok(target), Ok(option)) => {
+                    let wait = self.step_bound(&info).min(ACTIONABLE_WAIT);
+                    self.driver.select(&target, &option, *by, wait)
+                }
                 (Err(why), _) | (_, Err(why)) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }

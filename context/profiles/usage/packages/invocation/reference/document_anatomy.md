@@ -428,7 +428,9 @@ steps there; the opener is the current page again after it. A trigger
 that opens no popup within the block's bound, or one whose page has not
 loaded by then, fails `step-timeout` (exit 3); one whose page could not be
 loaded at all fails `navigation-failed`. A click whose window only saves a file opens no
-page to bind: wrap it in a `download` instead. A window the opener writes
+page to bind: wrap it in a `download` instead. Such a window, once it
+has closed, is judged under `external=block` by the file's address, not
+by the redirects on the way. A window the opener writes
 into, with no address of its own, is bound once what was written has
 stood still for a second. The popup closes at the block's end whatever
 the outcome, so nothing leaks into the steps after it. The nested `page` carries the
@@ -514,7 +516,7 @@ an error status with no body), unless the run's own route or guard
 refused the address. A page such a step opens that does load is not judged
 by its status, a 404 among them: check what it shows. A page that sends
 itself on to an address that does not load fails the `goto` it happens
-under, and any read after it: the browser's own error page is never read as
+under, and any read after it, `url` and `wait-url` among them: the browser's own error page is never read as
 the site's. A document that starts to arrive and breaks off is different:
 full shows what came, and after a redirect of the page's own it is read as
 it stands. A link inside a frame that does so fails only the next step
@@ -834,14 +836,19 @@ one say, and an element with no box end as `action-no-effect` (exit 3).
 So does a `fill` of an element that holds no text, a button say, of an
 editable element (`contenteditable`) on light and chromium, where `press`
 types into it key by key, or of
-text its type refuses (`abc` in a number field), and a `select` of an
-element that offers no options. A read-only or disabled field is
-`action-no-effect` on the light class, firefox and webkit; chromium sets
-its value by script and the step says that a person could not. So it is
-with a text longer than the field's `maxlength` or shorter than its
-`minlength` (the browser holds a form back only after a person's typing,
-so a form a person could not send is sent), and with a `select` of a
-disabled option. `fill` asks the page's `beforeinput` for each
+text its type refuses (`abc` in a number field; in a range, also a value
+it would move to another, past `max` or off its `step`), and a `select`
+of an element that offers no options. A `fill` or `select` is made only
+where a person could make it: a field or select that is disabled,
+read-only, not shown (`type=hidden` too), inert or behind an open modal
+dialog is waited for as a `click` waits, then ends as `action-no-effect`
+and keeps what it held, and so does a `select` of a disabled option
+(where two match, the first one enabled is chosen). So it is on every
+engine; the range refusal is light's and chromium's. A field that is
+read-only until it takes the focus is filled. A text longer than the field's `maxlength` or
+shorter than its `minlength` is set, and the step says that a person
+could not (the browser holds a form back only after a person's typing,
+so a form a person could not send is sent). `fill` asks the page's `beforeinput` for each
 character: where it cancels one, as an input mask does, chromium sets
 the value all the same and the step says that a person could not, and
 light ends it `action-no-effect`. A secret is not asked about. Test a
@@ -1088,11 +1095,12 @@ and `**` does not, so a `mailto:` pattern whose address or query holds a
 `/` needs `**`. An ordinary link's document request is captured the same
 way (`navigation "**/pricing" as=to`). External protocols are captured on
 the full class only: the light engine reports no request for them, so the
-capture times out. Observed on headless chromium: after a click that
-launched an external protocol, a later pointer click on a link that
-navigates the same page does nothing, though the click ends `ok`, and a
-`goto` does not mend it. Capture a page link before an external one, or
-go on in a new `page`.
+capture times out. On the full class, headless chromium holds a tab's
+input for good once a page of it asks for such an application (`tel:`,
+`sms:`, an app's own scheme; not `mailto:`): the next `click`, `tap`,
+`hover`, `press`, `check` or `uncheck` in that tab ends as
+`action-no-effect`, and a `goto` does not mend it. Capture it last, or go
+on in a new `page`.
 Its steps are those of a `response` block, and it needs network events.
 
 A paginated list accumulates with `list "<locator>" append-to=<name>

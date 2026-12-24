@@ -678,7 +678,9 @@ pub trait BrowserDriver {
         wait: Duration,
     ) -> Result<String, PageError>;
     /// Type into one field.
-    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError>;
+    /// A field a person cannot use is waited for, at most `wait`, then
+    /// left as it is.
+    fn fill(&mut self, target: &str, value: &str, wait: Duration) -> Result<String, PageError>;
     /// Whether the last `click` or `fill` did what a person could not
     /// have, which its words then say; asking clears it.
     fn take_doubt(&mut self) -> bool {
@@ -713,7 +715,13 @@ pub trait BrowserDriver {
     /// Scroll the page or one element, by offsets or to an end.
     fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError>;
     /// Choose one option of a select element.
-    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError>;
+    fn select(
+        &mut self,
+        target: &str,
+        option: &str,
+        by: SelectBy,
+        wait: Duration,
+    ) -> Result<String, PageError>;
     /// Give one file input its files.
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError>;
     /// Move the pointer to an element in bounded steps.
@@ -1127,6 +1135,10 @@ pub struct CdpPage {
     pub(crate) current_name: Option<String>,
     /// What tells of a page the action in hand opens.
     opening: Option<Receiver<Event>>,
+    /// What tells of a link a page handed to another application, and the
+    /// scheme of the last one of each page's session.
+    asked: Receiver<Event>,
+    handed: std::collections::HashMap<String, String>,
     /// The browser contexts, in the order they opened; `current` picks
     /// the one whose settings and parked pages the page operations
     /// address. The unnamed entry is the session's (or run's) default.
@@ -1174,6 +1186,8 @@ pub struct CdpPage {
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// Where downloads arrive, from the first watch on.
     pub(crate) arrivals: Option<crate::context::Arrivals>,
+    /// The frame that began the file the last `download` took.
+    pub(crate) download_frame: Option<String>,
     /// The run-wide popup log, where the backend announces popups.
     pub(crate) popup_log: Option<crate::popup::PopupLog>,
     /// The `popup` block armed on the current page, if any.
@@ -1315,12 +1329,17 @@ impl ContextPolicy {
 
 impl CdpPage {
     pub fn new(driver: Driver) -> Self {
+        let asked = driver
+            .transport()
+            .subscribe("Page.frameRequestedNavigation");
         let host_guard = driver.owned().map(|owned| owned.guard());
         Self {
             driver,
             session: None,
             current_name: None,
             opening: None,
+            asked,
+            handed: Default::default(),
             contexts: Vec::new(),
             command_headers: Vec::new(),
             current: 0,
@@ -1338,6 +1357,7 @@ impl CdpPage {
             unheard_tabs: 0,
             download: None,
             arrivals: None,
+            download_frame: None,
             popup_log: None,
             popup: None,
             frames: Vec::new(),
@@ -2519,6 +2539,92 @@ impl CdpPage {
         Ok((x, y, self.over(target)?))
     }
 
+    /// Refuse an action on a page that takes no input any more. The full
+    /// browser's headless chromium holds a tab's input for good once a
+    /// page of it has asked for another application (`tel:`, `sms:`, a
+    /// scheme of an app), while it still answers each event sent: every
+    /// later click would read as made. Only such a page is asked, with a
+    /// mouse move, so no other page can fail here.
+    fn heard(&mut self, target: Option<&str>) -> Result<(), PageError> {
+        if self.light() {
+            return Ok(());
+        }
+        let mut new = false;
+        for event in self.asked.try_iter() {
+            let url = event.params.get("url").and_then(Json::as_str);
+            let Some((scheme, _)) = url.and_then(|url| url.split_once(':')) else {
+                continue;
+            };
+            let web = [
+                "http",
+                "https",
+                "about",
+                "data",
+                "blob",
+                "file",
+                "javascript",
+            ];
+            // A mail link leaves the tab hearing.
+            if scheme != "mailto"
+                && !web.contains(&scheme)
+                && let Some(session) = event.session_id
+            {
+                self.handed.insert(session, scheme.to_owned());
+                new = true;
+            }
+        }
+        let Some(scheme) = self
+            .session
+            .as_ref()
+            .and_then(|page| self.handed.get(&page.session_id))
+            .cloned()
+        else {
+            return Ok(());
+        };
+        // The browser takes a moment to hold the input.
+        if new {
+            std::thread::sleep(HANDOVER);
+        }
+        let page = self.session()?.clone();
+        let read = |script: &str| -> Option<Json> {
+            let params = json!({ "expression": script, "returnByValue": true });
+            let answer = page.evaluate_in_world(params, CALL_TIMEOUT).ok()?;
+            crate::session::value_of(&answer).ok()?.ok()
+        };
+        // A point of the top document itself: a frame there would hear the
+        // move in its stead.
+        // Where the pointer stands, so that what it opened stays open.
+        let (px, py) = self.pointer;
+        let listen = LISTEN
+            .replace("PX", &px.to_string())
+            .replace("PY", &py.to_string());
+        let Some(point) = read(&listen) else {
+            return Ok(());
+        };
+        let at = |index: usize| point.get(index).and_then(Json::as_f64);
+        let (Some(x), Some(y)) = (at(0), at(1)) else {
+            return Ok(());
+        };
+        for x in [x + 1.0, x] {
+            self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        }
+        let until = Instant::now() + HANDOVER;
+        while read("globalThis.wpHeard").and_then(|heard| heard.as_bool()) == Some(false) {
+            if Instant::now() >= until {
+                let what = target.unwrap_or("the page");
+                return Err(PageError::NoEffect(format!(
+                    "{what} takes no input: its page asked for another application \
+                     ({scheme}:), which leaves this headless browser's tab deaf; go on in a \
+                     new `page`"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // It hears, so nothing asks again until the next handover.
+        self.handed.remove(&page.session_id);
+        Ok(())
+    }
+
     /// What got the click just dispatched, where the target moved from
     /// under it after [`Self::over`] had looked: a clause as there. A page
     /// the click has left says nothing.
@@ -2757,10 +2863,12 @@ pub(crate) const CLICKED: &str = "\
      Object.defineProperty(globalThis,'wpHeld',{configurable:true,\
      value:()=>{w.removeEventListener('invalid',told,true);return held;}});}\
      const own=P(e,'ownerDocument'),modal=M(own,'querySelector','dialog:modal');\
-     const kept=M(e,'closest','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
+     const wn=M(e,'closest','[inert],dialog:modal');\
+     const kept=wn&&M(wn,'matches','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
      const wa=M(e,'closest','a[href],button,input,select,textarea,summary');\
      const wl=M(e,'closest','label'),wc=wl&&!(wa&&M(wl,'contains',wa))&&wl.control;\
-     const d=!!M(e,'closest',':disabled:not(fieldset)')||!!(wc&&M(wc,'matches',':disabled'));\
+     const wd=M(e,'closest',':disabled:not(fieldset)');\
+     const d=!!wd&&!(wd.localName.includes('-')&&/^(input|select|textarea)$/.test(e.localName))||!!(wc&&M(wc,'matches',':disabled'));\
      const moves=/^(transform|translate|scale|rotate|left|top|right|bottom|width|height|margin|inset|maxHeight|padding|flex)/;\
      const proto=globalThis.Document&&globalThis.Document.prototype;\
      const of=k=>Reflect.get(proto,k,own);\
@@ -2840,6 +2948,50 @@ pub(crate) fn not_made(why: &str) -> PageError {
     ))
 }
 
+/// Look until nothing keeps a person from an element, at most `wait`, and
+/// answer what still did at the end.
+pub(crate) fn kept_for(wait: Duration, mut look: impl FnMut() -> Option<String>) -> Option<String> {
+    let until = Instant::now() + wait;
+    loop {
+        let why = look()?;
+        if Instant::now() >= until {
+            return Some(why);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Why a person could not use the field or select the two reads are of: a
+/// [`CLICKED`] read, and, of one that takes text, a [`FIELD_STATE`] read.
+pub(crate) fn unsettable(target: &str, at: &Json, field: Option<&Json>) -> Option<String> {
+    barred(target, at).or_else(|| {
+        let field = field?;
+        let takes = |key: &str| field.get(key).and_then(Json::as_bool) == Some(true);
+        (takes("v") || takes("h"))
+            .then(|| locked(field))?
+            .map(|why| format!("{target} is {why}"))
+    })
+}
+
+/// The error of a `fill` or `select` that set nothing.
+pub(crate) fn not_set(why: &str) -> PageError {
+    PageError::NoEffect(format!("{why}: a person could not, so nothing was set"))
+}
+
+/// How long the browser is given to hold a tab's input after a handover,
+/// and to deliver a mouse move to a page that takes it.
+const HANDOVER: Duration = Duration::from_millis(500);
+
+/// Listen for a mouse move, and answer a point of the window where the
+/// top document would hear one, or null.
+const LISTEN: &str = "(()=>{globalThis.wpHeard=false;\
+     addEventListener('mousemove',()=>{globalThis.wpHeard=true;},{capture:true,once:true});\
+     const at=[[PX,PY]];for(const fy of [0.5,0.05,0.95,0.3,0.7])for(const fx of [0.5,0.02,0.98,0.3,0.7])\
+     at.push([Math.floor(innerWidth*fx),Math.floor(innerHeight*fy)]);\
+     for(const [x,y] of at){const e=document.elementFromPoint(x,y);\
+     if(e&&!/^(IFRAME|FRAME|OBJECT|EMBED)$/i.test(e.tagName))return [x,y];}\
+     return null;})()";
+
 /// What lies over the middle of an element, for the engines, which click
 /// there: neither the element, nor what it holds or is held by, nor its
 /// label.
@@ -2874,12 +3026,16 @@ fn password_refused(locator: &str) -> PageError {
     ))
 }
 
+/// Focus a read-only field, as a person who clicks it does: a page may
+/// hold one read-only until then, against autofill.
+const UNLOCK: &str = "if(e.readOnly===true&&!M(e,'matches',':disabled'))M(e,'focus');";
+
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
      v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
      /^(button|submit|reset|image|checkbox|radio|file)$/.test(e.type)),\
-     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
+     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true&&!/^(range|color)$/.test(e.type),\
      d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined,\
      m:e.minLength>0?e.minLength:undefined});";
 
@@ -2908,9 +3064,9 @@ pub(crate) fn longer(read: &Json, value: &str) -> Option<String> {
 /// Whether the field's type refuses the text, asked of a copy so that
 /// the field keeps what it holds.
 pub(crate) const FIELD_REFUSES: &str = "\
-     {if(VALUE!==''&&(e.tagName==='INPUT'||e.tagName==='SELECT')&&e.type!=='file'){\
+     {if((VALUE!==''||e.type==='range')&&(e.tagName==='INPUT'||e.tagName==='SELECT')&&e.type!=='file'){\
      const c=e.cloneNode(true);c.value=VALUE;\
-     if(c.value===''||e.type==='color'&&c.value==='#000000'&&!/^(#0+|black)$/i.test(VALUE))\
+     if(c.value===''||e.type==='range'&&!(VALUE.trim()!==''&&Number(c.value)===Number(VALUE))||e.type==='color'&&c.value==='#000000'&&!/^(#0+|black)$/i.test(VALUE))\
      return JSON.stringify({t:e.type||''});}\
      return JSON.stringify({v:1});}";
 
@@ -2932,13 +3088,15 @@ pub(crate) fn selectable(target: &str, read: &Json) -> Result<(), PageError> {
     }
 }
 
-/// What a `select` that chose says, and whether a person could not have.
-pub(crate) fn selected(read: &Json, option: &str) -> (String, bool) {
-    let value = read.get("v").and_then(Json::as_str).unwrap_or(option);
-    match read.get("p").and_then(Json::as_str) {
-        Some(why) => (format!("{value}, {why}: a person could not"), true),
-        None => (value.to_owned(), false),
+/// The value a `select` chose, or why it chose none.
+pub(crate) fn selected(target: &str, read: &Json, option: &str) -> Result<String, PageError> {
+    if let Some(why) = read.get("p").and_then(Json::as_str) {
+        return Err(not_set(&format!(
+            "{option:?} of {target} is in a select or is an option, {why}"
+        )));
     }
+    let value = read.get("v").and_then(Json::as_str).unwrap_or(option);
+    Ok(value.to_owned())
 }
 
 /// Turn a [`FIELD_REFUSES`] answer into its error.
@@ -2951,8 +3109,8 @@ pub(crate) fn not_refused(target: &str, asked: &Json) -> Result<(), PageError> {
     }
 }
 
-/// Refuse a `fill` the element cannot take: one that holds no value,
-/// and, where the engine types as a person does, a locked one.
+/// Refuse a `fill` the element cannot take: one that holds no value, or a
+/// locked one. `typed` is where the engine types as a person does.
 pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), PageError> {
     let is = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
     if !is("v") && !(typed && is("h")) {
@@ -2972,10 +3130,10 @@ pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), Pag
         )));
     }
     match locked(read) {
-        Some(why) if typed => Err(PageError::NoEffect(format!(
+        Some(why) => Err(PageError::NoEffect(format!(
             "{target} takes no text: it is {why}"
         ))),
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 
@@ -4107,6 +4265,7 @@ impl BrowserDriver for CdpPage {
             // The coordinate forms hit-test at real geometry.
             self.gate(Capability::PointerCoordinate)?;
         }
+        self.heard(Some(target))?;
         if self.light() && !coordinate {
             let until = Instant::now() + wait;
             let read = loop {
@@ -4204,8 +4363,15 @@ impl BrowserDriver for CdpPage {
         }
     }
 
-    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
+    fn fill(&mut self, target: &str, value: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        // A read that fails says nothing: what follows finds what is wrong.
+        let kept = kept_for(wait, || {
+            let at = self.act_checked(target, CLICKED).unwrap_or_default();
+            let script = format!("{UNLOCK}{FIELD_STATE}");
+            let field = self.act_checked(target, &script).unwrap_or_default();
+            unsettable(target, &at, Some(&field))
+        });
         let mut act: PageAct = Self::act_checked;
         let mut read = act(self, target, FIELD_STATE)?;
         // A custom element's `value` is its page's, and so is its setter.
@@ -4214,6 +4380,9 @@ impl BrowserDriver for CdpPage {
             read = act(self, target, FIELD_STATE)?;
         }
         fillable(target, &read, self.light())?;
+        if let Some(why) = kept {
+            return Err(not_set(&why));
+        }
         let quoted = quote(value)?;
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
@@ -4272,8 +4441,7 @@ impl BrowserDriver for CdpPage {
                  return JSON.stringify({v:VALUE});";
             act(self, target, &body.replace("VALUE", &quoted))?;
             let longer = longer(&read, value);
-            let why = locked(&read)
-                .or_else(|| cancelled.then_some("the page cancels typing it (beforeinput)"));
+            let why = cancelled.then_some("the page cancels typing it (beforeinput)");
             self.doubtful = why.is_some() || longer.is_some();
             Ok(match why {
                 Some(why) => format!("filled {target}, {why}: a person could not"),
@@ -4293,6 +4461,7 @@ impl BrowserDriver for CdpPage {
 
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {
         self.gate(Capability::Keyboard)?;
+        self.heard(on)?;
         if let Some(on) = on {
             self.focus(on)?;
         }
@@ -4348,6 +4517,7 @@ impl BrowserDriver for CdpPage {
 
     fn hover(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::HoverElement)?;
+        self.heard(Some(target))?;
         self.scroll_into_view(target)?;
         let (x, y) = self.center(target)?;
         self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
@@ -4388,6 +4558,7 @@ impl BrowserDriver for CdpPage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        self.heard(Some(target))?;
         let mut act: PageAct = Self::act_checked;
         let mut read = act(self, target, BOX_STATE)?;
         // No box the browser knows, and a custom element: whether that is
@@ -4437,6 +4608,7 @@ impl BrowserDriver for CdpPage {
 
     fn tap(&mut self, target: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::PointerCoordinate)?;
+        self.heard(Some(target))?;
         let (x, y, around, _) = self.reached(target, wait)?;
         let page = self.session()?;
         page.call(
@@ -4529,8 +4701,18 @@ impl BrowserDriver for CdpPage {
         Ok(format!("scrolled{on}"))
     }
 
-    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError> {
+    fn select(
+        &mut self,
+        target: &str,
+        option: &str,
+        by: SelectBy,
+        wait: Duration,
+    ) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
+        let kept = kept_for(wait, || {
+            let at = self.act_checked(target, CLICKED).unwrap_or_default();
+            unsettable(target, &at, None)
+        });
         const VALUE: &str = "o.value===WANT";
         const LABEL: &str = r#"o.textContent.replace(/\s+/g," ").trim()===WANT"#;
         let (matcher, other, otherwise) = match by {
@@ -4538,14 +4720,24 @@ impl BrowserDriver for CdpPage {
             SelectBy::Label => (LABEL, VALUE, "value"),
         };
         let body = format!(
-            "{NO_SELECT}for(const o of e.options){{if({matcher}){{e.value=o.value;\
+            "{NO_SELECT}let kept;for(const o of e.options){{if({matcher}){{\
+             if(off(o)){{kept=off(o);continue;}}e.selectedIndex=o.index;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value,p:off(o)}});}}}}\
+             return JSON.stringify({{v:o.value}});}}}}\
+             if(kept)return JSON.stringify({{p:kept}});\
              return JSON.stringify({{o:[...e.options].some(o=>{other})}});"
         );
-        let read = self.act_checked(target, &body.replace("WANT", &quote(option)?))?;
+        // Nothing is set in what a person could not use.
+        let body = match &kept {
+            Some(_) => format!("{NO_SELECT}return JSON.stringify({{v:1}});"),
+            None => body.replace("WANT", &quote(option)?),
+        };
+        let read = self.act_checked(target, &body)?;
         selectable(target, &read)?;
+        if let Some(why) = kept {
+            return Err(not_set(&why));
+        }
         if let Some(other) = read.get("o") {
             let hint = match other.as_bool() {
                 Some(true) => format!("; one has that {otherwise}: by={otherwise}"),
@@ -4555,9 +4747,7 @@ impl BrowserDriver for CdpPage {
                 "an option {option:?} of {target}{hint}"
             )));
         }
-        let (said, doubtful) = selected(&read, option);
-        self.doubtful = doubtful;
-        Ok(said)
+        selected(target, &read, option)
     }
 
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError> {

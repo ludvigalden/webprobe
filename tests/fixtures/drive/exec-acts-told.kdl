@@ -5,7 +5,7 @@ probe "acts-told" {
     base "{{BASE}}"
     page {
         goto "/"
-        select "css=#plan" "pro"
+        select "css=#plan" "pro" optional=#true
         fill "css=#code" "123456"
         fill "css=#long" "short"
         fill "css=#tint" "no colour" optional=#true

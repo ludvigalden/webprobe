@@ -1,0 +1,55 @@
+// What a person cannot reach or set is neither filled nor chosen: the
+// step fails and the field keeps what it held.
+probe "act-unreachable" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "unreachable-fields.html"
+        fill "css=#gone" "b" optional=#true timeout-ms=600
+        value "css=#gone" as=gone
+        expect "${gone}" eq "a"
+        fill "css=#unseen" "b" optional=#true timeout-ms=600
+        value "css=#unseen" as=unseen
+        expect "${unseen}" eq "a"
+        fill "css=#hid" "b" optional=#true timeout-ms=600
+        value "css=#hid" as=hid
+        expect "${hid}" eq "a"
+        fill "css=#dead" "b" optional=#true timeout-ms=600
+        value "css=#dead" as=dead
+        expect "${dead}" eq "a"
+        fill "css=#off" "b" optional=#true timeout-ms=600
+        value "css=#off" as=off
+        expect "${off}" eq "a"
+        fill "css=#ro" "b" optional=#true timeout-ms=600
+        value "css=#ro" as=ro
+        expect "${ro}" eq "a"
+        select "css=#away" "y" optional=#true timeout-ms=600
+        value "css=#away" as=away
+        expect "${away}" eq "x"
+        select "css=#plan" "y" optional=#true
+        value "css=#plan" as=plan
+        expect "${plan}" eq "x"
+        fill "css=#soon" "b"
+        value "css=#soon" as=soon
+        expect "${soon}" eq "b"
+        fill "css=#level" "7"
+        fill "css=#level" "abc" optional=#true
+        fill "css=#level" "20" optional=#true
+        fill "css=#level" "" optional=#true
+        value "css=#level" as=level
+        expect "${level}" eq "7"
+        fill "css=#untilfocus" "b"
+        value "css=#untilfocus" as=untilfocus
+        expect "${untilfocus}" eq "b"
+        select "css=#twin" "M" by=label
+        value "css=#twin" as=twin
+        expect "${twin}" eq "2"
+        select "css=#many" "b"
+        text "css=#chosen" as=chosen
+        expect "${chosen}" eq "b"
+        click "css=#openit"
+        fill "css=#inmodal" "b"
+        value "css=#inmodal" as=inmodal
+        expect "${inmodal}" eq "b"
+    }
+}
