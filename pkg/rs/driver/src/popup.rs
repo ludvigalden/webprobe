@@ -104,6 +104,9 @@ fn release(
 /// written.
 const WRITTEN_STILL: Duration = Duration::from_secs(1);
 
+/// How long a window that brought a file is given to close itself.
+const DOWNLOAD_CLOSES: Duration = Duration::from_secs(1);
+
 /// How long the bind sleeps between looks.
 const POLL: Duration = Duration::from_millis(30);
 
@@ -434,6 +437,67 @@ impl CdpPage {
     }
 
     /// The pages opened since the last look, with what opened each.
+    /// A window a `download` opened that closed itself once the file was
+    /// asked for is the block's own, not a stray. It is not seen to ask,
+    /// so the file's address is judged in its stead.
+    pub(crate) fn claim_download_windows(&mut self) {
+        let until = Instant::now() + DOWNLOAD_CLOSES;
+        loop {
+            self.note_created();
+            let pending: Vec<String> = match self.popup_log.as_ref() {
+                Some(log) => log
+                    .pending
+                    .iter()
+                    .map(|(target, _)| target.clone())
+                    .collect(),
+                None => return,
+            };
+            if pending.is_empty() {
+                return;
+            }
+            let Ok(targets) =
+                self.driver
+                    .transport()
+                    .call("Target.getTargets", json!({}), None, CALL_TIMEOUT)
+            else {
+                return;
+            };
+            let Some(targets) = targets.get("targetInfos").and_then(Json::as_array) else {
+                return;
+            };
+            let stands = |id: &str| {
+                targets
+                    .iter()
+                    .find(|info| info.get("targetId").and_then(Json::as_str) == Some(id))
+            };
+            let gone: Vec<String> = pending
+                .iter()
+                .filter(|target| stands(target).is_none())
+                .cloned()
+                .collect();
+            if !gone.is_empty() {
+                let file = self
+                    .last_download
+                    .as_ref()
+                    .and_then(|file| file.url.clone());
+                self.window_urls.extend(file);
+                if let Some(log) = self.popup_log.as_mut() {
+                    log.pending.retain(|(target, _)| !gone.contains(target));
+                }
+            }
+            // One still blank may be about to close.
+            let blank = pending.iter().any(|target| {
+                stands(target)
+                    .and_then(|info| info.get("url").and_then(Json::as_str))
+                    .is_some_and(|url| url.is_empty() || url == "about:blank")
+            });
+            if !blank || Instant::now() >= until {
+                return;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
     fn note_created(&mut self) {
         let owned = self.driver.owned();
         let Some(log) = self.popup_log.as_mut() else {

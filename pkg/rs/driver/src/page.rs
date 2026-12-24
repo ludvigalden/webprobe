@@ -2561,7 +2561,9 @@ impl CdpPage {
                 "file",
                 "javascript",
             ];
-            if !web.contains(&scheme)
+            // A mail link leaves the tab hearing.
+            if scheme != "mailto"
+                && !web.contains(&scheme)
                 && let Some(session) = event.session_id
             {
                 self.handed.insert(session, scheme.to_owned());
@@ -2588,14 +2590,19 @@ impl CdpPage {
         };
         // A point of the top document itself: a frame there would hear the
         // move in its stead.
-        let Some(point) = read(LISTEN) else {
+        // Where the pointer stands, so that what it opened stays open.
+        let (px, py) = self.pointer;
+        let listen = LISTEN
+            .replace("PX", &px.to_string())
+            .replace("PY", &py.to_string());
+        let Some(point) = read(&listen) else {
             return Ok(());
         };
         let at = |index: usize| point.get(index).and_then(Json::as_f64);
         let (Some(x), Some(y)) = (at(0), at(1)) else {
             return Ok(());
         };
-        for x in [x, x + 1.0] {
+        for x in [x + 1.0, x] {
             self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
         }
         let until = Instant::now() + HANDOVER;
@@ -2610,6 +2617,8 @@ impl CdpPage {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        // It hears, so nothing asks again until the next handover.
+        self.handed.remove(&page.session_id);
         Ok(())
     }
 
@@ -2851,10 +2860,12 @@ pub(crate) const CLICKED: &str = "\
      Object.defineProperty(globalThis,'wpHeld',{configurable:true,\
      value:()=>{w.removeEventListener('invalid',told,true);return held;}});}\
      const own=P(e,'ownerDocument'),modal=M(own,'querySelector','dialog:modal');\
-     const kept=M(e,'closest','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
+     const wn=M(e,'closest','[inert],dialog:modal');\
+     const kept=wn&&M(wn,'matches','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
      const wa=M(e,'closest','a[href],button,input,select,textarea,summary');\
      const wl=M(e,'closest','label'),wc=wl&&!(wa&&M(wl,'contains',wa))&&wl.control;\
-     const d=!!M(e,'closest',':disabled:not(fieldset)')||!!(wc&&M(wc,'matches',':disabled'));\
+     const wd=M(e,'closest',':disabled:not(fieldset)');\
+     const d=!!wd&&!(wd.localName.includes('-')&&/^(input|select|textarea)$/.test(e.localName))||!!(wc&&M(wc,'matches',':disabled'));\
      const moves=/^(transform|translate|scale|rotate|left|top|right|bottom|width|height|margin|inset|maxHeight|padding|flex)/;\
      const proto=globalThis.Document&&globalThis.Document.prototype;\
      const of=k=>Reflect.get(proto,k,own);\
@@ -2972,8 +2983,9 @@ const HANDOVER: Duration = Duration::from_millis(500);
 /// top document would hear one, or null.
 const LISTEN: &str = "(()=>{globalThis.wpHeard=false;\
      addEventListener('mousemove',()=>{globalThis.wpHeard=true;},{capture:true,once:true});\
-     for(const fy of [0.5,0.05,0.95,0.3,0.7])for(const fx of [0.5,0.02,0.98,0.3,0.7]){\
-     const x=Math.floor(innerWidth*fx),y=Math.floor(innerHeight*fy),e=document.elementFromPoint(x,y);\
+     const at=[[PX,PY]];for(const fy of [0.5,0.05,0.95,0.3,0.7])for(const fx of [0.5,0.02,0.98,0.3,0.7])\
+     at.push([Math.floor(innerWidth*fx),Math.floor(innerHeight*fy)]);\
+     for(const [x,y] of at){const e=document.elementFromPoint(x,y);\
      if(e&&!/^(IFRAME|FRAME|OBJECT|EMBED)$/i.test(e.tagName))return [x,y];}\
      return null;})()";
 
@@ -3011,12 +3023,16 @@ fn password_refused(locator: &str) -> PageError {
     ))
 }
 
+/// Focus a read-only field, as a person who clicks it does: a page may
+/// hold one read-only until then, against autofill.
+const UNLOCK: &str = "if(e.readOnly===true&&!M(e,'matches',':disabled'))M(e,'focus');";
+
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
      v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
      /^(button|submit|reset|image|checkbox|radio|file)$/.test(e.type)),\
-     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
+     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true&&!/^(range|color)$/.test(e.type),\
      d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined,\
      m:e.minLength>0?e.minLength:undefined});";
 
@@ -4349,7 +4365,8 @@ impl BrowserDriver for CdpPage {
         // A read that fails says nothing: what follows finds what is wrong.
         let kept = kept_for(wait, || {
             let at = self.act_checked(target, CLICKED).unwrap_or_default();
-            let field = self.act_checked(target, FIELD_STATE).unwrap_or_default();
+            let script = format!("{UNLOCK}{FIELD_STATE}");
+            let field = self.act_checked(target, &script).unwrap_or_default();
             unsettable(target, &at, Some(&field))
         });
         let mut act: PageAct = Self::act_checked;
@@ -4700,11 +4717,12 @@ impl BrowserDriver for CdpPage {
             SelectBy::Label => (LABEL, VALUE, "value"),
         };
         let body = format!(
-            "{NO_SELECT}for(const o of e.options){{if({matcher}){{\
-             if(off(o))return JSON.stringify({{p:off(o)}});e.value=o.value;\
+            "{NO_SELECT}let kept;for(const o of e.options){{if({matcher}){{\
+             if(off(o)){{kept=off(o);continue;}}o.selected=true;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
              return JSON.stringify({{v:o.value}});}}}}\
+             if(kept)return JSON.stringify({{p:kept}});\
              return JSON.stringify({{o:[...e.options].some(o=>{other})}});"
         );
         // Nothing is set in what a person could not use.

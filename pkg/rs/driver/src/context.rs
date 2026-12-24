@@ -1861,6 +1861,9 @@ impl CdpPage {
                     owned.files().unmark(vain.then_some(&*coming.session));
                     owned.await_file(false);
                 }
+                if taken.is_ok() {
+                    self.claim_download_windows();
+                }
                 return taken;
             }
             DownloadWatch::Poll {
@@ -1870,6 +1873,7 @@ impl CdpPage {
             } => self.take_download_poll(dir, present, transfers, bound),
         };
         let file = taken?;
+        self.claim_download_windows();
         let arrivals = self.arrivals.as_mut();
         arrivals
             .map_or(Ok(file.clone()), |arrivals| arrivals.keep(&file))

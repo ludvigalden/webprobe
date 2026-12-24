@@ -38,5 +38,15 @@ probe "act-unreachable" {
         fill "css=#level" "" optional=#true
         value "css=#level" as=level
         expect "${level}" eq "7"
+        fill "css=#untilfocus" "b"
+        value "css=#untilfocus" as=untilfocus
+        expect "${untilfocus}" eq "b"
+        select "css=#twin" "M" by=label
+        value "css=#twin" as=twin
+        expect "${twin}" eq "2"
+        click "css=#openit"
+        fill "css=#inmodal" "b"
+        value "css=#inmodal" as=inmodal
+        expect "${inmodal}" eq "b"
     }
 }

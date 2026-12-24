@@ -11,3 +11,7 @@
 <select id="away" style="display: none"><option>x</option><option>y</option></select>
 <select id="plan"><option>x</option><option disabled>y</option></select>
 <input id="level" type="range" min="0" max="10" value="3">
+<input id="untilfocus" readonly value="a" onfocus="this.removeAttribute('readonly')">
+<div inert><dialog id="escaped"><input id="inmodal" value="a"></dialog></div>
+<button id="openit" onclick="escaped.showModal()">open</button>
+<select id="twin"><option value="1" disabled>M</option><option value="2">M</option></select>

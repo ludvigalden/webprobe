@@ -1051,11 +1051,12 @@ impl BrowserDriver for EnginePage {
             SelectBy::Label => format!("o.label==={quoted}"),
         };
         let body = format!(
-            "{}for(const o of e.options){{if({matcher}){{\
-             if(off(o))return JSON.stringify({{p:off(o)}});e.value=o.value;\
+            "{}let kept;for(const o of e.options){{if({matcher}){{\
+             if(off(o)){{kept=off(o);continue;}}o.selected=true;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{o:0}});",
+             return JSON.stringify({{v:o.value}});}}}}\
+             if(kept)return JSON.stringify({{p:kept}});return JSON.stringify({{o:0}});",
             crate::page::NO_SELECT
         );
         // Nothing is set in what a person could not use.

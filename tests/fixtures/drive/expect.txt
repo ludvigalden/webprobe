@@ -665,6 +665,8 @@ exec-popup-closed-full            mode=exec doc=popup-closed class=full exit=1 s
 exec-popup-stray-full             mode=exec doc=popup-stray class=full exit=0 serves=1 stdout=guard/popup
 exec-window-unheard-full          mode=exec doc=window-unheard page=window-unheard.html class=full exit=1 stdout=cannot%20hold
 exec-window-last-full             mode=exec doc=window-last page=window-unheard.html class=full exit=1 stdout=cannot%20hold
+exec-download-window-full         mode=exec doc=download-window class=full exit=0 serves=1 stdout-lacks=guard/popup
+exec-handover-menu-full           mode=exec doc=handover-menu page=handover-menu.html class=full exit=0
 exec-popup-setup-full             mode=exec doc=popup-setup class=full exit=0 serves=1
 exec-popup-light-limit            mode=exec doc=popup-light exit=0 serves=1 limits=popups-unobservable-on-light
 # A Ctrl-click opens a tab the browser creates with no opener, in the
