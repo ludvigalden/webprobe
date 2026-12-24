@@ -1,0 +1,15 @@
+change unwrapped-window-fails-under-block {
+    summary "Fail an unwrapped window under external=block"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "8167f15ac619f3ccbb6e2fb26cb19d02fa7a5fe8"
+    commit "ff3aeb291c5c51a6e4f1e4d1ff926630f1c5c01b"
+    commit "21afeddc8bc9411b798488bbc42c5ff56cb09df8"
+    detail """
+        A window that no popup block wraps is now a failing `guard/popup` check under \
+        `external=block`, so a probe that passed with one now fails. A window that \
+        closed itself after bringing a download is excused, and its file's address is \
+        judged by the external guard; redirects on the way are not.
+        """
+}

@@ -1,0 +1,14 @@
+change input-to-a-deaf-tab-fails {
+    summary "Fail input to a tab an app link left deaf"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "f7eb753bb0a55b9ab9e156a49d507ffb8660f69f"
+    commit "ff3aeb291c5c51a6e4f1e4d1ff926630f1c5c01b"
+    detail """
+        Full chromium can stop taking input after a click hands a `tel:`, `sms:` or \
+        other app address to the system. The next click, tap, hover, press or check in \
+        that tab now fails `action-no-effect` and says to go on in a new `page`, where \
+        it reported ok before.
+        """
+}

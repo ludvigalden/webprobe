@@ -1,0 +1,17 @@
+change fill-and-select-as-a-person {
+    summary "Fill and select only what a person could"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-engine-spike" \
+            "tools/webprobe"
+    commit "191e7e604c206ea95b420816bf36110f4d842da5"
+    commit "ff3aeb291c5c51a6e4f1e4d1ff926630f1c5c01b"
+    commit "21afeddc8bc9411b798488bbc42c5ff56cb09df8"
+    detail """
+        `fill` and `select` on a disabled, read-only, hidden, inert or modal-covered \
+        element wait up to 5 s and then fail `action-no-effect` with nothing set, as \
+        does a disabled option, or a range value the page would move (light and \
+        chromium). A field that is read-only until it takes focus is still filled. \
+        Probes that passed by setting such a field now fail.
+        """
+}
