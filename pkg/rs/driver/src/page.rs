@@ -2736,6 +2736,13 @@ pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), Pag
     }
 }
 
+/// Ask the page, character by character, whether it lets `VALUE` be typed.
+const TYPING_ASKED: &str = "const w=P(e,'ownerDocument').defaultView;let no=0;\
+     for(const c of Array.from(VALUE).slice(0,256)){\
+     if(!M(e,'dispatchEvent',new w.InputEvent('beforeinput',\
+     {bubbles:true,cancelable:true,composed:true,inputType:'insertText',data:c})))no=1;}\
+     return JSON.stringify({no:no});";
+
 /// Why a person could not type into the field a [`FIELD_STATE`] read
 /// found, if they could not.
 fn locked(read: &Json) -> Option<&'static str> {
@@ -3938,7 +3945,18 @@ impl BrowserDriver for CdpPage {
         let quoted = quote(value)?;
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
+        // Typing asks the page first, and a page that says no to a
+        // character gets none of it from a person.
+        let cancelled = act(self, target, &TYPING_ASKED.replace("VALUE", &quoted))?
+            .get("no")
+            .and_then(Json::as_u64)
+            == Some(1);
         if self.light() {
+            if cancelled {
+                return Err(PageError::NoEffect(format!(
+                    "{target} takes none of it: the page cancels the input (beforeinput)"
+                )));
+            }
             let node = self.node_id(target)?;
             self.session()?
                 .call("LP.fillNode", json!({ "nodeId": node, "text": value }))
@@ -3979,8 +3997,10 @@ impl BrowserDriver for CdpPage {
                  return JSON.stringify({v:VALUE});";
             act(self, target, &body.replace("VALUE", &quoted))?;
             let longer = longer(&read, value);
-            self.doubtful = locked(&read).is_some() || longer.is_some();
-            Ok(match locked(&read) {
+            let why = locked(&read)
+                .or_else(|| cancelled.then_some("the page cancels typing it (beforeinput)"));
+            self.doubtful = why.is_some() || longer.is_some();
+            Ok(match why {
                 Some(why) => format!("filled {target}, {why}: a person could not"),
                 None => format!("filled {target}{}", longer.unwrap_or_default()),
             })

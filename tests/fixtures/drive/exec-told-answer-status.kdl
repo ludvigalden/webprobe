@@ -1,0 +1,10 @@
+probe "told-answer-status" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        http GET "/" as=r secret=#true
+        http GET "/next" as=h
+        expect "${h.status}" eq "${r.status}"
+        expect "${h.status}" eq 500 label="down"
+    }
+}

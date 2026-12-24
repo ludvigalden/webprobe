@@ -230,7 +230,8 @@ reads, so a file that is missing or is no jar is refused at vet
 jar it saves itself: saving and loading are two runs. The file holds
 the values unredacted, because the document asked for them; mark the
 read `secret=#true` so they stay out of every record, and interpolate
-nothing from it but its `.count`: any other derived value becomes a
+nothing from it but a list's `.count` or an HTTP answer's `.status`,
+which are no secret: any other derived value becomes a
 secret form too, however short, and is scrubbed wherever its bytes
 stand. Both paths stay under the root (`path-escapes-root`).
 
@@ -821,7 +822,10 @@ its value by script and the step says that a person could not. So it is
 with a text longer than the field's `maxlength` or shorter than its
 `minlength` (the browser holds a form back only after a person's typing,
 so a form a person could not send is sent), and with a `select` of a
-disabled option. `fill "css=#q" ""` clears a field.
+disabled option. `fill` asks the page's `beforeinput` for each
+character: where it cancels one, as an input mask does, chromium sets
+the value all the same and the step says that a person could not, and
+light ends it `action-no-effect`. Test a mask with `press`. `fill "css=#q" ""` clears a field.
 
 `select "css=#country" "SE"` chooses by the option's value; `by=label`
 by the text a reader sees.

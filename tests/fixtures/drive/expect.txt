@@ -1670,3 +1670,8 @@ exec-told-window-wrapped-full mode=exec doc=told-window-wrapped page=told29.html
 exec-told-window-stray-full mode=exec doc=told-window-stray page=told29.html class=full hops=1 exit=1
 exec-told-later-status-full mode=exec doc=told-later-status page=told30.html class=full hops=1 exit=3 codes=navigation-failed stdout=broken,%20where%20the%20page%20went%20on%20to
 exec-told-later-status-light mode=exec doc=told-later-status page=told30.html class=light hops=1 exit=3 codes=navigation-failed stdout=broken,%20where%20the%20page%20went%20on%20to
+exec-told-answer-status-light mode=exec doc=told-answer-status page=told31.html class=light hops=1 exit=1 stdout=200%20eq%20500
+exec-told-mask-abc-full mode=exec doc=told-mask-abc page=told32.html class=full hops=1 exit=0 stdout=cancels%20typing
+exec-told-mask-abc-light mode=exec doc=told-mask-abc page=told32.html class=light hops=1 exit=3 codes=action-no-effect stdout=cancels%20the%20input
+exec-told-mask-123-full mode=exec doc=told-mask-123 page=told32.html class=full hops=1 exit=0
+exec-told-mask-123-light mode=exec doc=told-mask-123 page=told32.html class=light hops=1 exit=0

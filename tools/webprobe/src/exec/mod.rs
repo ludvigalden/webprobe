@@ -1119,6 +1119,7 @@ pub(crate) fn execute(
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
         pieces: BTreeSet::new(),
+        answers: BTreeSet::new(),
         landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
@@ -1313,6 +1314,7 @@ pub(crate) fn execute_segment(
         scopes: vec![seeded],
         secret_names,
         pieces: BTreeSet::new(),
+        answers: BTreeSet::new(),
         landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
@@ -1459,6 +1461,9 @@ struct Interp<'a, 'p> {
     /// a step shows of one is withheld. A piece is no form of its own:
     /// `admin` out of a secret record is an ordinary word elsewhere.
     pieces: BTreeSet<String>,
+    /// The names bound to an HTTP answer: its `.status` is the server's
+    /// number, no secret's bytes.
+    answers: BTreeSet<String>,
     /// Where the last navigation step left its page.
     landed: Option<String>,
     /// The step a session's segment ended in without a verdict.
@@ -4312,6 +4317,7 @@ impl Interp<'_, '_> {
                 return self.short_secret(detail, &info, started, why);
             }
             self.bind(into, value, source);
+            self.answers.insert(into.to_owned());
         }
         detail.duration_ms = Some(elapsed_ms(started));
         let reporting = info.show != SchemaShow::None;
@@ -4766,6 +4772,7 @@ impl Interp<'_, '_> {
                         return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
+                    self.answers.insert(into.to_owned());
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
                 let reporting = info.show != SchemaShow::None;
@@ -7568,6 +7575,14 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// Whether a reference into a secret reads none of its bytes: how
+    /// many a list holds, or the status a server answered. Scrubbed, a
+    /// "2" or a "200" would take every such text of the output with it.
+    fn tells(&self, written: &str, name: &str) -> bool {
+        (matches!(self.lookup(name), Some(Val::List(_))) && written == format!("${{{name}.count}}"))
+            || (self.answers.contains(name) && written == format!("${{{name}.status}}"))
+    }
+
     /// Whether `operand` references a name bound secret.
     fn names_secret(&self, operand: &KdlValue) -> bool {
         let KdlValue::String(text) = operand else {
@@ -7575,7 +7590,8 @@ impl Interp<'_, '_> {
         };
         let mut at = 0;
         while let Some(reference) = next_reference(text, at) {
-            if self.secret_names.contains(reference.name)
+            if (self.secret_names.contains(reference.name)
+                && !self.tells(&text[reference.open..reference.close], reference.name))
                 || self.pieces.contains(reference.name)
                 || self.exports_piece(reference.name, reference.path)
             {
@@ -8033,6 +8049,7 @@ impl Interp<'_, '_> {
     /// Bind one name in the innermost scope, registering a secret with
     /// the funnel when the binding is one.
     fn bind(&mut self, name: &str, value: Val, source: Option<SecretSource>) {
+        self.answers.remove(name);
         if let Some(source) = source {
             self.vault.bind(name, source, &value.render());
             self.secret_names.insert(name.to_owned());
@@ -8097,10 +8114,8 @@ impl Interp<'_, '_> {
             };
             // How many a list holds is no secret's bytes, and a scrubbed
             // "2" would take every 2 of the output with it.
-            let counted = matches!(self.lookup(reference.name), Some(Val::List(_)))
-                && text[reference.open..reference.close]
-                    == format!("${{{}.count}}", reference.name);
-            if self.secret_names.contains(reference.name) && whole.is_none() && !counted {
+            let told = self.tells(&text[reference.open..reference.close], reference.name);
+            if self.secret_names.contains(reference.name) && whole.is_none() && !told {
                 self.taint(reference.name, &out, &rendered, &text[reference.close..]);
             }
             out.push_str(&rendered);
