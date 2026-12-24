@@ -7,4 +7,5 @@ release webprobe version="0.8.0" channel=stable {
         """
     includes attached-password-value-refused block-timeout-bounds-its-steps \
             click-only-what-a-person-could console-assert-trips-the-guard
+    sealed at="c76409542d48d12b84da0bf8c42996ce078ad1aa"
 }
