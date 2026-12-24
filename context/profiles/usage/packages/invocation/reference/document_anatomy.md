@@ -177,7 +177,8 @@ lease wherever they stand, as are the files `upload`, `body-file` and
 
 A `context` owns the cookie jar, storage and context options. Several
 pages in one context share the jar, and `http` requests use it too. A
-bare `page` gets an implicit context, so a page written beside a
+bare `page` gets an implicit context of its own — two bare pages share no
+cookie and no storage — so a page written beside a
 `context` never sees that context's options, init scripts or cookies:
 put the page inside it. A `context` that opens no `page` or `http` is
 refused at vet (`context-opens-nothing`, exit 2); a session segment is
@@ -495,16 +496,16 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 `goto` returns when the page's `load` event fires and fails on an error
 status (HTTP 4xx/5xx) under both classes and every engine — `navigation-failed`, exit 3 —
 so no later read ever answers an error page's content. `reload`, `back`
-and `forward` judge the document they land on the same way. A step that
+and `forward` judge the document they land on the same way. The rule holds
+for an error page with a body of its own, such as a site's styled 404 or a
+proxy's block page, as much as for an empty answer: the status of the
+document the navigation landed on is read after the load, and an http(s)
+document whose status cannot be observed fails the same way. A step that
 acts — a `click`, a `press`, a sent form — fails `navigation-failed` too
 where the page it opens cannot be loaded at all (no server, no such name,
 an error status with no body on full), unless the run's own route or guard
-refused the address. A page that does load is not judged by its status:
-check what it shows. The status rule holds for
-an error page with a body of its own, such as a site's styled 404 or a
-proxy's block page, as much as for an empty answer: the status of the
-document the navigation landed on is read after the load, and an
-http(s) document whose status cannot be observed fails the same way.
+refused the address. A page such a step opens that does load is not judged
+by its status, a 404 among them: check what it shows.
 
 `wait-network-idle quiet-ms=<ms>` holds once no request has been in
 flight for the quiet window, however short; a page that asks again
