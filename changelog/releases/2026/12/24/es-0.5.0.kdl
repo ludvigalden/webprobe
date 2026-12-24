@@ -5,4 +5,5 @@ release es version="0.5.0" channel=stable {
         can fail where they passed on 0.7.
         """
     includes es-accepts-the-08-binary
+    sealed at="4f99f5c77036ca7cb06738704104b5bed1788ab4"
 }
