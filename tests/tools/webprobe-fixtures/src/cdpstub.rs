@@ -159,7 +159,7 @@ fn light_serve(
         match word.as_str() {
             // The 1.0.7 serve flags a verified launch passes.
             "serve" | "--cdp-allow-timezone-override" => {}
-            "--host" | "--http-timeout" => {
+            "--host" | "--http-timeout" | "--load-resources" => {
                 let _ = words.next();
             }
             "--port" => {
