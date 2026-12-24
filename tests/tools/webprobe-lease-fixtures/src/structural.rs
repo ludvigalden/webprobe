@@ -64,6 +64,10 @@ const TOOL_LAUNCH_CALLERS: &[&str] = &[
     "tools/webprobe/src/browsers/realize.rs",
     "tools/webprobe/src/browsers/served.rs",
 ];
+/// The third start, a tool run to its end within a bound, and the one
+/// file that may call it: the `op` read of the solving step's key.
+const BOUNDED_LAUNCH: &str = "launch_bounded";
+const BOUNDED_CALLER: &str = "tools/webprobe/src/solver.rs";
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image, each matched
@@ -1292,7 +1296,7 @@ fn grant_seam(
                         src.name,
                         src.line(at)
                     ));
-                } else if let Some(name) = use_binds_as(&src.code, at) {
+                } else if let Some(name) = use_binds_as(&src.code, at, TOOL_LAUNCH) {
                     problems.push(format!(
                         "{}:{}: {TOOL_LAUNCH} is exported under another name, {name}, \
                          inside the lease crate",
@@ -1334,10 +1338,76 @@ fn grant_seam(
             ));
         }
     }
+    // The bounded tool run: at most one, public, naming no `Grant`, and
+    // named outside the lease crate by its one caller alone.
+    let mut bounded = Vec::new();
+    for src in lease {
+        for f in functions(src)
+            .into_iter()
+            .filter(|f| f.name == BOUNDED_LAUNCH)
+        {
+            let whole = whole_fn(src, &f);
+            if !is_public(src, &f) || !words(&src.code, GRANT, whole.0, whole.1).is_empty() {
+                problems.push(format!(
+                    "{}:{}: {BOUNDED_LAUNCH} is not a public function that names no {GRANT}",
+                    src.name,
+                    src.line(whole.0)
+                ));
+            }
+            bounded.push((src.name.clone(), whole));
+        }
+    }
+    if bounded.len() > 1 {
+        problems.push(format!(
+            "expected at most one {BOUNDED_LAUNCH}, found {}",
+            bounded.len()
+        ));
+    }
+    // Its name is held as the tool launch's is: re-exported by the lease
+    // crate alone and under no other name, never imported or called
+    // anywhere else, the lease crate included, and called once by its one
+    // caller, for the program that reads the key.
+    for file in scanned {
+        let src = file.source;
+        let in_lease = lease.iter().any(|l| l.name == src.name);
+        let mut calls = 0usize;
+        for at in words(&src.code, BOUNDED_LAUNCH, 0, src.code.len()) {
+            if is_definition(&src.code, at) {
+                continue;
+            }
+            let why = if in_use(&src.code, at) {
+                match (in_lease, use_binds_as(&src.code, at, BOUNDED_LAUNCH)) {
+                    (true, None) => continue,
+                    (true, Some(name)) => format!("is exported under another name, {name}"),
+                    (false, _) => "is imported outside the lease crate".to_string(),
+                }
+            } else if src.name != BOUNDED_CALLER {
+                format!("is named outside its one caller, {BOUNDED_CALLER}")
+            } else {
+                calls += 1;
+                let args = call_arguments(&src.code, at + BOUNDED_LAUNCH.len());
+                match args.as_deref().and_then(<[_]>::first) {
+                    Some(program) if program.contains("OP_PROGRAM") => continue,
+                    _ => "is not called for OP_PROGRAM".to_string(),
+                }
+            };
+            problems.push(format!(
+                "{}:{}: {BOUNDED_LAUNCH} {why}",
+                src.name,
+                src.line(at)
+            ));
+        }
+        if src.name == BOUNDED_CALLER && calls != 1 {
+            problems.push(format!(
+                "expected exactly one {BOUNDED_LAUNCH} call in {BOUNDED_CALLER}, found {calls}"
+            ));
+        }
+    }
     let in_launch = |src: &Source, at: usize| {
         launches
             .iter()
             .chain(&tool_launches)
+            .chain(&bounded)
             .any(|(name, span)| *name == src.name && inside(*span, at))
     };
     // Every way to start a process sits inside the launch or the tool
@@ -1393,7 +1463,7 @@ fn grant_seam(
                 counted += 1;
             } else {
                 problems.push(format!(
-                    "{}:{}: {word} outside {LAUNCH} and {TOOL_LAUNCH}",
+                    "{}:{}: {word} outside {LAUNCH}, {TOOL_LAUNCH} and {BOUNDED_LAUNCH}",
                     src.name,
                     src.line(at)
                 ));
@@ -1414,13 +1484,14 @@ fn grant_seam(
     if problems.is_empty() {
         Ok(format!(
             "one {GRANT} (private, no {}), one crate-private {ctor} called beside the one {REQUEST}, \
-             one {LAUNCH}(&{GRANT}) and {} {TOOL_LAUNCH} naming no {GRANT}, each pinned caller calling it once ({}); \
+             one {LAUNCH}(&{GRANT}) and {} {TOOL_LAUNCH} naming no {GRANT}, each pinned caller calling it once ({}), {} {BOUNDED_LAUNCH} called by {BOUNDED_CALLER} alone; \
              holding all {sited} launch primitive(s) in {linked_files} file(s) of {} crate(s) the binary links; \
              {} crate(s) of the workspace scanned in {} file(s), {unlinked_starts} start(s) counted \
              in {unlinked_files} file(s) of {} crate(s) it does not link; {threads} thread spawn(s) elsewhere",
             FORBIDDEN_TRAITS.join("/"),
             tool_launches.len(),
             pinned.len(),
+            bounded.len(),
             linked_crates.len(),
             crates.len(),
             scanned.len(),
@@ -1470,12 +1541,11 @@ fn after_visibility(text: &str) -> &str {
 
 /// The other name a `use` item at `at` binds `TOOL_LAUNCH` to, where
 /// it renames it.
-fn use_binds_as(code: &str, at: usize) -> Option<String> {
-    let rest = at + TOOL_LAUNCH.len();
+fn use_binds_as(code: &str, at: usize, launch: &str) -> Option<String> {
+    let rest = at + launch.len();
     let keyword = rest + code[rest..].len() - code[rest..].trim_start().len();
     let name = ident_at(code, keyword + 2);
-    (ident_at(code, rest) == "as" && !name.is_empty() && name != TOOL_LAUNCH)
-        .then(|| name.to_string())
+    (ident_at(code, rest) == "as" && !name.is_empty() && name != launch).then(|| name.to_string())
 }
 
 /// The arguments of the call whose callee ends at `from`, each at

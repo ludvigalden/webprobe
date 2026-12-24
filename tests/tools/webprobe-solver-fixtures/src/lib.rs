@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use clap::Parser;
-use webprobe_solver::{Client, Kind, Solver, SolverLaunch, Stop};
+use webprobe_solver::{Client, Kind, Later, Solver, SolverLaunch, Stop};
 
 use site::{FakePage, Fault};
 
@@ -75,6 +75,8 @@ pub fn run() -> ExitCode {
         ("failed-solve-is-never-retried", failed_solve),
         ("vendor-failed-task-is-named", vendor_failed),
         ("key-never-reaches-a-log-line-or-error", key_redacted),
+        ("key-read-late-once-and-only-to-solve", key_read_late),
+        ("key-that-cannot-be-read-sends-nothing", key_unread),
         ("page-kind-needs-a-proxy", no_proxy),
         ("h-widget-has-no-task", h_widget_has_no_task),
         ("widget-solved-once-without-reload", widget_once),
@@ -141,6 +143,69 @@ fn solver(stub: &stub::Stub, keyed: bool, max_solves: usize, proxy: Option<&str>
     launch.client = keyed.then(|| Client::at(stub.base(), STUB_KEY));
     launch.proxy = proxy.map(str::to_owned);
     Solver::new(launch)
+}
+
+/// A solver whose key is read late from the stub, and how often it was.
+fn late(stub: &stub::Stub, found: bool, max_solves: usize) -> (Solver, Arc<Mutex<usize>>) {
+    let reads = Arc::new(Mutex::new(0));
+    let (counted, base) = (Arc::clone(&reads), stub.base().to_owned());
+    let later = Later::new(move |_| {
+        *counted.lock().expect("the count") += 1;
+        match found {
+            true => Ok(Client::at(&base, STUB_KEY)),
+            false => Err("the key could not be read from op://a/b/c".to_owned()),
+        }
+    });
+    let mut launch = SolverLaunch::later(later, max_solves);
+    launch.proxy = Some("http:proxy.example:8080".to_owned());
+    (Solver::new(launch), reads)
+}
+
+fn key_read_late(_: &std::path::Path) -> Problems {
+    let stub = clearing();
+    let mut problems = Vec::new();
+    for (probes, max_solves, want) in [
+        (vec![site::clear()], 5, 0),
+        (vec![site::challenge(GUARDED), site::clear()], 0, 0),
+        (vec![site::challenge(GUARDED), site::clear()], 5, 1),
+    ] {
+        let (mut solver, reads) = late(&stub, true, max_solves);
+        let mut page = FakePage {
+            probes,
+            ..FakePage::default()
+        };
+        let _ = solver.pass(&mut page, Duration::from_secs(30));
+        let read = *reads.lock().expect("the count");
+        require(&mut problems, read == want, "the key is read only to solve");
+    }
+    problems
+}
+
+fn key_unread(_: &std::path::Path) -> Problems {
+    let stub = clearing();
+    let mut problems = Vec::new();
+    let (mut solver, reads) = late(&stub, false, 5);
+    for _ in 0..2 {
+        let mut page = FakePage {
+            probes: vec![site::challenge(GUARDED), site::clear()],
+            ..FakePage::default()
+        };
+        match stopped(solver.pass(&mut page, Duration::from_secs(30))) {
+            Ok(stop) => require(
+                &mut problems,
+                matches!(stop, Stop::KeyUnread { .. }) && stop.to_string().contains("op://a/b/c"),
+                "the stop names the item that was not read",
+            ),
+            Err(why) => problems.push(why),
+        }
+    }
+    require(&mut problems, stub.requests().is_empty(), "nothing is sent");
+    require(
+        &mut problems,
+        *reads.lock().expect("the count") == 1 && solver.spent() == 0,
+        "one read, and no solve counted",
+    );
+    problems
 }
 
 /// A stub answering `createTask` with `create` and `getTaskResult`

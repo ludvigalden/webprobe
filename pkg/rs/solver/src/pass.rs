@@ -2,6 +2,7 @@
 //! it lands on. The decisions are here, behind the [`Site`] trait's
 //! browser operations; the driver supplies the page.
 
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::TARGET_ATTEMPTS;
@@ -20,6 +21,58 @@ pub struct SolverLaunch {
     pub max_solves: usize,
     pub client: Option<Client>,
     pub proxy: Option<String>,
+    /// Where the client comes from when the key is not read yet.
+    pub later: Option<Later>,
+}
+
+type Read = Box<dyn Fn(Duration) -> Result<Client, String> + Send + Sync>;
+
+/// The most a read of the key may take.
+pub const KEY_WAIT: Duration = Duration::from_secs(20);
+
+/// The least a solve is started with once reading the key has used up
+/// some of the step: under it the solve could not be collected.
+const SOLVE_FLOOR: Duration = Duration::from_secs(5);
+
+/// A key that is read only when a solve is about to be started, once:
+/// every browser of the process shares what the one read answered.
+#[derive(Clone)]
+pub struct Later(Arc<(Read, Held, Mutex<()>)>);
+
+/// What the one read answered.
+type Held = OnceLock<Result<Client, String>>;
+
+impl Later {
+    /// `read` answers the client within the time it is given, or why
+    /// there is none. Its words are shown, so they hold no part of a key.
+    pub fn new(read: impl Fn(Duration) -> Result<Client, String> + Send + Sync + 'static) -> Self {
+        Self(Arc::new((Box::new(read), OnceLock::new(), Mutex::new(()))))
+    }
+
+    /// A read that used up less than [`KEY_WAIT`] may have failed for the
+    /// step's lack of time, so that one is not held against the next.
+    fn client(&self, left: Duration) -> Result<Client, String> {
+        // One read at a time, whichever browser asks.
+        let _one = self.0.2.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = self.0.1.get() {
+            return held.clone();
+        }
+        if left.is_zero() {
+            return Err("no time was left to read the key".to_owned());
+        }
+        let (given, began) = (left.min(KEY_WAIT), Instant::now());
+        let answer = (self.0.0)(given);
+        if answer.is_ok() || given == KEY_WAIT || began.elapsed() < given {
+            return self.0.1.get_or_init(|| answer).clone();
+        }
+        answer
+    }
+}
+
+impl std::fmt::Debug for Later {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Later")
+    }
 }
 
 impl SolverLaunch {
@@ -31,6 +84,16 @@ impl SolverLaunch {
             max_solves,
             client: key.map(Client::production),
             proxy: None,
+            later: None,
+        }
+    }
+
+    /// A launch whose key is read at the first challenge to solve.
+    pub fn later(later: Later, max_solves: usize) -> Self {
+        Self {
+            keyed: true,
+            later: Some(later),
+            ..Self::new(None, max_solves)
         }
     }
 }
@@ -93,7 +156,7 @@ pub trait Site {
 
 impl Solver {
     pub fn new(launch: SolverLaunch) -> Self {
-        let keyed = launch.keyed && launch.client.is_some();
+        let keyed = launch.keyed && (launch.client.is_some() || launch.later.is_some());
         Self {
             ledger: Ledger::new(keyed, launch.max_solves),
             client: launch.client.clone(),
@@ -223,6 +286,34 @@ impl Solver {
                     );
                 }
             };
+            // Read here, once all else is in order, and not at all where
+            // no solve may be started.
+            if self.client.is_none()
+                && self.ledger.max_solves() > 0
+                && let Some(later) = &self.launch.later
+            {
+                let left = || budget.saturating_sub(started.elapsed());
+                let read = later
+                    .client(left())
+                    .and_then(|client| match left() < SOLVE_FLOOR {
+                        true => Err("reading the key left no time to solve".to_owned()),
+                        false => Ok(client),
+                    });
+                match read {
+                    Ok(client) => self.client = Some(client),
+                    Err(why) => {
+                        return self.stop(
+                            Stop::KeyUnread {
+                                host: host.clone(),
+                                kind,
+                                noun: kind.noun(),
+                                why,
+                            },
+                            blocking,
+                        );
+                    }
+                }
+            }
             let Some(attempt) = self.admit(&host, kind)? else {
                 return Ok(());
             };

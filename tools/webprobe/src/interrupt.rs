@@ -359,6 +359,7 @@ fn interrupt(shared: &Shared, signal: Signal) {
     if undecided {
         print(&mut run, walked, &verdict);
     }
+    webprobe_lease::end_bounded();
     // SAFETY: the run tree is synced and nothing reads this process's
     // memory afterwards; skipping exit handlers keeps a caller's full
     // pipe from holding the exit back.

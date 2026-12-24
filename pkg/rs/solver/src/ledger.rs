@@ -92,6 +92,15 @@ pub enum Stop {
         kind: Kind,
         noun: &'static str,
     },
+    /// The key was to be read for this solve and could not be, so
+    /// nothing was sent.
+    #[error("{noun} is on {host} and it was not solved: {why}, so no solve was sent")]
+    KeyUnread {
+        host: String,
+        kind: Kind,
+        noun: &'static str,
+        why: String,
+    },
     /// The per-process ceiling is reached.
     #[error(
         "{noun} is on {host} and it was not solved: this run already started {attempts} \
@@ -173,6 +182,7 @@ impl Stop {
     pub fn kind(&self) -> Kind {
         match self {
             Stop::NoKey { kind, .. }
+            | Stop::KeyUnread { kind, .. }
             | Stop::Ceiling { kind, .. }
             | Stop::Repeat { kind, .. }
             | Stop::TargetLimit { kind, .. }
@@ -185,6 +195,7 @@ impl Stop {
     pub fn host(&self) -> &str {
         match self {
             Stop::NoKey { host, .. }
+            | Stop::KeyUnread { host, .. }
             | Stop::Ceiling { host, .. }
             | Stop::Repeat { host, .. }
             | Stop::TargetLimit { host, .. }
