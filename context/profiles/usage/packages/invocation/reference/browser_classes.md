@@ -128,7 +128,10 @@ check on light would pass or fail on made-up numbers. So:
 - a dialog holds its page still until someone answers it, so light and
   chromium answer each at once: an `alert` and the question before leaving
   a page are accepted, a `confirm` and a `prompt` cancelled. A page that
-  must hear yes gets it from an `init-script` that replaces `confirm`;
+  must hear yes gets it from an `init-script` that replaces `confirm`
+  (full only), or after the `goto` from
+  `eval "window.confirm = () => true; 1" reason="answer yes"` (the `1`
+  because a function is no value to answer with);
 - webprobe's own reads and actions run beside the page's JavaScript, on
   light and chromium: they share its document and none of its globals, so
   a page that replaces `JSON.stringify`, `getComputedStyle` or
