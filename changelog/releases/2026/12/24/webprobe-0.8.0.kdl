@@ -1,0 +1,11 @@
+release webprobe version="0.8.0" channel=stable {
+    summary "Click only what a person could click"
+    paragraph """
+        Probes that passed before can now fail: a click waits, then fails, on what a \
+        person could not click; a failed console.assert is a console error; attached \
+        password values are not read; a block's timeout holds clicks.
+        """
+    includes attached-password-value-refused block-timeout-bounds-its-steps \
+            click-only-what-a-person-could console-assert-trips-the-guard
+    sealed at="c76409542d48d12b84da0bf8c42996ce078ad1aa"
+}

@@ -1,0 +1,49 @@
+{
+  "artifacts": [
+    "es-core-source"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "c76409542d48d12b84da0bf8c42996ce078ad1aa"
+      ],
+      "id": "es-accepts-the-08-binary",
+      "via": [
+        "pkg/es/core"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "pkg-es-core",
+  "evidence": "blake3:35b71e13d87cf31f744fc651c09ddb9ad245e4fe2b96a28ed9dec10ac724cd57",
+  "heads": [
+    "c76409542d48d12b84da0bf8c42996ce078ad1aa"
+  ],
+  "id": "@ludvigalden/webprobe-core",
+  "identity": "blake3:35a4e00e904d610e41b22d2265cd740e6fdf5fc30cc8b06c161c30e4f7dcbf68",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "es",
+  "notes": null,
+  "path": "pkg/es/core",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "c76409542d48d12b84da0bf8c42996ce078ad1aa",
+  "release": "changelog/releases/2026/12/24/es-0.5.0.kdl",
+  "schema": 2,
+  "version": "0.5.0"
+}
