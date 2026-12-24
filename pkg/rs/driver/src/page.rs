@@ -1186,6 +1186,8 @@ pub struct CdpPage {
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// Where downloads arrive, from the first watch on.
     pub(crate) arrivals: Option<crate::context::Arrivals>,
+    /// The frame that began the file the last `download` took.
+    pub(crate) download_frame: Option<String>,
     /// The run-wide popup log, where the backend announces popups.
     pub(crate) popup_log: Option<crate::popup::PopupLog>,
     /// The `popup` block armed on the current page, if any.
@@ -1355,6 +1357,7 @@ impl CdpPage {
             unheard_tabs: 0,
             download: None,
             arrivals: None,
+            download_frame: None,
             popup_log: None,
             popup: None,
             frames: Vec::new(),
@@ -4718,7 +4721,7 @@ impl BrowserDriver for CdpPage {
         };
         let body = format!(
             "{NO_SELECT}let kept;for(const o of e.options){{if({matcher}){{\
-             if(off(o)){{kept=off(o);continue;}}o.selected=true;\
+             if(off(o)){{kept=off(o);continue;}}e.selectedIndex=o.index;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
              return JSON.stringify({{v:o.value}});}}}}\

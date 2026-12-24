@@ -1052,7 +1052,7 @@ impl BrowserDriver for EnginePage {
         };
         let body = format!(
             "{}let kept;for(const o of e.options){{if({matcher}){{\
-             if(off(o)){{kept=off(o);continue;}}o.selected=true;\
+             if(off(o)){{kept=off(o);continue;}}e.selectedIndex=o.index;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
              return JSON.stringify({{v:o.value}});}}}}\

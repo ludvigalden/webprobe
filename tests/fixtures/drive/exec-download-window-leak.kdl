@@ -1,0 +1,15 @@
+// A window that did not bring the file is still a stray, closed or not.
+probe "download-window-leak" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    guard external=block
+    page {
+        goto "download-window-leak.html"
+        download as=f {
+            click "css=#ask"
+        }
+        wait-at-least 300 reason="the window is gone"
+        expect "1" eq 1
+    }
+}

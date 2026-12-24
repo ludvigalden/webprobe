@@ -44,6 +44,9 @@ probe "act-unreachable" {
         select "css=#twin" "M" by=label
         value "css=#twin" as=twin
         expect "${twin}" eq "2"
+        select "css=#many" "b"
+        text "css=#chosen" as=chosen
+        expect "${chosen}" eq "b"
         click "css=#openit"
         fill "css=#inmodal" "b"
         value "css=#inmodal" as=inmodal

@@ -428,7 +428,9 @@ steps there; the opener is the current page again after it. A trigger
 that opens no popup within the block's bound, or one whose page has not
 loaded by then, fails `step-timeout` (exit 3); one whose page could not be
 loaded at all fails `navigation-failed`. A click whose window only saves a file opens no
-page to bind: wrap it in a `download` instead. A window the opener writes
+page to bind: wrap it in a `download` instead. Such a window, once it
+has closed, is judged under `external=block` by the file's address, not
+by the redirects on the way. A window the opener writes
 into, with no address of its own, is bound once what was written has
 stood still for a second. The popup closes at the block's end whatever
 the outcome, so nothing leaks into the steps after it. The nested `page` carries the
