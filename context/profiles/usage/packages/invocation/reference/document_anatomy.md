@@ -608,7 +608,9 @@ requests whose whole URL the glob matches: `**/api/save`, or
 `https://shop.example/api/save`; a pattern no address can match (`/api/save`,
 `*/api/save`) is refused `pattern-invalid`, here and in `response`,
 `navigation` and `expect-no-request`, and one without a `*` at its end
-leaves out a request with a query. `fulfill` answers with
+leaves out a request with a query. A `*` stops at `/`, in the query
+too: `**/collect**` matches `/collect?dl=https://…`, which `**/collect*`
+does not. `fulfill` answers with
 `status=` (200 when absent), `content-type=` and a body from
 `body-file=` (read before the lease) or `body=` (inline, a template),
 at most one of the two; `method=` limits the rule to one method. To a
@@ -717,6 +719,10 @@ own, as a `fetch` before it moves on, wait for what the next page shows
 class the page left behind can still be read until the next one answers:
 after a click that says `the page it opens has not come`, wait for the
 next page before a read.
+
+A click that opens a page inside a frame (in the block, or by a
+`target` naming the frame) is not waited for: `wait-text` or `wait` for
+what the new one shows before you read it.
 
 A page that closes itself before a step, or goes on to another while the
 step works on it, ends the step as `page-gone` (exit 3); an `eval` that

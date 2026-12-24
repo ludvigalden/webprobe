@@ -3394,6 +3394,19 @@ impl BrowserDriver for CdpPage {
         self.arriving = false;
         let gone = self.goto_impl(url, until, timeout);
         self.stop_cancelled(&gone);
+        // Where full keeps the page it had, light may stand on an empty
+        // one, or show the file: a later read must not take it for the
+        // site's.
+        if self.light()
+            && let Err(PageError::NavigationFailed(why)) = &gone
+        {
+            let file = why.contains("the answer is a file");
+            let at = self.page_url().unwrap_or_default();
+            self.emptied = self
+                .session
+                .as_ref()
+                .map(|page| (page.target_id.clone(), at, file));
+        }
         gone
     }
 
@@ -4349,6 +4362,12 @@ impl BrowserDriver for CdpPage {
     }
 
     fn await_arrival(&mut self, timeout: Duration) -> Result<(), PageError> {
+        // A frame's own link is not waited for, but half of the document
+        // it brings must not answer either.
+        if !self.frames.is_empty() {
+            let parsed = format!("String(({}).readyState!=='loading')", self.doc_expr());
+            self.until_told(&parsed, timeout, "the arrival of the frame's document")?;
+        }
         if !self.arriving {
             return Ok(());
         }

@@ -1,0 +1,10 @@
+probe "told-goto-empty" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        goto "/empty" optional=#true
+        count "css=.error" as=n
+        expect "${n}" eq 1
+    }
+}

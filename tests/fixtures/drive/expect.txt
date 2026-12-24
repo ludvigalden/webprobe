@@ -1661,3 +1661,5 @@ exec-told-attached-light  mode=exec doc=told-attached page=told25.html class=lig
 exec-told-vendor-type-light mode=exec doc=told-vendor-type page=told25.html class=light hops=1 exit=3 codes=navigation-failed stdout=shows%20nothing
 exec-told-cell-name-full  mode=exec doc=told-cell-name page=told26.html class=full hops=1 exit=0
 exec-told-cell-name-light mode=exec doc=told-cell-name page=told26.html class=light hops=1 exit=0
+exec-told-goto-empty-full  mode=exec doc=told-goto-empty page=told23.html class=full hops=1 exit=0 codes=navigation-failed
+exec-told-goto-empty-light mode=exec doc=told-goto-empty page=told23.html class=light hops=1 exit=3 codes=navigation-failed

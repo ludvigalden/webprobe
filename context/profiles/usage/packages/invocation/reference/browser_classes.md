@@ -105,6 +105,10 @@ check on light would pass or fail on made-up numbers. So:
 - light moves no focus when a dialog opens or for `autofocus`, so
   `expect-focused`, `text "focused"` and `press "Tab"` after either can
   answer wrongly: check focus order on full;
+- light rejects `import()` called from an inline handler attribute, and
+  a click on a `download` link outside a `download` block asks for
+  nothing there, so `expect-no-request` cannot hear it: check either on
+  full;
 - light's stylesheets are the linked ones alone: it requests no
   `@import`, ignores `adoptedStyleSheets` and applies a sheet marked
   `disabled`, so what such a sheet alone hides or shows is judged wrongly:
