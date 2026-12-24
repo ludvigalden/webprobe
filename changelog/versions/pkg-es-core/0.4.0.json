@@ -1,0 +1,82 @@
+{
+  "artifacts": [
+    "es-core-source"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "06a6da06dadda2fecea2c6c11cc72bfc32ebbc44",
+        "45f8185c055fc8e7f18a848e08d318b6e38fefb7",
+        "4c8a1abf95e62865291c00808de9d935cdac4a4b",
+        "c3aa58e109dea6c079532c98a6ca4fbf82346651"
+      ],
+      "id": "external-guard-hears-windows",
+      "via": [
+        "pkg/es/core"
+      ]
+    },
+    {
+      "commits": [
+        "18c3f478e4de847397e98259d24566b283703700",
+        "514e7affa2569d37f742bcc7fb9d7fdf474a7cae",
+        "85a4db88fdcf007e9c834eec43fb1cdfa913f065"
+      ],
+      "id": "session-client-cancellation",
+      "via": [
+        "pkg/es/core"
+      ]
+    },
+    {
+      "commits": [
+        "29b57309ce941268e21cfb2381a17c62af913cc9"
+      ],
+      "id": "session-output-and-failed-step",
+      "via": [
+        "pkg/es/core"
+      ]
+    },
+    {
+      "commits": [
+        "66d99989dd9ec1ccecc45aa35160a37e22412fab",
+        "7c5853451bd20d0da9c9c23202db16e6a6fc7da9"
+      ],
+      "id": "session-run-headers",
+      "via": [
+        "pkg/es/core"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "pkg-es-core",
+  "evidence": "blake3:99a0f9b1ecace7bec33c07c94dad63c9525b5894fb4e643468b1820a15adb891",
+  "heads": [
+    "06a6da06dadda2fecea2c6c11cc72bfc32ebbc44"
+  ],
+  "id": "@ludvigalden/webprobe-core",
+  "identity": "blake3:79d2e3089f5f7315b98042bc07f5d40a112319700b4521d66ec244a4cd925af1",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "es",
+  "notes": null,
+  "path": "pkg/es/core",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "06a6da06dadda2fecea2c6c11cc72bfc32ebbc44",
+  "release": "changelog/releases/2026/12/24/es-0.4.0.kdl",
+  "schema": 2,
+  "version": "0.4.0"
+}
