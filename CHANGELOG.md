@@ -2,6 +2,17 @@
 
 ## es
 
+### 0.5.0 (2026-12-24)
+
+Accept the webprobe 0.8 binary
+
+es 0.5.0 accepts the webprobe 0.8 binary only. Probes run through it on 0.8 can
+fail where they passed on 0.7.
+
+#### Breaking
+
+- Accept the webprobe 0.8 binary
+
 ### 0.4.0 (2026-12-24)
 
 Accept the 0.7 binary; cancel a command
@@ -36,11 +47,6 @@ refused, and webprobe-vitest now installs from a git tag with core as its peer.
 ### 0.3.0 (2026-12-09)
 
 Notes on vet refusals
-
-A vet refusal from webprobe-core now carries notes in refusal.notes: a near miss
-for a misspelt name, or the members of the enum it expected.
-
-#### Added
 
 - Carry a vet refusal's notes, such as a near miss, in refusal.notes
 
