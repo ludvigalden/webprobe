@@ -1,0 +1,30 @@
+change steps-that-came-to-nothing {
+    summary "Say why a step came to nothing, and fail one that did nothing"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/ext" "pkg/rs/lease" "pkg/rs/plan" \
+            "pkg/rs/provider" "pkg/rs/report" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-engine-spike" "tools/webprobe"
+    commit "d803bb31cb8f8415a57f0aea54aef14761daf071"
+    commit "4163baa3100d436fae89c7c77ae5aa70823a5633"
+    commit "3e1a244c9c9e7f0213c872891e3da482339308fd"
+    commit "57defee1cba9e72eaf452228bb31fcceacf7ac03"
+    commit "c5a9c1fa8482c8336487eef1853a472f11384be9"
+    commit "61fd1f165a4221844278686a72465711d9974f0e"
+    commit "3244d2da1dbee0b7ca343e39c5b3b05b063df794"
+    commit "4bd31940cefa2b097ad56af9dc7734189acd71b8"
+    commit "60c45d64b3915d4e4d709dff604ad4501a3c03c1"
+    commit "e88de9bf9330a70ea61045d7871e09f4015d23c7"
+    commit "f4f3cb9a911eaa1626a1957a564b851b24a56f85"
+    commit "5a68f4165239cb4fa4ad48907de813b4625a2d27"
+    commit "fc14de57baf3574fde32648143e1a51f5dc84881"
+    commit "be5838a9b9d89d5be1cc6442b147754bdb2625b5"
+    commit "ddd44ffe522f63405dd5786ce6009134c1284b9f"
+    detail """
+        Steps that reported `ok` can now fail: an empty `list` under `expect-fields` \
+        or `expect-ordered`, `press on=` or `focus` of what takes no focus, an upload \
+        to what is no file input, a bare 3xx from `http`, a `Tab` light cannot pass, \
+        and a popup that never loads. A stray page is closed at once, a frame stays \
+        entered, and a page that went is named `page-gone`.
+        """
+}

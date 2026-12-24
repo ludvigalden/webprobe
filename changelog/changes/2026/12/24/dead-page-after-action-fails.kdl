@@ -1,0 +1,22 @@
+change dead-page-after-action-fails {
+    summary "Fail an action or read on a page that cannot be loaded"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "tests/tools/webprobe-drive" \
+            "tools/webprobe"
+    commit "3f2d2446157e46a181c0fd5398c7a53a6d72b171"
+    commit "c8c77018e79c9d709267a9e6cd2b9e5e83a3b246"
+    commit "d42ae7a884405be0e1ba4dc08794f714d790ada2"
+    commit "b694bb33d76cc939571b82c8e863aef07b6c9818"
+    commit "ed2256260fa6f5431c9bf7a675598b66cbfa2e4f"
+    commit "5e115bc8a7cdb5405d73945671097774b4fe7aea"
+    commit "15c1416a0e6a68f8d4104d4fd306248d4236d4d7"
+    commit "6cd7a5fc847b830fa0e3238d56ba055fdff22a80"
+    detail """
+        Probes that passed before can now fail. A click, press or submit that leads to \
+        a page that does not load ends `navigation-failed` on both classes, as does a \
+        popup whose page cannot load. `back` onto a resubmitted form names \
+        `ERR_CACHE_MISS`, and no read, `url` or `expect` judges the browser's error \
+        page. A later page that answers an error status is named in the failure.
+        """
+}

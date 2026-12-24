@@ -1,0 +1,23 @@
+change empty-ledger-and-docs {
+    summary "Read an empty ledger root in `doctor`, and correct the docs"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/lease"
+    commit "99e50785cfc72b8e1b04af3bff6388149fe369ed"
+    commit "ae08a2d8c8fbf21bd83021ece9119686a970e0ad"
+    commit "72523abf31a3201d16aadcfa4ee596bfe9ab69d8"
+    commit "037544cc07863b5f7fe0b569dada1e6dbfb7fb9d"
+    commit "5b4a3980d6c1e16e1052b2f3f74b1eac317d16c0"
+    commit "b5f9d91d6fcf14e7e1fec429d6ff47c002ac4854"
+    commit "a29757d4e138f1a60dc1fbce9e21f9df9353ee2d"
+    commit "1c9f3882cd0294a6f9db5b57fcde60282fab19ec"
+    commit "ccfd8e8e76470eff63cad05be23d3065ca98c149"
+    commit "7db80671f7084a5f08ebd7a5fd96cac3b803559c"
+    commit "f0e143dd1e12bda4e0d04cd061b678d02e0048f7"
+    commit "0029de26dbc1f6ab045e3b5b79656549ee0ce657"
+    detail """
+        `doctor` no longer fails a host whose ledger root exists and holds nothing. \
+        The documentation says how light answers a `confirm` with yes, what a changing \
+        page does to a step, and what frames, secrets, tabs and boxes give.
+        """
+}

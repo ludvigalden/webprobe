@@ -1,0 +1,20 @@
+change new-refusals-at-vet {
+    summary """
+        Refuse at vet a locator, a name or a check that cannot mean what it says
+        """
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/webprobe-kdl" \
+            "tools/webprobe"
+    commit "ffcbb25e3bea6fc8c6808ebd331af62d0c14febc"
+    commit "49ef840d0f38dd7ebc53b7b9540361ca420c9e92"
+    commit "c9830288e236befee1078c38c05fc0afe4b7e591"
+    commit "e14a3874bcf1c42e97991da11f9239d2eb0fbc2c"
+    commit "1fd0e690d36e6e110c217f8a703047c55ffe6cb9"
+    detail """
+        A locator its place cannot resolve, a name written without its braces \
+        (`$name`, `{name}`, a bare bound name), a URL pattern with `#`, and `expect \
+        url` or `expect title` against a literal are refused. A `wait` may compare \
+        with an empty value.
+        """
+}

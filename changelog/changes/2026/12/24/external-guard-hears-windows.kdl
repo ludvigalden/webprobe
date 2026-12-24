@@ -1,0 +1,17 @@
+change external-guard-hears-windows {
+    summary "Judge each window's address under `guard external=block`"
+    category breaking
+    impact public
+    touches "context" "pkg/es/core" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" \
+            "pkg/rs/vet" "tools/webprobe"
+    commit "45f8185c055fc8e7f18a848e08d318b6e38fefb7"
+    commit "06a6da06dadda2fecea2c6c11cc72bfc32ebbc44"
+    commit "c3aa58e109dea6c079532c98a6ca4fbf82346651"
+    commit "4c8a1abf95e62865291c00808de9d935cdac4a4b"
+    detail """
+        Probes that passed before can now fail: a payment or sign-in window on another \
+        origin now fails `guard/external`, in a `popup` block or not, unless a `goto` \
+        of the run went there first. A window on `about:blank` or `data:` asks no \
+        server and passes.
+        """
+}
