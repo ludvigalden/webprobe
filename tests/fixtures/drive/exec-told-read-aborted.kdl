@@ -1,0 +1,12 @@
+probe "told-read-aborted" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        route "**/pause/**" abort
+        click "css=#empty"
+        wait-at-least 800 reason="the aborted page takes its place"
+        count "css=.error" as=n
+        expect "${n}" eq 0
+    }
+}
