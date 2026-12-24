@@ -1694,3 +1694,7 @@ exec-act-framed-full mode=exec doc=act-framed page=act-framed.html class=full ex
 exec-act-moving-full mode=exec doc=act-moving page=act-moving.html class=full exit=0
 exec-act-moving-firefox mode=exec doc=act-moving page=act-moving.html class=full exit=0 args=--engine,firefox
 exec-act-moving-webkit mode=exec doc=act-moving page=act-moving.html class=full exit=0 args=--engine,webkit
+exec-act-turns-full mode=exec doc=act-turns page=act-turns.html class=full exit=3 codes=action-no-effect stdout=is%20disabled
+exec-act-turns-firefox mode=exec doc=act-turns page=act-turns.html class=full exit=3 codes=action-no-effect stdout=is%20disabled args=--engine,firefox
+exec-act-turns-webkit mode=exec doc=act-turns page=act-turns.html class=full exit=3 codes=action-no-effect stdout=is%20disabled args=--engine,webkit
+exec-act-map-light mode=exec doc=act-map page=act-map.html exit=0

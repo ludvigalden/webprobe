@@ -588,7 +588,7 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
         let doc = document("", &page(&site, &format!("{filled} {read}")));
         let command = tool.command("run", &["--attach", &endpoint, "--format", "text"])?;
         let (exit, said) = tool.end(command, &doc)?;
-        if exit == Some(0) || !said.contains("is a password field") || said.contains("hunter2") {
+        if exit == Some(0) || !said.contains("password field") || said.contains("hunter2") {
             return Err(format!("{read}: exit {exit:?}: {said}"));
         }
     }

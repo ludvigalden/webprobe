@@ -2075,19 +2075,14 @@ impl CdpPage {
                 .is_some_and(|cells| cells.iter().any(|cell| named(cell).is_some()))
         };
         if rows.iter().any(custom) {
+            if self.driver.owned().is_some() {
+                return Err(custom_refused("a `value` field of the list"));
+            }
             let values = self.kept_values()?;
             for cell in rows.iter_mut().filter_map(Json::as_array_mut).flatten() {
                 if let Some(at) = named(cell) {
                     *cell = values.get(at as usize).cloned().unwrap_or(Json::Null);
                 }
-            }
-            if rows
-                .iter()
-                .filter_map(Json::as_array)
-                .flatten()
-                .any(password)
-            {
-                return Err(password_refused("a `value` field of the list"));
             }
         }
         Ok(rows.iter().map(list_row_of).collect())
@@ -2098,7 +2093,6 @@ impl CdpPage {
     fn kept_values(&mut self) -> Result<Vec<Json>, PageError> {
         const GROUP: &str = "webprobe-list";
         let page = self.session()?.clone();
-        let attached = self.driver.owned().is_some();
         let read = || -> Result<Vec<Json>, PageError> {
             let kept = page.evaluate_in_world(
                 json!({
@@ -2146,19 +2140,11 @@ impl CdpPage {
             let Some(first) = elements.first() else {
                 return Ok(Vec::new());
             };
-            let read = if attached {
-                "function(...all){const s='input[type=password]';return JSON.stringify(all.map(e=>\
-                 e.type==='password'||e.getAttribute('type')==='password'||e.querySelector(s)||\
-                 e.shadowRoot&&e.shadowRoot.querySelector(s)?{p:1}:\
-                 e.value===undefined?null:String(e.value)));}"
-            } else {
-                "function(...all){return JSON.stringify(all.map(e=>\
-                 e.value===undefined?null:String(e.value)));}"
-            };
             let out = page.call(
                 "Runtime.callFunctionOn",
                 json!({
-                    "functionDeclaration": read,
+                    "functionDeclaration": "function(...all){return JSON.stringify(all.map(e=>\
+                         e.value===undefined?null:String(e.value)));}",
                     "objectId": first["objectId"],
                     "arguments": elements,
                     "returnByValue": true,
@@ -2454,6 +2440,7 @@ impl CdpPage {
         let mut covered = 0;
         let mut last = None;
         loop {
+            let tried = covered;
             // A read that fails says nothing: the click finds what is wrong.
             let read = self.act_checked(target, CLICKED).unwrap_or_default();
             let why = match barred(target, &read) {
@@ -2493,7 +2480,9 @@ impl CdpPage {
                 },
             };
             // Each place has been tried before a cover is believed.
-            if Instant::now() >= until && (covered == 0 || covered > SCROLL_ROUNDS) {
+            // Only a look that found a cover goes past the bound, to try the
+            // places left: what turns into anything else ends here.
+            if Instant::now() >= until && (covered == tried || covered > SCROLL_ROUNDS) {
                 return Err(why);
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -2742,7 +2731,7 @@ pub(crate) const CLICKED: &str = "\
      let h=false;for(let p=e;p&&!h;p=up(p))\
      h=P(p,'ownerDocument').defaultView.getComputedStyle(p).display==='none';\
      const seen=n=>P(e,'ownerDocument').defaultView.getComputedStyle(n).visibility==='visible';\
-     h=h||!seen(e)&&![...M(e,'querySelectorAll','*')].slice(0,100).some(seen);\
+     if(P(e,'localName')==='area')h=false;else h=h||!seen(e)&&![...M(e,'querySelectorAll','*')].slice(0,100).some(seen);\
      const b=M(e,'closest','button,input'),o=b&&/^(submit|image)$/.test(b.type)&&b.form;\
      const i=o&&!M(o,'hasAttribute','novalidate')&&!M(b,'hasAttribute','formnovalidate')\
      &&M(o,'querySelector','input:invalid,select:invalid,textarea:invalid');\
@@ -2828,11 +2817,14 @@ pub(crate) const COVER: &str = concat!(
 /// have filled in from what its person saved.
 const PASSWORD: &str = "return JSON.stringify({p:e.type==='password'});";
 
-/// The same of a custom element, asked of its page: its `type`, or a
-/// password field inside it.
-const PASSWORD_CUSTOM: &str = "const s='input[type=password]';\
-     return JSON.stringify({p:e.type==='password'||e.getAttribute('type')==='password'\
-     ||!!e.querySelector(s)||!!(e.shadowRoot&&e.shadowRoot.querySelector(s))});";
+/// A custom element may hold a password field in a shadow root no script
+/// can see into, so in an attached browser none of their values is read.
+fn custom_refused(locator: &str) -> PageError {
+    PageError::AttachRefused(format!(
+        "{locator} is a custom element, which may hold a password field, and reading its value \
+         in the browser of a person could put their password in the run's records"
+    ))
+}
 
 fn password_refused(locator: &str) -> PageError {
     PageError::AttachRefused(format!(
@@ -3825,10 +3817,7 @@ impl BrowserDriver for CdpPage {
             // The page's own property is the value of a custom element.
             if read.get("c").is_some() {
                 if attached {
-                    let field = page.act_in_page(locator, PASSWORD_CUSTOM)?;
-                    if field.get("p").and_then(Json::as_bool) == Some(true) {
-                        return Err(password_refused(locator));
-                    }
+                    return Err(custom_refused(locator));
                 }
                 return page.act_in_page(locator, &script);
             }

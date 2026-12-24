@@ -1,0 +1,10 @@
+// Covered, then disabled for good: the step ends at its bound.
+probe "act-turns" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "act-turns.html"
+        expect "1" eq 1
+        click "css=#b" timeout-ms=1500
+    }
+}

@@ -853,6 +853,7 @@ impl BrowserDriver for EnginePage {
         let mut covered = 0;
         let mut last = None;
         let (x, y) = loop {
+            let tried = covered;
             let read = self
                 .act_checked(target, crate::page::CLICKED)
                 .unwrap_or_default();
@@ -884,7 +885,8 @@ impl BrowserDriver for EnginePage {
                     }
                 }
             };
-            if Instant::now() >= until && (covered == 0 || covered > crate::page::SCROLL_ROUNDS) {
+            if Instant::now() >= until && (covered == tried || covered > crate::page::SCROLL_ROUNDS)
+            {
                 return Err(why);
             }
             std::thread::sleep(Duration::from_millis(50));

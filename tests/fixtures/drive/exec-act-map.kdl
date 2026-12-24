@@ -1,0 +1,11 @@
+// An area of an image map is clicked: it has no box of its own.
+probe "act-map" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-map.html"
+        click "css=#ar"
+        title as=t
+        expect "${t}" eq "1"
+    }
+}
