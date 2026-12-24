@@ -57,6 +57,21 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.8.0 (2026-12-24)
+
+Click only what a person could click
+
+Probes that passed before can now fail: a click waits, then fails, on what a
+person could not click; a failed console.assert is a console error; attached
+password values are not read; a block's timeout holds clicks.
+
+#### Breaking
+
+- Refuse to read a password value in an attached browser
+- Hold the steps of a block to its timeout
+- Fail a click that a person could not make
+- Count a failed console.assert as a console error
+
 ### 0.7.0 (2026-12-24)
 
 Probes can now fail where they passed
@@ -194,21 +209,12 @@ WEBPROBE_BUDGET_CPU_PERCENT, so a 2-core runner fits a full browser.
 
 Text waits, history commit, luminance, captures
 
-Wait on an element's text; back and forward honour wait-until=commit; a
-Ctrl-click tab binds to popup and bare click modifiers are held; read a shot's
-relative luminance; capture a document navigation, mailto and tel included.
-
-#### Added
-
+- back and forward accept wait-until=commit
 - navigation captures the URL of a document request, mailto: included
 - pixels luminance reads the relative luminance of a shot or colour
-- wait-text waits for an element's text to satisfy a comparison
-
-#### Fixed
-
-- back and forward accept wait-until=commit
 - a popup block binds the tab a Ctrl-click opens; click modifiers apply
 - A source that leaves a process on its output has not answered
+- wait-text waits for an element's text to satisfy a comparison
 
 ### 0.4.0 (2026-12-13)
 

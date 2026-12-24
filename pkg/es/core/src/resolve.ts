@@ -17,7 +17,7 @@ export const BINARY_PATH_ENV = "WEBPROBE_BINARY_PATH";
  * so the range is one minor line. `xtask esrange` (a lint task) fails
  * when it no longer covers the workspace version in Cargo.toml.
  */
-export const SUPPORTED_BINARY_RANGE = "^0.7";
+export const SUPPORTED_BINARY_RANGE = "^0.8";
 
 /** Where a resolved binary came from. */
 export type BinarySource = "configured" | "env" | "path";

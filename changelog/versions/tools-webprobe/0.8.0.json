@@ -1,0 +1,87 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "14abfc2acb8e0f76adc8a8354f000350e18d72f1",
+        "6047cfbc20517b843a464e747ce98a83d8e3be35",
+        "c11cefb2058e7a6099c0c22d6f7ff6ffc2a7f187",
+        "e30e8cb80e77b2b8315fbb09df9d267b8f669a2f"
+      ],
+      "id": "attached-password-value-refused",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e30e8cb80e77b2b8315fbb09df9d267b8f669a2f"
+      ],
+      "id": "block-timeout-bounds-its-steps",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "14abfc2acb8e0f76adc8a8354f000350e18d72f1",
+        "33684dda38d1fafc023e4c41b4462ee38ba920be",
+        "494c062640438c13b6bf17c921469aaeaba0f330",
+        "6047cfbc20517b843a464e747ce98a83d8e3be35",
+        "9241b306d0e25d4234729360906e0e255d037f5f",
+        "c11cefb2058e7a6099c0c22d6f7ff6ffc2a7f187",
+        "e30e8cb80e77b2b8315fbb09df9d267b8f669a2f",
+        "ef674bebb1530a64da9c2ac150d98dcd4ea1449f",
+        "f38eb024f04b3c3825c6c9a23f7b930a139d2c71"
+      ],
+      "id": "click-only-what-a-person-could",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "e30e8cb80e77b2b8315fbb09df9d267b8f669a2f"
+      ],
+      "id": "console-assert-trips-the-guard",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:572181ee777a893b31882f5467abe1b77fbd9912de4a6b89d8adb0f7da3f9898",
+  "heads": [
+    "33684dda38d1fafc023e4c41b4462ee38ba920be"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:54b89c0814c6cca25853c9186e00d82d86daeb41f72d7b57e160820c2033dc6f",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "33684dda38d1fafc023e4c41b4462ee38ba920be",
+  "release": "changelog/releases/2026/12/24/webprobe-0.8.0.kdl",
+  "schema": 2,
+  "version": "0.8.0"
+}
