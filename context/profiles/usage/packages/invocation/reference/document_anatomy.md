@@ -230,8 +230,9 @@ reads, so a file that is missing or is no jar is refused at vet
 jar it saves itself: saving and loading are two runs. The file holds
 the values unredacted, because the document asked for them; mark the
 read `secret=#true` so they stay out of every record, and interpolate
-nothing from it (a derived value, such as its count, becomes a secret
-form too). Both paths stay under the root (`path-escapes-root`).
+nothing from it but its `.count`: any other derived value becomes a
+secret form too, however short, and is scrubbed wherever its bytes
+stand. Both paths stay under the root (`path-escapes-root`).
 
 Every context of a run shares one browser process, so the
 process-wide options — `persistent-profile`, `extension`,

@@ -335,12 +335,7 @@ impl Secrets {
         if !self.forms.iter().any(|form| form.name == name) {
             return false;
         }
-        // A count or a flag read off a secret is shorter than any secret:
-        // scrubbed, it would take every such byte of the output with it.
-        // Where a step shows it, its name stands in its place.
-        if derived.len() >= SECRET_FLOOR {
-            self.push_forms(name, derived);
-        }
+        self.push_forms(name, derived);
         true
     }
 

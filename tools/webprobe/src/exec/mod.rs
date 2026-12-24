@@ -5188,7 +5188,6 @@ impl Interp<'_, '_> {
         let timeout = self.step_bound(info);
         match self.driver.bind_popup(name, timeout) {
             Ok(url) => {
-                self.allow_origin(&url);
                 self.landed = Some(url.clone());
                 let mut detail = detail;
                 detail.observed = Some(format!("popup {name} at {url}"));
@@ -8096,7 +8095,12 @@ impl Interp<'_, '_> {
                 // never rendered as if it were absent.
                 Some(other) => return Err(format!("`|{other}` is no filter")),
             };
-            if self.secret_names.contains(reference.name) && whole.is_none() {
+            // How many a list holds is no secret's bytes, and a scrubbed
+            // "2" would take every 2 of the output with it.
+            let counted = matches!(self.lookup(reference.name), Some(Val::List(_)))
+                && text[reference.open..reference.close]
+                    == format!("${{{}.count}}", reference.name);
+            if self.secret_names.contains(reference.name) && whole.is_none() && !counted {
                 self.taint(reference.name, &out, &rendered, &text[reference.close..]);
             }
             out.push_str(&rendered);

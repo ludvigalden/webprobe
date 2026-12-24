@@ -84,7 +84,13 @@ pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
     // the idle accounting's subscription.
     let requests = page
         .transport()
-        .subscribe_all(&["Network.requestWillBeSent", "Network.webSocketCreated"]);
+        // A window's own address is asked for by its new page, whose
+        // requests are not heard: the opener says where it goes.
+        .subscribe_all(&[
+            "Network.requestWillBeSent",
+            "Network.webSocketCreated",
+            "Page.windowOpen",
+        ]);
     Watches {
         guards,
         console,
@@ -243,6 +249,12 @@ impl CdpPage {
                     continue;
                 }
                 urls.push(url.to_owned());
+            }
+        }
+        // Where a window went after its redirects, told once.
+        for url in std::mem::take(&mut self.window_urls) {
+            if !urls.contains(&url) {
+                urls.push(url);
             }
         }
         Ok(urls)

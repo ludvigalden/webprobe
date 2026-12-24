@@ -1664,3 +1664,9 @@ exec-told-cell-name-light mode=exec doc=told-cell-name page=told26.html class=li
 exec-told-goto-empty-full  mode=exec doc=told-goto-empty page=told23.html class=full hops=1 exit=0 codes=navigation-failed
 exec-told-goto-empty-light mode=exec doc=told-goto-empty page=told23.html class=light hops=1 exit=3 codes=navigation-failed
 exec-told-short-derived-light mode=exec doc=told-short-derived page=told27.html class=light hops=1 exit=0 stdout=2%20rows
+exec-told-tab-hidden-full  mode=exec doc=told-tab-hidden page=told28.html class=full hops=1 exit=0
+exec-told-tab-hidden-light mode=exec doc=told-tab-hidden page=told28.html class=light hops=1 exit=3 codes=action-no-effect
+exec-told-window-wrapped-full mode=exec doc=told-window-wrapped page=told29.html class=full hops=1 exit=1
+exec-told-window-stray-full mode=exec doc=told-window-stray page=told29.html class=full hops=1 exit=1
+exec-told-later-status-full mode=exec doc=told-later-status page=told30.html class=full hops=1 exit=3 codes=navigation-failed stdout=broken,%20where%20the%20page%20went%20on%20to
+exec-told-later-status-light mode=exec doc=told-later-status page=told30.html class=light hops=1 exit=3 codes=navigation-failed stdout=broken,%20where%20the%20page%20went%20on%20to

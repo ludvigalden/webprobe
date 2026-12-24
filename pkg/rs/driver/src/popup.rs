@@ -334,6 +334,7 @@ impl CdpPage {
         self.apply_text_zoom()?;
         self.apply_emulated()?;
         self.resume_opener_impl()?;
+        self.window_urls.push(url.clone());
         Ok(url)
     }
 
@@ -519,6 +520,7 @@ impl CdpPage {
                     (url, self.driver.close_target_id(&target).is_ok())
                 }
             };
+            self.window_urls.extend(url.clone());
             let at = url.map_or_else(String::new, |url| format!(" at {url}"));
             let end = if closed { "closed" } else { "already gone" };
             events.push(GuardEvent::Popup {

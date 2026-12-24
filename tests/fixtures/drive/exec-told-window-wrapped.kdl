@@ -1,0 +1,16 @@
+probe "told-window-wrapped" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/"
+        popup "q" {
+            click "css=#w"
+            page "q" {
+                url as=u
+            }
+        }
+        title as=t
+        expect "${t}" ne ""
+    }
+}

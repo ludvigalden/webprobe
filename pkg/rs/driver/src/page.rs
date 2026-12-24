@@ -1194,6 +1194,8 @@ pub struct CdpPage {
     emptied: Option<(String, String, bool)>,
     /// The last action's page had not come when its step ended.
     arriving: bool,
+    /// Where the windows the pages opened were seen standing.
+    pub(crate) window_urls: Vec<String>,
     /// The content type the page's last document was answered with.
     answered_type: Option<String>,
     /// A persistent-profile run shares the browser's own default
@@ -1332,6 +1334,7 @@ impl CdpPage {
             last_download: None,
             emptied: None,
             arriving: false,
+            window_urls: Vec::new(),
             answered_type: None,
             shared_profile: false,
             inspector_sheet: None,
@@ -1568,9 +1571,36 @@ impl CdpPage {
         // address asked for, never the one landed on: a navigation
         // that failed may leave a blank page too.
         if !(self.light() && url == "about:blank") {
-            self.fail_on_landed_status(&answers, true).map_err(led)?;
+            self.fail_on_landed_status(&answers, true)
+                .map_err(|error| self.of_later_page(error, loader, timeout))
+                .map_err(led)?;
         }
         self.apply_text_zoom()
+    }
+
+    /// A status the landed document answered may be that of a page the
+    /// one asked for went on to: the failure names where.
+    fn of_later_page(
+        &mut self,
+        error: PageError,
+        asked: Option<&str>,
+        timeout: Duration,
+    ) -> PageError {
+        let PageError::NavigationFailed(why) = error else {
+            return error;
+        };
+        let moved = self
+            .loader(timeout)
+            .ok()
+            .is_some_and(|now| asked.is_some_and(|asked| now != asked));
+        let at = moved
+            .then(|| self.read_json("JSON.stringify({u:location.href})").ok())
+            .flatten()
+            .and_then(|read| read.get("u").and_then(Json::as_str).map(str::to_owned));
+        PageError::NavigationFailed(match at {
+            Some(at) => format!("{why} at {at}, where the page went on to"),
+            None => why,
+        })
     }
 
     fn history_impl(
@@ -3035,6 +3065,30 @@ impl CdpPage {
         self.until_told(&come, timeout, &what)
     }
 
+    /// Whether light's `Tab` stopped on an element nobody can see, or
+    /// stayed where it was with one there to stop it: its walk passes
+    /// neither, where a browser's does.
+    fn tab_stuck(&mut self) -> Result<bool, PageError> {
+        let script = "(function(){const d=(DOC),e=d.activeElement;\
+             if(!e||e===d.body)return JSON.stringify({h:0});\
+             const hidden=x=>{const style=n=>n.ownerDocument.defaultView.getComputedStyle(n);\
+             if(/hidden|collapse/.test(style(x).visibility))return true;\
+             for(let n=x;n&&n.nodeType===1;n=n.parentElement){\
+             if(style(n).display==='none'||n.hidden===true\
+             ||(n.localName==='dialog'&&!n.hasAttribute('open')))return true;\
+             const p=n.parentElement;\
+             if(p&&p.localName==='details'&&!p.hasAttribute('open')\
+             &&n!==[...p.children].find(c=>c.localName==='summary'))return true;}\
+             return false;};\
+             const can='a[href],button,input,select,textarea,[tabindex]';\
+             const h=hidden(e)||e===window.__webprobeTab\
+             &&[...d.querySelectorAll(can)].some(x=>x!==e&&!x.disabled&&hidden(x));\
+             return JSON.stringify({h:h?1:0});})()"
+            .replace("DOC", &self.doc_expr());
+        let read = self.evaluate_json(&script)?;
+        Ok(read.get("h").and_then(Json::as_u64) == Some(1))
+    }
+
     /// Whether the current page has no element and no text to show.
     fn shows_nothing(&mut self) -> Result<bool, PageError> {
         let empty = "String(!document.body||!document.body.firstElementChild\
@@ -3966,6 +4020,13 @@ impl BrowserDriver for CdpPage {
                 "modifiers": bits,
             });
             set_key_fields(&mut down, &key);
+            let tabbed = self.light() && key.spelling == "Tab";
+            if tabbed {
+                self.evaluate_json(&format!(
+                    "JSON.stringify({{v:!!(window.__webprobeTab=({}).activeElement)}})",
+                    self.doc_expr()
+                ))?;
+            }
             // Control, Alt and Meta make a shortcut of a key: it types
             // nothing, as Shift alone still does.
             if let Some(text) = key.text.as_ref().filter(|_| bits & !SHIFT_BIT == 0) {
@@ -3979,6 +4040,13 @@ impl BrowserDriver for CdpPage {
             });
             set_key_fields(&mut up, &key);
             page.call("Input.dispatchKeyEvent", up).map_err(backend)?;
+            if tabbed && self.tab_stuck()? {
+                return Err(PageError::NoEffect(
+                    "light's Tab cannot pass an element nobody can see: check the keyboard order \
+                     on class full"
+                        .to_owned(),
+                ));
+            }
         }
         Ok(format!("pressed {}", keys.join(" ")))
     }

@@ -102,6 +102,9 @@ check on light would pass or fail on made-up numbers. So:
 - `back` onto the answer to a sent form asks its address again with GET
   on light, where full fails the step or shows the answer it kept: check
   such a journey on full;
+- light's `Tab` cannot pass a hidden element (the `press` fails
+  `action-no-effect`), gives a `<summary>` no focus and may walk a closed
+  `popover`: check keyboard order on full;
 - light moves no focus when a dialog opens or for `autofocus`, so
   `expect-focused`, `text "focused"` and `press "Tab"` after either can
   answer wrongly: check focus order on full;
