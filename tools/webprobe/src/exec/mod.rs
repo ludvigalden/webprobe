@@ -1119,7 +1119,7 @@ pub(crate) fn execute(
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
         pieces: BTreeSet::new(),
-        answers: BTreeSet::new(),
+        answers: BTreeMap::new(),
         landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
@@ -1314,7 +1314,7 @@ pub(crate) fn execute_segment(
         scopes: vec![seeded],
         secret_names,
         pieces: BTreeSet::new(),
-        answers: BTreeSet::new(),
+        answers: BTreeMap::new(),
         landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
@@ -1463,7 +1463,7 @@ struct Interp<'a, 'p> {
     pieces: BTreeSet<String>,
     /// The names bound to an HTTP answer: its `.status` is the server's
     /// number, no secret's bytes.
-    answers: BTreeSet<String>,
+    answers: BTreeMap<String, String>,
     /// Where the last navigation step left its page.
     landed: Option<String>,
     /// The step a session's segment ended in without a verdict.
@@ -4317,7 +4317,7 @@ impl Interp<'_, '_> {
                 return self.short_secret(detail, &info, started, why);
             }
             self.bind(into, value, source);
-            self.answers.insert(into.to_owned());
+            self.note_answer(into);
         }
         detail.duration_ms = Some(elapsed_ms(started));
         let reporting = info.show != SchemaShow::None;
@@ -4772,7 +4772,7 @@ impl Interp<'_, '_> {
                         return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
-                    self.answers.insert(into.to_owned());
+                    self.note_answer(into);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
                 let reporting = info.show != SchemaShow::None;
@@ -7580,7 +7580,19 @@ impl Interp<'_, '_> {
     /// "2" or a "200" would take every such text of the output with it.
     fn tells(&self, written: &str, name: &str) -> bool {
         (matches!(self.lookup(name), Some(Val::List(_))) && written == format!("${{{name}.count}}"))
-            || (self.answers.contains(name) && written == format!("${{{name}.status}}"))
+            // By the value itself: a name bound anew, in a fragment or a
+            // loop, is no longer the answer it once was.
+            || (written == format!("${{{name}.status}}")
+                && self.answers.get(name).is_some_and(|answer| {
+                    self.lookup(name).is_some_and(|value| value.render() == *answer)
+                }))
+    }
+
+    /// Remember what `name` was bound to as an HTTP answer.
+    fn note_answer(&mut self, name: &str) {
+        if let Some(answer) = self.lookup(name).map(Val::render) {
+            self.answers.insert(name.to_owned(), answer);
+        }
     }
 
     /// Whether `operand` references a name bound secret.
@@ -8049,7 +8061,6 @@ impl Interp<'_, '_> {
     /// Bind one name in the innermost scope, registering a secret with
     /// the funnel when the binding is one.
     fn bind(&mut self, name: &str, value: Val, source: Option<SecretSource>) {
-        self.answers.remove(name);
         if let Some(source) = source {
             self.vault.bind(name, source, &value.render());
             self.secret_names.insert(name.to_owned());

@@ -3946,11 +3946,14 @@ impl BrowserDriver for CdpPage {
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
         // Typing asks the page first, and a page that says no to a
-        // character gets none of it from a person.
-        let cancelled = act(self, target, &TYPING_ASKED.replace("VALUE", &quoted))?
-            .get("no")
-            .and_then(Json::as_u64)
-            == Some(1);
+        // character gets none of it from a person. Not for a secret: told
+        // one character at a time, the page would spell it where nothing
+        // knows it again.
+        let cancelled = !self.driver.transport().holds_secret(value)
+            && act(self, target, &TYPING_ASKED.replace("VALUE", &quoted))?
+                .get("no")
+                .and_then(Json::as_u64)
+                == Some(1);
         if self.light() {
             if cancelled {
                 return Err(PageError::NoEffect(format!(

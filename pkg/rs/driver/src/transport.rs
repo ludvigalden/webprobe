@@ -436,6 +436,16 @@ impl Transport {
         *self.shared.redact.lock().unwrap() = Some(redact);
     }
 
+    /// Whether `text` holds one of the run's secrets.
+    pub(crate) fn holds_secret(&self, text: &str) -> bool {
+        let redact = self.shared.redact.lock().unwrap().clone();
+        redact.is_some_and(|redact| {
+            let mut out = text.to_owned();
+            redact(&mut out);
+            out != text
+        })
+    }
+
     /// The start of what a page says, for a step to repeat: its secrets
     /// are out before it is cut, since a part of one is not known again.
     pub(crate) fn brief(&self, said: &str) -> String {

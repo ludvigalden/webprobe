@@ -825,7 +825,8 @@ so a form a person could not send is sent), and with a `select` of a
 disabled option. `fill` asks the page's `beforeinput` for each
 character: where it cancels one, as an input mask does, chromium sets
 the value all the same and the step says that a person could not, and
-light ends it `action-no-effect`. Test a mask with `press`. `fill "css=#q" ""` clears a field.
+light ends it `action-no-effect`. A secret is not asked about. Test a
+mask with `press`. `fill "css=#q" ""` clears a field.
 
 `select "css=#country" "SE"` chooses by the option's value; `by=label`
 by the text a reader sees.
