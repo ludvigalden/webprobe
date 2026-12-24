@@ -18,7 +18,11 @@ probe "act-moving" {
         // A click made as the page changes its view lands once it has.
         click "css=#turn"
         click "css=#turned"
+        click "css=#slide"
+        click "css=#beside"
         click "css=#pulse" timeout-ms=600
+        attr "css=#heard" "data-beside" as=beside
+        expect "${beside}" eq "1"
         attr "css=#heard" "data-turned" as=turned
         expect "${turned}" eq "1"
         attr "css=#heard" "data-dismissed" as=dismissed

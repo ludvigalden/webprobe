@@ -18,6 +18,15 @@
 <div id="host"><button id="slotted">slotted</button></div>
 <p id="heard" style="margin-top: 260px">none</p>
 <p id="count">0</p>
+<!-- A transition that lets clicks through holds back nothing beside it. -->
+<div id="card" style="position: fixed; top: 140px; left: 420px; width: 60px; height: 20px">card</div>
+<button id="slide" style="position: fixed; top: 100px; left: 420px" onclick="
+  const sheet = document.createElement('style');
+  sheet.textContent = ':root{view-transition-name:none}#card{view-transition-name:card}::view-transition{pointer-events:none}::view-transition-group(card){animation-duration:8s}';
+  document.head.append(sheet);
+  window.begun = Date.now();
+  document.startViewTransition(() => { card.style.left = '520px' })">slide</button>
+<button id="beside" style="position: fixed; top: 100px; left: 520px" onclick="if (Date.now() - window.begun < 3000) heard.dataset.beside = 1">beside</button>
 <button id="turn" style="position: fixed; top: 420px; left: 20px" onclick="document.startViewTransition(() => { count.textContent = 1 })">turn</button>
 <button id="turned" style="position: fixed; top: 420px; left: 120px" onclick="this.dataset.on = 1; heard.dataset.turned = 1">turned</button>
 <style>
