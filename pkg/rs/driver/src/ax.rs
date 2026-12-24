@@ -144,6 +144,75 @@ pub(crate) fn name_matches(want: &Match, name: &str) -> Result<bool, PageError> 
     Ok(held)
 }
 
+/// What a browser names `node` by, from the DOM under it: its text and
+/// its pictures' words.
+fn dom_words(node: &Json, into: &mut String) {
+    let tag = node
+        .get("nodeName")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    match tag {
+        "#text" => into.push_str(node["nodeValue"].as_str().unwrap_or_default()),
+        "IMG" => {
+            let attributes = node["attributes"].as_array();
+            let alt = attributes.and_then(|all| {
+                all.chunks(2)
+                    .find(|pair| pair[0].as_str() == Some("alt"))
+                    .and_then(|pair| pair.get(1)?.as_str())
+            });
+            into.push_str(alt.unwrap_or_default());
+        }
+        _ => {}
+    }
+    if !matches!(tag, "SCRIPT" | "STYLE") {
+        for child in node["children"].as_array().into_iter().flatten() {
+            dom_words(child, into);
+        }
+    }
+}
+
+/// The light engine names no cell by its text, and a table by all of its
+/// text: give each the name a browser computes, a table's from its
+/// caption.
+fn name_from_content(nodes: &mut [crate::protocol::accessibility::AxNode], document: &Json) {
+    let mut names = std::collections::HashMap::new();
+    let mut left = vec![document];
+    while let Some(node) = left.pop() {
+        let children = node["children"].as_array();
+        left.extend(children.into_iter().flatten());
+        let Some(id) = node["backendNodeId"].as_i64() else {
+            continue;
+        };
+        let named = match node["nodeName"].as_str() {
+            Some("TD" | "TH") => Some(node),
+            Some("TABLE") => {
+                children.and_then(|all| all.iter().find(|child| child["nodeName"] == "CAPTION"))
+            }
+            _ => None,
+        };
+        if let Some(named) = named {
+            let mut words = String::new();
+            dom_words(named, &mut words);
+            names.insert(id, words.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
+    for node in nodes {
+        let role = value_text(&node.role);
+        let wanted = match role.as_str() {
+            "cell" | "gridcell" => value_text(&node.name).is_empty(),
+            "table" => true,
+            _ => false,
+        };
+        if wanted
+            && let Some(words) = node.backend_dom_node_id.and_then(|id| names.get(&id))
+            && let Some(mut name) = node.role.clone()
+        {
+            name.value = Some(Json::String(words.clone()));
+            node.name = Some(name);
+        }
+    }
+}
+
 /// The backend ids a locator's matches name, in document order: the
 /// ignored nodes never answer, and `label=` only the labellable roles.
 fn backends(
@@ -293,8 +362,22 @@ impl CdpPage {
         target: &str,
     ) -> Result<(Vec<i64>, Option<u64>), PageError> {
         let parsed = self.ax_target(target)?;
-        let nodes =
+        let mut nodes =
             self.reread(|page| page.session()?.ax_inventory().map_err(PageError::Backend))?;
+        if self.light()
+            && nodes.iter().any(|node| {
+                matches!(
+                    value_text(&node.role).as_str(),
+                    "cell" | "gridcell" | "table"
+                )
+            })
+        {
+            let document = self
+                .session()?
+                .call("DOM.getDocument", json!({ "depth": -1 }))
+                .map_err(PageError::Backend)?;
+            name_from_content(&mut nodes, &document["root"]);
+        }
         let matched = backends(&nodes, &parsed)?;
         Ok((matched, parsed.ordinal))
     }

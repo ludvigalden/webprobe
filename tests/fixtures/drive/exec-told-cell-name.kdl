@@ -1,0 +1,11 @@
+probe "told-cell-name" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        count "role=cell[name=\"failed\"]" as=failed
+        expect "${failed}" eq 1
+        count "role=table[name=\"Orders\"]" as=tables
+        expect "${tables}" eq 1
+    }
+}
