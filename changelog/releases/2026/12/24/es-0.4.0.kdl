@@ -6,4 +6,5 @@ release es version="0.4.0" channel=stable {
         """
     includes external-guard-hears-windows session-client-cancellation \
             session-output-and-failed-step session-run-headers
+    sealed at="0e2f583815fd1f8f0a07ed707ebd8f5074d31f5c"
 }
