@@ -2061,6 +2061,15 @@ impl CdpPage {
         mut rows: Vec<Json>,
     ) -> Result<Vec<Vec<Option<String>>>, PageError> {
         let password = |cell: &Json| cell.get("p").is_some();
+        let custom_value = |cell: &Json| cell.get("p").and_then(Json::as_u64) == Some(2);
+        if rows
+            .iter()
+            .filter_map(Json::as_array)
+            .flatten()
+            .any(custom_value)
+        {
+            return Err(custom_refused("an `attr` field of the list"));
+        }
         if rows
             .iter()
             .filter_map(Json::as_array)
@@ -2451,7 +2460,7 @@ impl CdpPage {
                         // there: two looks in a row find it at one point.
                         let still = last.replace((x, y)).is_some_and(|(a, b): (f64, f64)| {
                             (a - x).abs() < 1.0 && (b - y).abs() < 1.0
-                        });
+                        }) && read.get("m").and_then(Json::as_bool) != Some(true);
                         match over {
                             Over::Clear if still => return Ok((x, y, String::new(), read)),
                             Over::Around(said) if still => return Ok((x, y, said, read)),
@@ -2481,8 +2490,12 @@ impl CdpPage {
             };
             // Each place has been tried before a cover is believed.
             // Only a look that found a cover goes past the bound, to try the
-            // places left: what turns into anything else ends here.
-            if Instant::now() >= until && (covered == tried || covered > SCROLL_ROUNDS) {
+            // places left, and a page too busy to answer not for long: what
+            // turns into anything else ends here.
+            let now = Instant::now();
+            if now >= until
+                && (covered == tried || covered > SCROLL_ROUNDS || now >= until + OVERRUN)
+            {
                 return Err(why);
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -2744,7 +2757,11 @@ pub(crate) const CLICKED: &str = "\
      const wa=M(e,'closest','a[href],button,input,select,textarea,summary');\
      const wl=M(e,'closest','label'),wc=wl&&!(wa&&M(wl,'contains',wa))&&wl.control;\
      const d=!!M(e,'closest',':disabled:not(fieldset)')||!!(wc&&M(wc,'matches',':disabled'));\
-     return JSON.stringify({d:d,h:h,k:kept,\
+     const moves=/^(transform|translate|scale|rotate|left|top|right|bottom|width|height|margin|inset|maxHeight|padding|flex)/;\
+     const m=!!own.getAnimations&&own.getAnimations().some(a=>{const f=a.effect,t=f&&f.target;\
+     return a.playState==='running'&&!!t&&t.contains(e)&&f.getComputedTiming().endTime!==Infinity\
+     &&f.getKeyframes().some(k=>Object.keys(k).some(n=>moves.test(n)));});\
+     return JSON.stringify({d:d,h:h,k:kept,m:m||undefined,\
      f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
 
 /// What a click at an element's middle would meet: the element itself,
@@ -2774,6 +2791,9 @@ pub(crate) fn scrolled_on(round: usize) -> String {
 
 /// The rounds in which each place has been tried.
 pub(crate) const SCROLL_ROUNDS: usize = SCROLL_PLACES.len();
+
+/// The longest a covered element's other places are tried past the bound.
+pub(crate) const OVERRUN: Duration = Duration::from_millis(500);
 
 /// Why a person could not click the element a [`CLICKED`] read is of.
 pub(crate) fn barred(target: &str, read: &Json) -> Option<String> {
@@ -2815,7 +2835,7 @@ pub(crate) const COVER: &str = concat!(
 
 /// Whether an element holds a password, which an attached browser may
 /// have filled in from what its person saved.
-const PASSWORD: &str = "return JSON.stringify({p:e.type==='password'});";
+const PASSWORD: &str = "return JSON.stringify({p:e.type==='password',c:C(e)||undefined});";
 
 /// A custom element may hold a password field in a shadow root no script
 /// can see into, so in an attached browser none of their values is read.
@@ -3024,7 +3044,7 @@ impl CdpPage {
                     let value = field.attr_name.as_deref().unwrap_or_default();
                     let kept =
                         if self.driver.owned().is_some() && value.eq_ignore_ascii_case("value") {
-                            "if(e.type==='password')return{p:1};"
+                            "if(e.type==='password')return{p:1};if(C(e))return{p:2};"
                         } else {
                             ""
                         };
@@ -3865,6 +3885,9 @@ impl BrowserDriver for CdpPage {
                 let field = page.act_checked(locator, PASSWORD)?;
                 if field.get("p").and_then(Json::as_bool) == Some(true) {
                     return Err(password_refused(locator));
+                }
+                if field.get("c").is_some() {
+                    return Err(custom_refused(locator));
                 }
             }
             page.act_checked(locator, &script)

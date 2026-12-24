@@ -869,7 +869,8 @@ impl BrowserDriver for EnginePage {
                             if let Some(name) = cover.get("o").and_then(Json::as_str) {
                                 covered += 1;
                                 crate::page::not_made(&format!("{name} lies over {target}"))
-                            } else if last.replace((x, y)) == Some((x, y))
+                            } else if (last.replace((x, y)) == Some((x, y))
+                                && read.get("m").and_then(Json::as_bool) != Some(true))
                                 || Instant::now() >= until
                             {
                                 // Two looks in a row found it at one point.
@@ -885,7 +886,10 @@ impl BrowserDriver for EnginePage {
                     }
                 }
             };
-            if Instant::now() >= until && (covered == tried || covered > crate::page::SCROLL_ROUNDS)
+            if Instant::now() >= until
+                && (covered == tried
+                    || covered > crate::page::SCROLL_ROUNDS
+                    || Instant::now() >= until + crate::page::OVERRUN)
             {
                 return Err(why);
             }
