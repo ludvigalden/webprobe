@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"deadline-steps"}
+{"v":1,"id":"w1","type":"run","deadline_ms":8000,"kdl":"goto \"{{BASE}}/\"\ntext \"css=h1\" as=heading\nexpect \"${heading}\" eq \"Another\" label=\"the heading\"\nwait \"css=#never-there\" attached timeout-ms=20000"}
+{"v":1,"id":"c5","type":"close"}

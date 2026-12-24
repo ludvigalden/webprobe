@@ -1,0 +1,23 @@
+// The n-th match is that one, and none where there are fewer.
+probe "told-nth" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    count "css=h1~3" as=third
+    count "css=li~2" as=second
+    count "role=link~9" as=ninth
+    count "role=link~2" as=link
+    count "text=same~2" as=same
+    count "text=same~3" as=more
+    expect "${third}${second}${ninth}${link}${same}${more}" eq "010110"
+    list "css=li~3" as=one { field letter text of="css=b~2"; }
+    list "css=li" as=each { field letter text of="css=b~2"; }
+    list "css=li~9" as=none { field letter text; }
+    expect "${one}" count-eq 1
+    expect "${one[0].letter}" eq "f"
+    expect "${each[0].letter}${each[1].letter}${each[2].letter}" eq "bf"
+    expect "${none}" count-eq 0
+  }
+}

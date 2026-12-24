@@ -1,0 +1,14 @@
+// A hidden element, and all in it, is not seen and keeps its place.
+probe "told-hidden-place" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    box "css=#after" as=before
+    hide "css=#banner"
+    box "css=#after" as=after
+    expect "${after.y}" eq "${before.y}"
+    wait "css=#banner" hidden timeout-ms=500
+  }
+}

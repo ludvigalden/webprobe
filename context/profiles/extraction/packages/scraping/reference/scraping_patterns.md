@@ -51,6 +51,7 @@ probe "listing" {
             field name text
             field href attr "href"
         }
+        expect "${items[0].href}" ne "" label="the fields were found"
     }
 }
 ```
@@ -69,7 +70,9 @@ answer.
 
 Put `min=<n>` on the `list` or `count` of every scrape: a result below
 `n` is the error `capture-below-min` (exit 3), so an empty list from a
-page that changed shape is never a quiet success. Without `min=`, zero
+page that changed shape is never a quiet success. It counts rows, not what
+is in them: a field whose element is gone is the empty string, so check one
+that must be there, as above. Without `min=`, zero
 is still a value. Checks may stand beside the captures and can fail
 them, but never count as one.
 
@@ -112,7 +115,6 @@ may be absent; a miss is then a counted `warn` rather than an error.
 ## Presentation
 
 `show=` chooses how a capture prints in text output: `value` for
-scalars, `table` for lists, `json` for structured captures, `none` to
-keep it out of the text stream. It does not change what the run
+scalars, `table` for lists, `json` for structured captures. It does not change what the run
 directory or the `json` and `ndjson` encodings record. Use `--format
 json` when a caller wants every capture in one parse.

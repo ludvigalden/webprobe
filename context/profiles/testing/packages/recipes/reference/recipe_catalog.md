@@ -8,7 +8,9 @@ from a `param`; every fragment accepts at `webprobe vet` on its own.
 
 The per-route state sweep: settle (animations, fonts, network), then a
 title, exactly one primary heading with its designed text, and a
-console free of errors. Pair it with the document-level guards
+console free of errors. The browser's own line on a missing file counts:
+a page that names no icon has one for `/favicon.ico` on the full class
+(`<link rel="icon" href="data:,">` where it is to have none). Pair it with the document-level guards
 (`guard console=fail page-error=fail csp-violation=fail`) so background
 noise fails the run even between checks.
 

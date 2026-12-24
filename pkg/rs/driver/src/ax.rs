@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::{Locator, Match};
 
 use crate::Error;
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, PageError, picked_of};
 
 /// The labellable role set of the grammar: `label=` answers these
 /// roles only, so a name another role carries never matches.
@@ -144,6 +144,75 @@ pub(crate) fn name_matches(want: &Match, name: &str) -> Result<bool, PageError> 
     Ok(held)
 }
 
+/// What a browser names `node` by, from the DOM under it: its text and
+/// its pictures' words.
+fn dom_words(node: &Json, into: &mut String) {
+    let tag = node
+        .get("nodeName")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    match tag {
+        "#text" => into.push_str(node["nodeValue"].as_str().unwrap_or_default()),
+        "IMG" => {
+            let attributes = node["attributes"].as_array();
+            let alt = attributes.and_then(|all| {
+                all.chunks(2)
+                    .find(|pair| pair[0].as_str() == Some("alt"))
+                    .and_then(|pair| pair.get(1)?.as_str())
+            });
+            into.push_str(alt.unwrap_or_default());
+        }
+        _ => {}
+    }
+    if !matches!(tag, "SCRIPT" | "STYLE") {
+        for child in node["children"].as_array().into_iter().flatten() {
+            dom_words(child, into);
+        }
+    }
+}
+
+/// The light engine names no cell by its text, and a table by all of its
+/// text: give each the name a browser computes, a table's from its
+/// caption.
+fn name_from_content(nodes: &mut [crate::protocol::accessibility::AxNode], document: &Json) {
+    let mut names = std::collections::HashMap::new();
+    let mut left = vec![document];
+    while let Some(node) = left.pop() {
+        let children = node["children"].as_array();
+        left.extend(children.into_iter().flatten());
+        let Some(id) = node["backendNodeId"].as_i64() else {
+            continue;
+        };
+        let named = match node["nodeName"].as_str() {
+            Some("TD" | "TH") => Some(node),
+            Some("TABLE") => {
+                children.and_then(|all| all.iter().find(|child| child["nodeName"] == "CAPTION"))
+            }
+            _ => None,
+        };
+        if let Some(named) = named {
+            let mut words = String::new();
+            dom_words(named, &mut words);
+            names.insert(id, words.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
+    for node in nodes {
+        let role = value_text(&node.role);
+        let wanted = match role.as_str() {
+            "cell" | "gridcell" => value_text(&node.name).is_empty(),
+            "table" => true,
+            _ => false,
+        };
+        if wanted
+            && let Some(words) = node.backend_dom_node_id.and_then(|id| names.get(&id))
+            && let Some(mut name) = node.role.clone()
+        {
+            name.value = Some(Json::String(words.clone()));
+            node.name = Some(name);
+        }
+    }
+}
+
 /// The backend ids a locator's matches name, in document order: the
 /// ignored nodes never answer, and `label=` only the labellable roles.
 fn backends(
@@ -222,6 +291,13 @@ fn parse_ax_target(target: &str) -> Result<AxTarget, PageError> {
     }
 }
 
+/// `img` and `image` are one role by two names, and each browser reports the
+/// one it likes.
+fn same_role(role: &str, want: &str) -> bool {
+    let picture = |role: &str| matches!(role, "img" | "image");
+    role == want || (picture(role) && picture(want))
+}
+
 /// Whether one node answers the target, and the match it yields.
 fn ax_match(
     node: &crate::protocol::accessibility::AxNode,
@@ -240,7 +316,7 @@ fn ax_match(
             role: want,
             name: want_name,
         } => {
-            role == *want
+            same_role(&role, want)
                 && match want_name {
                     None => true,
                     Some(want) => name_matches(want, &name)?,
@@ -286,7 +362,22 @@ impl CdpPage {
         target: &str,
     ) -> Result<(Vec<i64>, Option<u64>), PageError> {
         let parsed = self.ax_target(target)?;
-        let nodes = self.session()?.ax_inventory().map_err(PageError::Backend)?;
+        let mut nodes =
+            self.reread(|page| page.session()?.ax_inventory().map_err(PageError::Backend))?;
+        if self.light()
+            && nodes.iter().any(|node| {
+                matches!(
+                    value_text(&node.role).as_str(),
+                    "cell" | "gridcell" | "table"
+                )
+            })
+        {
+            let document = self
+                .session()?
+                .call("DOM.getDocument", json!({ "depth": -1 }))
+                .map_err(PageError::Backend)?;
+            name_from_content(&mut nodes, &document["root"]);
+        }
         let matched = backends(&nodes, &parsed)?;
         Ok((matched, parsed.ordinal))
     }
@@ -319,11 +410,10 @@ impl CdpPage {
     /// Every match of a target: several is normal, zero is the error
     /// the all-matching reads name.
     pub(crate) fn ax_every(&mut self, target: &str) -> Result<(Vec<i64>, u64), PageError> {
-        let (matched, _) = self.ax_backends(target)?;
+        let (matched, count) = self.ax_soft(target)?;
         if matched.is_empty() {
             return Err(PageError::LocatorZero(target.to_owned()));
         }
-        let count = matched.len() as u64;
         Ok((matched, count))
     }
 
@@ -331,9 +421,9 @@ impl CdpPage {
     /// zero is a value (`count`, `list`) and the polls that wait
     /// through it.
     pub(crate) fn ax_soft(&mut self, target: &str) -> Result<(Vec<i64>, u64), PageError> {
-        let (matched, _) = self.ax_backends(target)?;
+        let (matched, ordinal) = self.ax_backends(target)?;
         let count = matched.len() as u64;
-        Ok((matched, count))
+        Ok((picked_of(matched, ordinal), count))
     }
 
     /// The remote object of one matched backend node.
@@ -342,7 +432,7 @@ impl CdpPage {
         // The world's number may be another's by now, the page's own even:
         // the object says whose it is, and stays so.
         let resolve = || {
-            let world = page.world(crate::session::CALL_TIMEOUT)?;
+            let world = page.world(page.patience())?;
             let resolved = page.call(
                 "DOM.resolveNode",
                 json!({ "backendNodeId": backend, "executionContextId": world }),

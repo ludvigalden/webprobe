@@ -455,6 +455,21 @@ pub fn class_source_spelling(source: ClassSource) -> &'static str {
     }
 }
 
+/// How a value of the type a reading missed is written, where the type's
+/// name does not say it.
+fn shape(message: &str) -> Option<&'static str> {
+    if message.contains("expects Locator, found string") {
+        Some(
+            "a locator starts with its kind: \"css=#save\", \"role=button[name=Save]\", \
+             \"label=Email\", \"text=Save\" or \"testid=save\"",
+        )
+    } else if message.contains("expects VarName, found string") {
+        Some("a name is written in small letters, digits and hyphens: `page-title`")
+    } else {
+        None
+    }
+}
+
 /// Vet one document.
 pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
     let Read { reading, entry } = request.reader.read(request.source).ok_or(Fault::Host)?;
@@ -495,7 +510,10 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
                     diagnostic
                         .labels
                         .iter()
-                        .map(|label| place.say(&label.message)),
+                        .map(|label| place.say(&label.message))
+                        .chain(
+                            shape(diagnostic.message.as_deref().unwrap_or("")).map(str::to_owned),
+                        ),
                 ),
             );
         }

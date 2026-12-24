@@ -1,0 +1,15 @@
+// What a page calls its elements is no word of webprobe's: the block
+// reads the frame it names, and a click there works.
+probe "named-frame" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#order" {
+            text "css=#state" as=state
+            click "css=#pay"
+            text "css=#state" as=again
+        }
+        expect "${state} ${again}" eq "DECLINED DECLINED"
+    }
+}

@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type};
 
-use super::{Comparison, Label, LoadState, Locator, Op, Template};
+use super::{Comparison, Content, Label, LoadState, Locator, Op};
 
 enum_type! {
     exhaustive;
@@ -79,7 +79,7 @@ object_type! {
         "optional" => optional: bool,
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "op" => op: Op,
-        "expected" => expected: Template,
+        "expected" => expected: Content,
     }
 }
 
@@ -91,7 +91,7 @@ object_type! {
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "target" => target: Locator,
         "op" => op: Op,
-        "expected" => expected: Template,
+        "expected" => expected: Content,
     }
 }
 

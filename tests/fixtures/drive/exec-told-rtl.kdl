@@ -1,0 +1,11 @@
+// A page that goes on to the left is not shot as if it did not.
+probe "told-rtl" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  page {
+    viewport 700 300
+    goto "/"
+    screenshot target="css=div"
+    expect "1" eq "1"
+  }
+}

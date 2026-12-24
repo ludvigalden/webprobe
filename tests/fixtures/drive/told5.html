@@ -1,0 +1,38 @@
+<!doctype html>
+<title>told5</title>
+<button id="boxed">Boxed</button>
+<button id="loop">Loop</button>
+<a id="save" download href="/style.css?saved">Save</a>
+<iframe id="own" width="300" height="200"></iframe>
+<div id="host"><p id="slotless">in no slot</p></div>
+<div id="shut"><p id="inside">in a shut one</p></div>
+<div id="ajar"><p id="open">in an open one</p></div>
+<canvas><p id="fallback">fallback</p></canvas>
+<div id="plain" style="display: contents"><b id="deep">deep</b></div>
+<iframe id="unseen" style="display: none"></iframe>
+<p id="key"></p>
+<div id="pit" style="display: none"></div>
+<script>
+  own.srcdoc =
+    "<title>inner</title><style>@keyframes k{to{opacity:0}}#still{animation:k 60s infinite}</style>" +
+    "<body><input id=field><p id=still>still</p><div style='width:900px'>wide</div>";
+  unseen.srcdoc = "<p id=under>under</p>";
+  host.attachShadow({ mode: "open" }).innerHTML = "<i>shadow</i>";
+  shut.attachShadow({ mode: "open" }).innerHTML = "<div style='display:none'><slot></slot></div>";
+  ajar.attachShadow({ mode: "open" }).innerHTML = "<div><slot></slot></div>";
+  boxed.onclick = () => {
+    const f = document.createElement("iframe");
+    f.sandbox = "allow-scripts";
+    f.srcdoc = `<img src="${location.origin}/style.css?pic"><script>fetch("${location.origin}/style.css?boxed", { mode: "no-cors" })<\/script>`;
+    document.body.append(f);
+  };
+  loop.onclick = () => {
+    for (;;);
+  };
+  key.textContent = "-----BEGIN KEY-----\nfirst-half-of-it\n\tsecond-half-of-it\n-----END KEY-----";
+  for (let at = pit, n = 0; n < 6000; n += 1) {
+    const deeper = document.createElement("s");
+    at.append(deeper);
+    at = deeper;
+  }
+</script>

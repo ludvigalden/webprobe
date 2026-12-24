@@ -1,0 +1,10 @@
+// An area no picture can hold is refused, not made.
+probe "told-wide" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        screenshot as=shot { rect "-1000000000000000" 0 "1000000000000010" 10; }
+        expect 1 eq 1
+    }
+}

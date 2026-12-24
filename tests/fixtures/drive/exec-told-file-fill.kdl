@@ -1,0 +1,11 @@
+// A file field is filled by an upload.
+probe "told-file-fill" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    fill "css=#file" "x"
+    expect "1" eq "1"
+  }
+}

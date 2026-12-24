@@ -1,0 +1,11 @@
+// An error answer without a body is told by its status, as one with a
+// body is.
+probe "told-empty-answer" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "/no-such-page.html"
+        expect 1 eq 1
+    }
+}

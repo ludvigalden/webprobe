@@ -41,6 +41,10 @@ pub(crate) fn argv(
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", user_data_dir.display()),
         format!("--host-resolver-rules={}", rules.join(",")),
+        // A sandboxed `srcdoc` frame given a process of its own loads before
+        // anyone is told of it: its first requests went unheard, unrouted
+        // and under the browser's own identity.
+        "--disable-features=IsolateSandboxedIframes".to_owned(),
     ];
     // The front's leaf is trusted by its key alone, for this launch
     // alone: no blanket certificate-error switch, no trust store. The

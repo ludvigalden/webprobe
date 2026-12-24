@@ -1,0 +1,10 @@
+// Words a page throws are the page's, whatever they say.
+probe "named-throw" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        value "css=#own" as=own
+        expect "${own}" eq ""
+    }
+}

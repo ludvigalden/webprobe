@@ -46,6 +46,7 @@ include-depth.kdl                    2    include-depth
 include-extra.kdl                    2    include-input-extra
 include-missing.kdl                  2    include-input-missing
 interp-escape.kdl                    2    interpolation-escape
+operand-read-name.kdl                   2    interpolation-malformed
 interp-malformed.kdl                 2    interpolation-malformed
 interp-filter-unknown.kdl            2    interpolation-malformed
 allow-hosts-pattern.kdl              2    allow-hosts-pattern
@@ -56,6 +57,7 @@ cookie-scope.kdl                2    cookie-scope-missing
 literal-list.kdl                     2    literal-list
 list-compare-mode.kdl               2    list-compare-mode
 wait-text-list-mode.kdl             2    list-compare-mode                    stderr="`wait-text` compares one text"
+wait-text-pattern.kdl               2    pattern-invalid                      stderr="does not compile"
 # A read that always binds one record, compared bare under a scalar
 # operator, on either side and under `expect`, `if` and `until`; its
 # fields and `expect-fields` stay admitted.
@@ -105,7 +107,10 @@ extension-profile-missing.kdl        2    extension-profile-missing
 extension-force-no-profile.kdl       2    extension-force-invalid
 extension-force-twice.kdl            2    process-option-repeated
 operand-locator.kdl                  2    operand-locator
+operand-unmarked.kdl                 2    interpolation-malformed
 field-argument.kdl                   2    field-argument
+locator-scope.kdl                    2    locator-scope                        stderr="`css=` and `testid=` do"
+locator-scope-popup.kdl              0    -
 optional-na.kdl                      2    optional-not-applicable
 optional-na-list.kdl                 2    optional-not-applicable
 optional-secret-only.kdl             2    optional-not-applicable              stderr="its only absorbable miss is a short secret"
@@ -215,3 +220,6 @@ append-owner-split.kdl               2    append-owner-split
 append-fragment-top-level.kdl        2    append-outside-loop
 append-save-secret.kdl               2    capture-save-secret
 extract-append-optional.kdl          2    extract-no-capture,optional-not-applicable
+bare-operand.kdl                     2    interpolation-malformed              stderr="${err}"
+pattern-hash.kdl                     2    pattern-invalid                      stderr="without the `#` part"
+locator-kind.kdl                     2    KDLITH-BND003                        stderr="starts with its kind"

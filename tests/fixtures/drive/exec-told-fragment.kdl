@@ -1,0 +1,16 @@
+probe "told-fragment" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        route "**/note" fulfill body="mock"
+        response "**/note" as=note {
+            click "css=#note"
+        }
+        expect "${note.body}" eq "mock"
+        wait-text "css=#told" eq "mock"
+        expect-no-request "**/plans" {
+            click "css=#plans"
+        }
+    }
+}

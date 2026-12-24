@@ -1,0 +1,14 @@
+probe "told-popup-written" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        popup "written" {
+            click "css=#written"
+            page "written" {
+                text "css=h1" as=head
+            }
+        }
+        expect "${head}" eq "Receipt"
+    }
+}

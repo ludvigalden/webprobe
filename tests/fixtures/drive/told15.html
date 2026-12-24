@@ -1,0 +1,24 @@
+<!doctype html>
+<title>told15</title>
+<link rel="icon" href="data:,">
+<input id="first"><input id="off" disabled>
+<button id="away">Away</button>
+<button id="note">Note</button>
+<a id="plans" href="/plans#prices">Plans</a>
+<form action="/hop-host"><button id="send">Send</button></form>
+<button id="held">Held</button>
+<button id="written">Written</button>
+<p id="told"></p>
+<script>
+  localStorage.setItem("key", "a");
+  localStorage.setItem("length", "b");
+  localStorage.setItem("getItem", "c");
+  localStorage.setItem("token", "d");
+  const say = (text) => (told.textContent = text);
+  away.onclick = () => fetch("/hop-host", { mode: "no-cors" }).then(() => say("gone"));
+  note.onclick = () => fetch("/note#top").then((answer) => answer.text()).then(say);
+  held.onclick = () => window.open("/pause/9000");
+  written.onclick = () => {
+    window.open("").document.body.innerHTML = "<h1>Receipt</h1>";
+  };
+</script>

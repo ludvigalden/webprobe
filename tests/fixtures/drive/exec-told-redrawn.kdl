@@ -1,0 +1,12 @@
+// A button the page draws anew all the time is found and clicked.
+probe "told-redrawn" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    repeat 12 { click "role=button[name=\"Go\"]"; }
+    text "css=#told" as=clicks
+    expect "${clicks}" ge 6
+  }
+}

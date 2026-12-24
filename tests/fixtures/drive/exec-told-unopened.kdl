@@ -1,0 +1,15 @@
+// A second `page` without a name is a new one, and blank: that nothing
+// is there is no answer about the page the first one showed.
+probe "told-unopened" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" ne ""
+    }
+    page {
+        count "css=.error" as=errors
+        expect "${errors}" eq 0
+    }
+}

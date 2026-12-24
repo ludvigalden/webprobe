@@ -1,0 +1,19 @@
+change light-reads-of-no-page-fail {
+    summary "Fail light's reads after no page, and name table cells by text"
+    category breaking
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "366fcd70ff5dae7390a9b176de640519436dcd3b"
+    commit "fd6ee9898fdce80bbcc027b16dae7cd97b24156d"
+    commit "181f62983a02bdd0669d90a3aa82f5bd1f90e945"
+    commit "6abd5ef12eeecda2ef97af8933b24ac1536b11dc"
+    commit "54637039fc2793a6e5273fe854248a89e5cdb8a1"
+    detail """
+        Light ends `navigation-failed` on a `goto` to an attachment, a `+json` or an \
+        untyped answer, and fails a read after a click answered 204, 205 or a file, or \
+        after a failed `goto` left the page blank. `in-frame` waits for its frame, and \
+        a read waits for a page still arriving, so either can end `step-timeout`. \
+        `role=cell` and `role=table` names are now computed, so counts over them can \
+        change.
+        """
+}

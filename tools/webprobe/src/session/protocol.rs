@@ -149,6 +149,7 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
         line_no += 1;
         let line = match bounded_line(&mut reader) {
             Ok(None) => {
+                interrupt::lock(shared).input_ended = true;
                 let _ = send.send(Msg::Eof);
                 return;
             }
@@ -267,20 +268,22 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
             .ok_or_else(|| "provide names no call".to_owned())?
             .to_owned();
         let sender = {
-            let run = interrupt::lock(shared);
+            let mut run = interrupt::lock(shared);
+            if run.provider_unanswered.remove(&call) {
+                return Ok(Msg::Answered);
+            }
             match &run.provider_answer {
                 Some((pending, sender)) if *pending == call => sender.clone(),
                 _ => {
                     return Err(format!(
-                        "provide names {call:?}, which is no outstanding provider call"
+                        "provide names {call:?}, which is no provider call waiting for an answer"
                     ));
                 }
             }
         };
-        return match sender.send(value) {
-            Ok(()) => Ok(Msg::Answered),
-            Err(_) => Err("the provider call this answer names is gone".to_owned()),
-        };
+        // A call that ended meanwhile is answered as one that had ended.
+        let _ = sender.send(value);
+        return Ok(Msg::Answered);
     }
     if kind == "cancel" {
         // A cancel names a command this session already read: the one
@@ -324,7 +327,10 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
             version: object
                 .get("version")
                 .and_then(Value::as_u64)
-                .ok_or_else(|| "init names no version".to_owned())?,
+                .ok_or_else(|| match object.get("version") {
+                    Some(_) => "init.version must be the integer 1".to_owned(),
+                    None => "init names no version".to_owned(),
+                })?,
             class: text_of(object, "init", "class")?,
             reserve: match object.get("reserve") {
                 None => None,

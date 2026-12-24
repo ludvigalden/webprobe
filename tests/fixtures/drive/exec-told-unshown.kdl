@@ -1,0 +1,11 @@
+// A wait that ran out says that the element is there, unseen.
+probe "told-unshown" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "css=#kept" visible timeout-ms=300
+        count "css=#kept" as=n
+        expect "${n}" eq 1
+    }
+}

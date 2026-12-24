@@ -3,6 +3,7 @@
 //! selectors, role=/label= through the AX tree, text=/focused through
 //! the document's inventory.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,9 @@ pub(crate) fn stale_node(error: &Error) -> bool {
             message.contains("ode with given id")
                 || message.contains("NodeNotFound")
                 || message.contains("UnknownNode")
+                // An object of a document that is gone by now.
+                || message.contains("UnwrapFailed")
+                || message.contains("callFunctionOn: Invalid parameters")
         }
         _ => false,
     }
@@ -66,7 +70,7 @@ const REREADS: usize = 5;
 
 /// Whether a navigation took the document away under a script: the script
 /// answers nothing, whatever it did.
-pub(crate) fn left_behind(error: &PageError) -> bool {
+pub fn left_behind(error: &PageError) -> bool {
     let PageError::Backend(error) = error else {
         return false;
     };
@@ -82,17 +86,67 @@ pub(crate) fn left_behind(error: &PageError) -> bool {
     stale_node(error) || matches!(error, Error::Protocol(message) if gone(message))
 }
 
+/// How a script says that the frame an `in-frame` block entered is gone,
+/// before the locator of it. A page can throw words of its own through a
+/// script, so the mark holds what no page can know.
+fn frame_mark() -> &'static str {
+    use std::hash::BuildHasher as _;
+    static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        let drawn = || std::hash::RandomState::new().hash_one(std::process::id());
+        format!("webprobe-frame-gone-{:016x}{:016x} ", drawn(), drawn())
+    })
+}
+
+/// The document of the frame `target` entered, as an expression of any
+/// later script: the element entered, kept in webprobe's own world, and
+/// where the page has put another in its place, that one: the locator
+/// then matches as many as it did. Never one beside it.
+///
+/// A page's named elements answer for `window`'s properties in every
+/// world, so what webprobe keeps there is read only where it is
+/// `window`'s own.
+pub(crate) fn frame_expr(
+    doc: &str,
+    target: &str,
+    selector: &str,
+    ordinal: Option<u64>,
+) -> Result<String, PageError> {
+    static ENTERED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let entered = ENTERED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let gone = quote(&format!("{}{target}", frame_mark()))?;
+    Ok(format!(
+        "((w,k)=>{{const m=Object.hasOwn(w,'wpFrames')?w.wpFrames:\
+         Object.defineProperty(w,'wpFrames',{{value:Object.create(null)}}).wpFrames,D={doc},f=m[k]||(m[k]=Object.create(null));let e=f.e;\
+         if(!e||!e.isConnected||e.ownerDocument!==D){{const l=D.querySelectorAll({selector});\
+         e=({any}?!f.n||f.n===l.length:l.length===1)?l[{index}]:null;\
+         if(e){{f.e=e;f.n=l.length;}}}}\
+         if(!e||!e.contentDocument)throw new Error({gone});\
+         return e.contentDocument;}})(globalThis,'f{entered}')",
+        any = ordinal.is_some(),
+        index = ordinal.unwrap_or(1) - 1,
+    ))
+}
+
+/// The locator of the frame that is gone, where a script threw that.
+pub fn frame_gone(threw: &str) -> Option<&str> {
+    Some(threw.split_once(frame_mark())?.1)
+}
+
 /// Three JavaScript functions every script over an element has. A form
 /// lets the names of its controls stand for its own properties, in any
 /// world, so `<input name="childNodes">` would answer for the form:
 /// `P(e,k)` is the property as the browser has it and `M(e,k,…)` calls
 /// the method. `C(e)` tells a custom element, whose own `value`, `checked`
-/// and `disabled` are its page's to say.
+/// and `disabled` are its page's to say. `Focus(D)` is what holds the focus
+/// of a document: the element, and inside each shadow root it hosts the next.
 pub(crate) const OWN: &str = "const P=(e,k)=>\
      /(^|:)form$/i.test(Reflect.get(Node.prototype,'nodeName',e))?\
      Reflect.get(HTMLFormElement.prototype,k,e):e[k],\
      M=(e,k,...a)=>P(e,k).apply(e,a),\
-     C=e=>P(e,'localName').includes('-')||M(e,'hasAttribute','is');";
+     C=e=>P(e,'localName').includes('-')||M(e,'hasAttribute','is'),\
+     Focus=D=>{const c=[];let a=D.activeElement;\
+     while(a){c.push(a);const r=P(a,'shadowRoot');a=r&&r.activeElement;}return c;};";
 
 /// The `text` read's definition: one element's whitespace-normalised
 /// textContent with the subtree's script and style content excluded —
@@ -100,13 +154,37 @@ pub(crate) const OWN: &str = "const P=(e,k)=>\
 /// the `text=` locator's inventory share this one expression — one
 /// semantic, never two implementations of it.
 pub(crate) const TEXT_NORM: &str = "(function(e){let t='';\
-     const N=Node.prototype,E=Element.prototype;\
-     (function walk(n){for(const c of Reflect.get(N,'childNodes',n)){\
-     const y=Reflect.get(N,'nodeType',c);\
-     if(y===3){t+=c.data;}\
-     else if(y===1){const g=Reflect.get(E,'tagName',c).toUpperCase();\
-     if(g!=='SCRIPT'&&g!=='STYLE'){walk(c);}}}})(e);\
+     const N=Node.prototype,E=Element.prototype,G=Reflect.get;\
+     let n=G(N,'firstChild',e);\
+     while(n){const y=G(N,'nodeType',n);let d=null;\
+     if(y===3){t+=n.data;}\
+     else if(y===1){const g=G(E,'tagName',n).toUpperCase();\
+     if(g!=='SCRIPT'&&g!=='STYLE'){d=G(N,'firstChild',n);}}\
+     while(!d&&n){d=G(N,'nextSibling',n);\
+     if(!d){n=G(N,'parentNode',n);if(n===e)n=null;}}\
+     n=d;}\
      return t.replace(/\\s+/g,\" \").trim();})";
+
+/// What a read of every match takes: all of them, or the one that a
+/// trailing `~<n>` names, if there are so many.
+pub(crate) fn picked_of<T>(matched: Vec<T>, ordinal: Option<u64>) -> Vec<T> {
+    match ordinal {
+        None => matched,
+        Some(at) => matched
+            .into_iter()
+            .nth(at as usize - 1)
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// The same of a script's list expression.
+pub(crate) fn picked_list(list: &str, ordinal: Option<u64>) -> String {
+    match ordinal {
+        None => format!("[...{list}]"),
+        Some(at) => format!("[...{list}].slice({},{at})", at - 1),
+    }
+}
 
 /// One `css=`/`testid=` floor locator's pieces: the raw selector, its
 /// JSON-quoted spelling for scripts, and the ordinal a raw ordinal
@@ -187,12 +265,15 @@ pub enum PageError {
     )]
     OutsideWindow(String, f64, f64),
     #[error(
-        "the frame {0:?} matched shows a document of another origin, which `in-frame` does not enter: open its address itself"
+        "the frame {0:?} matched shows a document of another origin or one that did not load, which `in-frame` does not enter: open its address itself"
     )]
     FrameElsewhere(String),
     /// An action the element did not take, and why.
     #[error("{0}")]
     NoEffect(String),
+    /// The page closed itself or went to another under the step.
+    #[error("{0}")]
+    PageGone(String),
     #[error("the screenshot failed: {0}")]
     ScreenshotFailed(String),
     #[error("the eval script threw: {0}")]
@@ -250,14 +331,25 @@ pub enum PageError {
          asks for different ones"
     )]
     ProcessOptionsFrozen(String),
-    #[error("the key chord {0:?} names no key the input layer dispatches")]
+    #[error(
+        "the key chord {0:?} names no key: Enter, Tab, Escape, Space, Backspace, Delete, Home, End, PageUp, PageDown, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, a letter or a digit do"
+    )]
     KeyUnknown(String),
     #[error("a cookie named {0:?} matched {1} cookies, not one")]
     CookieUnmatched(String, usize),
-    #[error("the browser refused to store the cookie {0:?}")]
+    #[error("the browser refused to store the cookie {0}")]
     CookieWriteFailed(String),
-    #[error("no response matched {0:?}")]
-    ResponseUnmatched(String),
+    /// The browser gave up a font face of the document.
+    #[error("the font {0} could not be loaded")]
+    FontFailed(String),
+    /// What a step gives the browser to set is nothing it knows.
+    #[error("the browser takes no {0}")]
+    Unusable(String),
+    #[error("no response matched {0:?}{1}")]
+    ResponseUnmatched(String, String),
+    /// An `in-frame` locator that matched an element of another kind.
+    #[error("the element {0:?} matched is no frame")]
+    NotAFrame(String),
     #[error("the download failed: {0}")]
     DownloadFailed(String),
     #[error("the main document's response body is unavailable: {0}")]
@@ -464,6 +556,11 @@ pub trait BrowserDriver {
     ) -> Result<(), PageError>;
     fn wait_load(&mut self, state: LoadState, timeout: Duration) -> Result<(), PageError>;
     fn page_url(&mut self) -> Result<String, PageError>;
+    /// The address that did not load, where the current page is the
+    /// browser's own error page for it: nothing on it is the site's.
+    fn error_page(&mut self) -> Result<Option<String>, PageError> {
+        Ok(None)
+    }
     fn page_title(&mut self) -> Result<String, PageError>;
     fn count(&mut self, locator: &str) -> Result<u64, PageError>;
     fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError>;
@@ -506,13 +603,22 @@ pub trait BrowserDriver {
     /// when `all`, else the one match.
     fn read_box(&mut self, target: &str, all: bool)
     -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
-    /// The same boxes in page coordinates: viewport boxes plus the
-    /// scroll offsets, the space a clip captures in.
+    /// The same boxes in page coordinates, the space a clip captures in:
+    /// viewport boxes plus the scroll offsets, and a frame's place added.
+    /// With `from_window`, as they lie in the window.
     fn read_page_box(
         &mut self,
         target: &str,
         all: bool,
+        from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
+    /// How many pixels of a screenshot make a CSS pixel.
+    fn pixel_ratio(&mut self) -> f64;
+    /// Whether the page goes on to the left of where it starts, as one
+    /// written from right to left does.
+    fn runs_left(&mut self) -> bool {
+        false
+    }
     /// `overflow-x`: scroll and client extents of the page, or of the
     /// one scroll container `within` names.
     fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError>;
@@ -539,15 +645,19 @@ pub trait BrowserDriver {
         tags: &[String],
         timeout: Duration,
     ) -> Result<Vec<AxeViolation>, PageError>;
-    /// `screenshot`: the PNG bytes of exactly one scope. With
-    /// `freeze_animations`, CSS animations and transitions hold their
-    /// non-animated state for the capture and are released after it,
-    /// on the channel `emulate text-zoom` rides.
-    fn screenshot(
-        &mut self,
-        shot: &crate::geometry::Shot,
-        freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError>;
+    /// `screenshot`: the PNG bytes of exactly one scope.
+    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError>;
+
+    /// Hold the page's CSS animations and transitions at their
+    /// non-animated state, or let them go again: a picture and the places
+    /// read for it are of one state then. On the channel `emulate
+    /// text-zoom` rides.
+    fn freeze(&mut self, hold: bool) -> Result<(), PageError>;
+    /// Once a `screenshot` and what is read for it are done: the page as
+    /// it was laid out before.
+    fn settle_window(&mut self) -> Result<(), PageError> {
+        Ok(())
+    }
     /// `eval`: run one script, answer its JSON text, within the bound.
     fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError>;
     /// `init-script`: install on every page the context opens from here
@@ -623,7 +733,12 @@ pub trait BrowserDriver {
         "the focus elsewhere".to_owned()
     }
     /// Run the children of an `in-frame` against one frame's document.
-    fn enter_frame(&mut self, target: &str) -> Result<(), PageError>;
+    fn enter_frame(&mut self, target: &str, timeout: Duration) -> Result<(), PageError>;
+    /// Hold a read behind a page an action left arriving, so that half a
+    /// document never answers for the whole.
+    fn await_arrival(&mut self, _timeout: Duration) -> Result<(), PageError> {
+        Ok(())
+    }
     fn leave_frame(&mut self) -> Result<(), PageError>;
     /// `wait <target> <state>`: poll to the condition or the deadline;
     /// the answer is the ms it took.
@@ -749,8 +864,8 @@ pub trait BrowserDriver {
     fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
         (Vec::new(), None)
     }
-    /// Whether the document sets the next step's limit itself.
-    fn limit_written(&mut self, _written: bool) {}
+    /// The time the next step has, and whether the document itself sets it.
+    fn limit_step(&mut self, _bound: Option<Duration>, _written: bool) {}
     /// End a watch whose block ended before it was read: a later step is
     /// not to be judged by it.
     fn disarm(&mut self, _armed: Armed) {}
@@ -824,12 +939,15 @@ const OPENING_EVENTS: &[&str] = &[
     "Page.frameStoppedLoading",
     "Page.downloadWillBegin",
     "Network.loadingFailed",
+    "Network.requestWillBeSent",
+    "Network.responseReceived",
 ];
 
 /// What tells that the page a `goto` or `reload` brings has loaded, in
 /// the order it happened.
 const LANDING_EVENTS: &[&str] = &[
     "Page.frameNavigated",
+    "Page.domContentEventFired",
     "Page.loadEventFired",
     "Network.loadingFailed",
 ];
@@ -843,6 +961,31 @@ struct Opening {
     stands: bool,
     /// It is there, or came to nothing.
     settled: bool,
+    /// The address it was asked of.
+    address: Option<String>,
+    /// What the browser gave as the reason it could not load it.
+    why: Option<String>,
+    /// The address the browser shows its own error page for.
+    unreachable: Option<String>,
+    /// The status its answer came with.
+    status: Option<u64>,
+    /// Its answer is one a browser keeps the page for: none at all, or a
+    /// file.
+    keeps_page: bool,
+    /// It said it is a file to save.
+    attached: bool,
+}
+
+fn is_attachment(headers: &serde_json::Map<String, Json>) -> bool {
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("content-disposition")
+            && value.as_str().is_some_and(|value| {
+                value
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("attachment")
+            })
+    })
 }
 
 impl Opening {
@@ -860,11 +1003,41 @@ impl Opening {
             {
                 *self = Self {
                     coming: named("/loaderId").map(str::to_owned),
+                    address: named("/url").map(str::to_owned),
                     ..Self::default()
                 };
             }
+            // A redirect asks another address under the same request.
+            "Network.requestWillBeSent" if coming.is_some() && named("/requestId") == coming => {
+                self.address = named("/request/url").map(str::to_owned);
+            }
+            "Network.responseReceived" if coming.is_some() && named("/requestId") == coming => {
+                self.status = event
+                    .params
+                    .pointer("/response/status")
+                    .and_then(Json::as_u64);
+                let headers = event
+                    .params
+                    .pointer("/response/headers")
+                    .and_then(Json::as_object);
+                let header = |wanted: &str| {
+                    headers.and_then(|all| {
+                        all.iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                            .and_then(|(_, value)| value.as_str())
+                    })
+                };
+                self.attached = headers.is_some_and(is_attachment);
+                self.keeps_page = matches!(self.status, Some(204 | 205))
+                    || self.attached
+                    || header("content-type").is_none_or(|value| !value.contains("html"));
+            }
             "Page.frameNavigated" if coming.is_some() => {
                 self.stands |= named("/frame/loaderId") == coming;
+                if named("/frame/id") == Some(&page.target_id) {
+                    let shown = named("/frame/unreachableUrl").map(str::to_owned);
+                    self.unreachable = shown.or(self.unreachable.take());
+                }
             }
             "Page.domContentEventFired" => self.settled |= self.stands,
             // A page the server answered nothing for, none or a file for
@@ -872,14 +1045,50 @@ impl Opening {
             "Page.frameStoppedLoading" | "Page.downloadWillBegin" => {
                 self.settled |= own && coming.is_some()
             }
-            "Network.loadingFailed" => {
-                self.settled |= coming.is_some()
-                    && named("/requestId") == coming
-                    && named("/errorText") == Some("net::ERR_ABORTED");
+            "Network.loadingFailed" if coming.is_some() && named("/requestId") == coming => {
+                match named("/errorText") {
+                    Some("net::ERR_ABORTED") => self.settled = true,
+                    why => self.why = why.map(str::to_owned),
+                }
             }
             _ => {}
         }
     }
+}
+
+/// The cause chromium's own error page shows, spelled as a navigation's
+/// failure spells it.
+pub(crate) fn error_code(page: &crate::session::Session) -> Option<String> {
+    let look = "document.querySelector('.error-code')?.textContent??''";
+    let params = json!({ "expression": look, "returnByValue": true });
+    let answer = page.evaluate_in_world(params, CALL_TIMEOUT).ok()?;
+    let code = crate::session::value_of(&answer).ok()?.ok()?;
+    let code = code.as_str()?.trim().replace("HTTP ERROR ", "HTTP ");
+    (!code.is_empty()).then_some(code)
+}
+
+/// Where a navigation to `url` had been sent on to, for one that failed:
+/// the address of `loader`'s last request, where it is another.
+fn led_to(sent: &Receiver<Event>, loader: Option<&str>, url: &str) -> String {
+    let named = |event: &Event, at: &str| {
+        event
+            .params
+            .pointer(at)
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+    let last = sent
+        .try_iter()
+        .filter(|event| {
+            named(event, "/loaderId").as_deref() == loader
+                && named(event, "/type").as_deref() == Some("Document")
+                && event.params.get("redirectResponse").is_some()
+        })
+        .last()
+        .and_then(|event| named(&event, "/request/url"));
+    last.filter(|last| last != url)
+        .map(|last| format!(" after a redirect to {last}"))
+        .unwrap_or_default()
 }
 
 /// The CDP page: the browser contexts the run or session holds — the
@@ -923,6 +1132,9 @@ pub struct CdpPage {
     /// driver moves it to the current page's own zone whenever a page
     /// becomes current.
     pub(crate) light_zone: Option<String>,
+    /// The media each page was told to be shown for: its features, and its
+    /// type.
+    pub(crate) media: BTreeMap<String, (Vec<Json>, Option<String>)>,
     /// The browser-process stance (certificate failures ignored) frozen
     /// at the first context a session opens; a later context asking for
     /// a different one is refused by name.
@@ -949,6 +1161,10 @@ pub struct CdpPage {
     pub(crate) pointer: (f64, f64),
     /// Whether the last action did what a person could not have.
     doubtful: bool,
+    /// Whether a capture past the window took the page's scrollbar.
+    pub(crate) beyond: bool,
+    /// When the last few `download` steps began.
+    pub(crate) downloads: VecDeque<Instant>,
     /// Whether the page left a step without an answer, by a script that
     /// may run without end.
     pub(crate) unanswered: bool,
@@ -962,6 +1178,8 @@ pub struct CdpPage {
     /// it could not be when it could not.
     pub(crate) net: Option<crate::waits::NetWatch>,
     pub(crate) net_error: Option<String>,
+    /// The load the last `goto` started, by the browser's own name.
+    pub(crate) gone_to: Option<String>,
     /// The request channel the external guard observes: its own
     /// subscription, so draining it never touches the idle accounting's.
     pub(crate) requests: Option<std::sync::mpsc::Receiver<crate::transport::Event>>,
@@ -971,6 +1189,15 @@ pub struct CdpPage {
     pub(crate) source: Option<crate::source::SourceWatch>,
     /// The url and name of the download the last take returned.
     pub(crate) last_download: Option<DownloadInfo>,
+    /// The page, and the address, that answered an action on light with
+    /// nothing to show in place of the page there was.
+    emptied: Option<(String, String, bool)>,
+    /// The last action's page had not come when its step ended.
+    arriving: bool,
+    /// Where the windows the pages opened were seen standing.
+    pub(crate) window_urls: Vec<String>,
+    /// The content type the page's last document was answered with.
+    answered_type: Option<String>,
     /// A persistent-profile run shares the browser's own default
     /// context: its jar is the reused profile's, so no context is
     /// created or disposed.
@@ -1079,6 +1306,7 @@ impl CdpPage {
             own_agent: None,
             zone: None,
             light_zone: None,
+            media: BTreeMap::new(),
             process_stance: None,
             responses: None,
             request_watch: None,
@@ -1091,16 +1319,23 @@ impl CdpPage {
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             doubtful: false,
+            beyond: false,
+            downloads: VecDeque::new(),
             unanswered: false,
             watch: Vec::new(),
             console: Vec::new(),
             console_lines: Vec::new(),
             net: None,
             net_error: None,
+            gone_to: None,
             requests: None,
             har: None,
             source: None,
             last_download: None,
+            emptied: None,
+            arriving: false,
+            window_urls: Vec::new(),
+            answered_type: None,
             shared_profile: false,
             inspector_sheet: None,
             css_on: false,
@@ -1236,10 +1471,12 @@ impl CdpPage {
         }
         self.pump_source();
         self.end_hung_script();
+        self.gone_to = None;
         let page = self.page_mut()?.clone();
         let landing = page.transport().subscribe_all(LANDING_EVENTS);
-        let loads = page.subscribe("Page.loadEventFired");
+        let loads = page.subscribe(reached_by(until));
         let answers = page.subscribe("Network.responseReceived");
+        let sent = page.subscribe("Network.requestWillBeSent");
         if let Some(guard) = &self.host_guard {
             guard.begin_navigation();
         }
@@ -1254,8 +1491,17 @@ impl CdpPage {
         let answered = match answered.map_err(|error| deadline(error, "the navigation", timeout)) {
             // The watch has its own word on how long a file may take.
             Err(PageError::TimedOut(..)) if self.awaits_file() => return Ok(()),
+            Err(PageError::Backend(Error::Protocol(why))) if why.contains("invalid URL") => {
+                return Err(PageError::NavigationFailed(format!(
+                    "{url:?} is no address a browser can go to"
+                )));
+            }
             answered => answered?,
         };
+        self.gone_to = answered
+            .get("loaderId")
+            .and_then(Json::as_str)
+            .map(str::to_owned);
         if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
             if !reason.is_empty() {
                 // An armed download owns an aborted navigation: the
@@ -1275,6 +1521,12 @@ impl CdpPage {
                 {
                     return Err(refused_by(guard, origin));
                 }
+                // An error answer without a body: what the server said.
+                if reason == "net::ERR_HTTP_RESPONSE_CODE_FAILURE"
+                    && let Ok(Some(status)) = self.heard_status(&answers)
+                {
+                    holds_page(status)?;
+                }
                 let reason = match reason {
                     "net::ERR_ABORTED" => {
                         "net::ERR_ABORTED: the address answers with a file or with nothing, not a \
@@ -1282,7 +1534,8 @@ impl CdpPage {
                     }
                     other => other,
                 };
-                return Err(PageError::NavigationFailed(reason.to_owned()));
+                let led = led_to(&sent, self.gone_to.as_deref(), url);
+                return Err(PageError::NavigationFailed(format!("{reason}{led}")));
             }
         }
         // A same-document navigation (a fragment hop) answers without a
@@ -1298,7 +1551,15 @@ impl CdpPage {
         self.inspector_sheet = None;
         let left = timeout.saturating_sub(started.elapsed());
         let loader = answered.get("loaderId").and_then(Json::as_str);
-        self.await_landing(&landing, &loads, loader, until, left, url)?;
+        let what = format!("the load of {url}");
+        let led = |error| match error {
+            PageError::NavigationFailed(why) => {
+                PageError::NavigationFailed(format!("{why}{}", led_to(&sent, loader, url)))
+            }
+            other => other,
+        };
+        self.await_landing(&landing, &loads, loader, until, left, &what)
+            .map_err(led)?;
         // A challenge the document landed on is passed before its
         // status is judged, within what the step's own deadline left.
         self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
@@ -1310,9 +1571,36 @@ impl CdpPage {
         // address asked for, never the one landed on: a navigation
         // that failed may leave a blank page too.
         if !(self.light() && url == "about:blank") {
-            self.fail_on_landed_status(&answers, true)?;
+            self.fail_on_landed_status(&answers, true)
+                .map_err(|error| self.of_later_page(error, loader, timeout))
+                .map_err(led)?;
         }
         self.apply_text_zoom()
+    }
+
+    /// A status the landed document answered may be that of a page the
+    /// one asked for went on to: the failure names where.
+    fn of_later_page(
+        &mut self,
+        error: PageError,
+        asked: Option<&str>,
+        timeout: Duration,
+    ) -> PageError {
+        let PageError::NavigationFailed(why) = error else {
+            return error;
+        };
+        let moved = self
+            .loader(timeout)
+            .ok()
+            .is_some_and(|now| asked.is_some_and(|asked| now != asked));
+        let at = moved
+            .then(|| self.read_json("JSON.stringify({u:location.href})").ok())
+            .flatten()
+            .and_then(|read| read.get("u").and_then(Json::as_str).map(str::to_owned));
+        PageError::NavigationFailed(match at {
+            Some(at) => format!("{why} at {at}, where the page went on to"),
+            None => why,
+        })
     }
 
     fn history_impl(
@@ -1332,7 +1620,7 @@ impl CdpPage {
         match which {
             History::Reload => {
                 let landing = page.transport().subscribe_all(LANDING_EVENTS);
-                let loads = page.subscribe("Page.loadEventFired");
+                let loads = page.subscribe(reached_by(until));
                 let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
                 self.frames.clear();
                 self.inspector_sheet = None;
@@ -1347,11 +1635,6 @@ impl CdpPage {
                 self.refused_landing(&answer, timeout)?;
             }
             History::Back | History::Forward => {
-                if until == LoadState::Domcontentloaded {
-                    return Err(PageError::WaitUnsupported(
-                        "wait-until=domcontentloaded".to_owned(),
-                    ));
-                }
                 let history = call_settled(&page, "Page.getNavigationHistory", json!({}), timeout)?;
                 let entries = history
                     .get("entries")
@@ -1399,7 +1682,7 @@ impl CdpPage {
                 self.settle_history(&answer, to, &left, until, timeout)?;
                 // At `commit` the document has not loaded: there is
                 // nothing to judge yet.
-                if until == LoadState::Load {
+                if until != LoadState::Commit {
                     self.refused_landing(&answer, timeout)?;
                 }
             }
@@ -1447,7 +1730,23 @@ impl CdpPage {
         ask: bool,
     ) -> Result<(), PageError> {
         if self.light() {
-            self.fail_on_error_status(answers, ask)
+            self.fail_on_error_status(answers, ask)?;
+            // A type light renders nothing of, as `+json`, would read as
+            // an empty page.
+            if let Some(kind) = self.answered_type.take()
+                && self.download.is_none()
+                && !matches!(
+                    kind.as_str(),
+                    "text/html" | "application/xhtml+xml" | "text/plain" | "application/json"
+                )
+                && self.shows_nothing()?
+            {
+                return Err(PageError::NavigationFailed(format!(
+                    "the light browser shows nothing of this {kind:?} answer: read it with \
+                         `http`, or use class full"
+                )));
+            }
+            Ok(())
         } else {
             match self.fail_on_document_status() {
                 // The document put another in its own place before it was
@@ -1481,14 +1780,35 @@ impl CdpPage {
             .last();
         let Some(last) = last else { return Ok(None) };
         let said = |at: &str| last.params.pointer(at);
-        // Chromium downloads such an answer; light stands on an empty page.
+        // Chromium downloads such an answer; light stands on an empty page,
+        // or shows the file as the site's page.
         let mime = said("/response/mimeType").and_then(Json::as_str);
-        if self.light() && self.download.is_none() && mime == Some("application/octet-stream") {
-            return Err(PageError::NavigationFailed(
-                "the answer is a file (application/octet-stream), not a page".to_owned(),
-            ));
+        if self.light() && self.download.is_none() {
+            let attached = said("/response/headers")
+                .and_then(Json::as_object)
+                .is_some_and(is_attachment);
+            if attached || mime == Some("application/octet-stream") {
+                let mime = mime.unwrap_or_default();
+                return Err(PageError::NavigationFailed(format!(
+                    "the answer is a file ({mime}), not a page"
+                )));
+            }
         }
         let status = said("/response/status").and_then(Json::as_u64);
+        self.answered_type = said("/response/headers")
+            .and_then(Json::as_object)
+            .map(|headers| {
+                headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                    .and_then(|(_, value)| value.as_str())
+                    .unwrap_or_default()
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+            });
         Ok(status.filter(|status| *status > 0))
     }
 
@@ -1627,6 +1947,36 @@ impl CdpPage {
         self.evaluate_json(&script)
     }
 
+    /// Refuse text the light engine drops without a word: it types into no
+    /// field of a shadow root, nor into one that takes a date or a color.
+    fn types_on_light(&mut self, keys: &[String]) -> Result<(), PageError> {
+        let types = |chord: &String| {
+            let text = key_of(chord).ok().and_then(|key| key.text);
+            text.is_some_and(|text| !text.contains(char::is_control))
+        };
+        if !keys.iter().any(types) {
+            return Ok(());
+        }
+        let script = format!(
+            "(function(){{{OWN}const e=Focus({doc}).at(-1);if(!e)return '{{}}';\
+             const field=/^(input|textarea)$/i.test(P(e,'tagName'));\
+             return JSON.stringify({{s:field&&!!M(e,'getRootNode').host,\
+             t:field&&/^(date|time|month|week|datetime-local|color|range)$/.test(e.type)?e.type:null}});}})()",
+            doc = self.doc_expr(),
+        );
+        let read = self.evaluate_json(&script)?;
+        let what = if read.get("s").and_then(Json::as_bool) == Some(true) {
+            "a field in a shadow root".to_owned()
+        } else if let Some(kind) = read.get("t").and_then(Json::as_str) {
+            format!("a field of type {kind}")
+        } else {
+            return Ok(());
+        };
+        Err(PageError::NoEffect(format!(
+            "the light class types nothing into {what}: `fill` sets it, or class full types"
+        )))
+    }
+
     /// Let the page draw once: the browser tells it of a wheel, a scroll and
     /// a new size with its next frame, and the step's effect is there for
     /// the one after. A page that draws nothing is not waited for.
@@ -1714,7 +2064,7 @@ impl CdpPage {
                     "returnByValue": false,
                     "objectGroup": GROUP,
                 }),
-                CALL_TIMEOUT,
+                page.patience(),
             )?;
             let Some(kept) = kept.pointer("/result/objectId") else {
                 return Ok(Vec::new());
@@ -1937,71 +2287,30 @@ impl CdpPage {
                 });
         }
         self.single(target)?;
-        let (_, quoted, _) = self.parts(target)?;
-        // The frame path resolves a remote object instead of walking
-        // the DOM tree, so both are prepared before the session borrow.
-        let framed = !self.frames.is_empty();
-        let expression = framed.then(|| self.element_expr(target)).transpose()?;
+        let expression = self.element_expr(target)?;
         let page = self.session()?;
-        if !framed {
-            page.call("DOM.enable", json!({})).map_err(backend)?;
-            // The document root and the query over it can straddle a
-            // navigation commit; the re-fetch answers from the new
-            // document where the old root's id no longer does.
-            let mut attempt = 0;
-            loop {
-                let document = page
-                    .call("DOM.getDocument", json!({ "depth": 0 }))
-                    .map_err(backend)?;
-                let root = document
-                    .pointer("/root/nodeId")
-                    .and_then(Json::as_i64)
-                    .ok_or_else(|| {
-                        PageError::Backend(Error::Protocol(
-                            "DOM.getDocument named no root node".into(),
-                        ))
-                    })?;
-                match page.call(
-                    "DOM.querySelector",
-                    json!({ "nodeId": root, "selector": quoted.trim_matches('"') }),
-                ) {
-                    Ok(found) => {
-                        return found
-                            .get("nodeId")
-                            .and_then(Json::as_i64)
-                            .filter(|id| *id != 0)
-                            .ok_or_else(|| PageError::LocatorZero(target.to_owned()));
-                    }
-                    Err(error) if attempt == 0 && stale_node(&error) => {
-                        attempt += 1;
-                        std::thread::sleep(STALE_RETRY);
-                    }
-                    Err(other) => return Err(backend(other)),
-                }
-            }
-        } else {
-            let out = page
-                .evaluate_in_world(
-                    json!({ "expression": expression, "returnByValue": false }),
-                    CALL_TIMEOUT,
-                )
-                .map_err(backend)?;
-            let object = out
-                .pointer("/result/objectId")
-                .and_then(Json::as_str)
-                .ok_or_else(|| {
-                    PageError::Backend(Error::Protocol(
-                        "the frame element resolved to no object".into(),
-                    ))
-                })?;
-            let node = page
-                .call("DOM.requestNode", json!({ "objectId": object }))
-                .map_err(backend)?;
-            node.get("nodeId")
-                .and_then(Json::as_i64)
-                .filter(|id| *id != 0)
-                .ok_or_else(|| PageError::LocatorZero(target.to_owned()))
-        }
+        let out = page
+            .evaluate_in_world(
+                json!({ "expression": expression, "returnByValue": false }),
+                page.patience(),
+            )
+            .map_err(backend)?;
+        // The page took the element away since it was counted.
+        let object = out
+            .pointer("/result/objectId")
+            .and_then(Json::as_str)
+            .ok_or_else(|| PageError::LocatorZero(target.to_owned()))?;
+        // A node has an id only once its document was asked for.
+        page.call("DOM.enable", json!({})).map_err(backend)?;
+        page.call("DOM.getDocument", json!({ "depth": 0 }))
+            .map_err(backend)?;
+        let node = page
+            .call("DOM.requestNode", json!({ "objectId": object }))
+            .map_err(backend)?;
+        node.get("nodeId")
+            .and_then(Json::as_i64)
+            .filter(|id| *id != 0)
+            .ok_or_else(|| PageError::LocatorZero(target.to_owned()))
     }
 
     /// The JS expression naming one element, for scripts that must
@@ -2052,15 +2361,21 @@ impl CdpPage {
                 hit_point!(),
                 "const own=h=>{if(h===e||M(e,'contains',h))return true;\
              const l=M(h,'closest','label');return !!l&&l.control===e;};\
+             const brief=(k,s)=>s.length>200?' (its '+(k==='#'?'id':'class')+' of '+s.length+' characters)':k+s;\
              const name=h=>{const c=P(h,'classList');return P(h,'tagName').toLowerCase()+\
-             (P(h,'id')?'#'+P(h,'id'):c.length?'.'+c[0]:'');};\
+             (P(h,'id')?brief('#',P(h,'id')):c.length?brief('.',c[0]):'');};\
              const w=P(e,'ownerDocument').defaultView,g=globalThis;\
-             if(g.wpDown)g.wpDown.off();\
+             if(Object.hasOwn(g,'wpDown'))g.wpDown.off();\
              const heard=v=>{if(!v.isTrusted||g.wpDown.seen)return;g.wpDown.seen=1;const path=v.composedPath(),h=path[0];\
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&h.nodeType===1&&!own(h))g.wpDown.got=name(h);};\
-             g.wpDown={off:()=>w.removeEventListener('mousedown',heard,true)};\
-             w.addEventListener('mousedown',heard,true);\
+             const came=v=>{if(!v.isTrusted||g.wpDown.up)return;g.wpDown.up=1;const path=v.composedPath(),h=path[0];\
+             let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
+             if(!path.includes(e)&&!up&&!own(h))g.wpDown.lost=h.nodeType===1?name(h):'the page';};\
+             const down={off:()=>{w.removeEventListener('mousedown',heard,true);\
+             w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
+             Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
+             w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
              const h=at(hit(e));\
              if(!h||own(h))return JSON.stringify({done:1});\
              return JSON.stringify({i:M(h,'contains',e),o:name(h)});}"
@@ -2079,24 +2394,56 @@ impl CdpPage {
     /// What got the click just dispatched, where the target moved from
     /// under it after [`Self::over`] had looked: a clause as there. A page
     /// the click has left says nothing.
-    fn missed(&mut self, target: &str) -> String {
+    fn missed(&mut self, target: &str, button: Button) -> String {
         let read = self.session().and_then(|page| {
             page.evaluate_in_world(
                 json!({
-                    "expression": "(d=>{if(d)d.off();return d&&d.got||'';})(globalThis.wpDown)",
+                    "expression": "(d=>{if(d)d.off();return d?d.got||(d.lost?'!'+d.lost:''):'';})(Object.hasOwn(globalThis,'wpDown')&&globalThis.wpDown)",
                     "returnByValue": true,
                 }),
                 OPENING_ROUND,
             )
             .map_err(backend)
         });
-        read.ok()
-            .and_then(|out| {
-                let name = out.pointer("/result/value")?.as_str()?;
-                (!name.is_empty())
-                    .then(|| format!("; {target} moved as it was clicked: {name} got the click"))
-            })
-            .unwrap_or_default()
+        let read = read.ok();
+        let told = read
+            .as_ref()
+            .and_then(|out| out.pointer("/result/value")?.as_str())
+            .unwrap_or_default();
+        match told.strip_prefix('!') {
+            // Another button's click has other names.
+            Some(_) if button != Button::Left => String::new(),
+            Some("nothing") => format!(
+                "; the page took {target} away as it was pressed, and no click on it was seen"
+            ),
+            // The press was the target's, and the page changed before the
+            // release.
+            Some(lost) => format!(
+                "; the page covered or replaced {target} as it was pressed: {lost} got the click"
+            ),
+            None if told.is_empty() => String::new(),
+            None => format!("; {target} moved as it was clicked: {told} got the click"),
+        }
+    }
+
+    /// That the browser kept a form back for a field that is not valid,
+    /// which it tells that field and a person, where the click of `read`
+    /// was to send one.
+    fn held_form(&mut self, read: &Json) -> Option<String> {
+        let field = read.get("f").and_then(Json::as_str)?;
+        let told = self
+            .session()
+            .ok()?
+            .evaluate_in_world(
+                json!({
+                    "expression": "Object.hasOwn(globalThis,'wpHeld')&&globalThis.wpHeld()",
+                    "returnByValue": true,
+                }),
+                OPENING_ROUND,
+            )
+            .ok()?;
+        (told.pointer("/result/value").and_then(Json::as_bool) == Some(true))
+            .then(|| format!("; the browser does not send its form while {field} is not valid"))
     }
 
     /// Where a pointer meets the one element a locator matches (its
@@ -2105,13 +2452,17 @@ impl CdpPage {
     /// a frame counts from the frame's content, so the frame's place, its
     /// border and padding and its scale are added up the frame chain.
     pub(crate) fn center(&mut self, target: &str) -> Result<(f64, f64), PageError> {
-        let read = self.act_eval(
-            target,
-            concat!(
-                "if(![e,...M(e,'querySelectorAll','*')].some(e=>M(e,'getClientRects').length))\
+        let mut read;
+        let mut again = 0;
+        loop {
+            read = self.act_eval(
+                target,
+                concat!(
+                    "if(!P(e,'isConnected'))return JSON.stringify({g:1});\
+                 if(![e,...M(e,'querySelectorAll','*')].some(e=>M(e,'getClientRects').length))\
                  return JSON.stringify({b:0});",
-                hit_point!(),
-                "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView,o=0;\
+                    hit_point!(),
+                    "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView,o=0;\
              const gone=()=>{if(x<0||y<0||x>=w.innerWidth||y>=w.innerHeight)o=1;};gone();\
              while(w&&w!==w.parent&&w.frameElement){\
              const k=w.frameElement,f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
@@ -2119,8 +2470,19 @@ impl CdpPage {
              y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*(f.height/k.offsetHeight||1);\
              w=w.parent;gone();}\
              return JSON.stringify({x:x,y:y,o:o});"
-            ),
-        )?;
+                ),
+            )?;
+            // The page may draw its elements anew as one is looked up.
+            if read.get("g").is_none() || again == 5 {
+                break;
+            }
+            again += 1;
+        }
+        if read.get("g").is_some() {
+            return Err(PageError::PageGone(format!(
+                "the page replaced {target} each time it was looked up"
+            )));
+        }
         self.resolved(target, &read)?;
         laid_out(target, &read)?;
         let at = |key: &str| {
@@ -2223,14 +2585,22 @@ pub(crate) fn box_took(
 ) -> Result<(), PageError> {
     let until = Instant::now() + BOX_SETTLE;
     let disabled = before.get("d").and_then(Json::as_bool) == Some(true);
+    let mut held = false;
     loop {
         let Ok(state) = read() else { return Ok(()) };
         let Ok(checked) = box_checked(target, &state) else {
             return Ok(());
         };
         if checked != uncheck {
-            return Ok(());
+            // A page may take the click back in a task of its own.
+            if held {
+                return Ok(());
+            }
+            held = true;
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
         }
+        held = false;
         if disabled || Instant::now() >= until {
             return Err(PageError::NoEffect(format!(
                 "{target} stayed {} after the click{}{over}",
@@ -2242,11 +2612,31 @@ pub(crate) fn box_took(
     }
 }
 
+/// What a `click` asks of its element first: whether it is disabled,
+/// whether it is not shown, what keeps a person from it, and the field that keeps the form it sends
+/// from being sent.
+const CLICKED: &str = "\
+     let h=false;for(let p=e;p&&!h;p=P(p,'parentElement'))\
+     h=P(p,'ownerDocument').defaultView.getComputedStyle(p).display==='none';\
+     h=h||P(e,'ownerDocument').defaultView.getComputedStyle(e).visibility!=='visible';\
+     const b=M(e,'closest','button,input'),o=b&&/^(submit|image)$/.test(b.type)&&b.form;\
+     const i=o&&!M(o,'hasAttribute','novalidate')&&!M(b,'hasAttribute','formnovalidate')\
+     &&M(o,'querySelector','input:invalid,select:invalid,textarea:invalid');\
+     if(i){const w=P(e,'ownerDocument').defaultView;let held=false;\
+     const told=v=>{if(v.isTrusted)held=true;};w.addEventListener('invalid',told,true);\
+     Object.defineProperty(globalThis,'wpHeld',{configurable:true,\
+     value:()=>{w.removeEventListener('invalid',told,true);return held;}});}\
+     const own=P(e,'ownerDocument'),modal=M(own,'querySelector','dialog:modal');\
+     const kept=M(e,'closest','[inert]')?1:modal&&M(e,'getRootNode')===own&&!M(e,'closest','dialog:modal')?2:0;\
+     return JSON.stringify({d:!!M(e,'closest',':disabled'),h:h,k:kept,\
+     f:i?P(i,'localName')+(i.name.length>200||i.id.length>200?' (its name or id too long to show)':i.name?`[name=${i.name}]`:i.id?`#${i.id}`:''):undefined});";
+
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
      v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
-     /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
+     /^(button|submit|reset|image|checkbox|radio|file)$/.test(e.type)),\
+     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
      d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined,\
      m:e.minLength>0?e.minLength:undefined});";
 
@@ -2329,6 +2719,11 @@ pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), Pag
                  types into it"
             )));
         }
+        if is("f") {
+            return Err(PageError::NoEffect(format!(
+                "{target} is a file field: `upload` gives it a file"
+            )));
+        }
         return Err(PageError::NoEffect(format!(
             "{target} is no field: it holds no value to fill"
         )));
@@ -2340,6 +2735,13 @@ pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), Pag
         _ => Ok(()),
     }
 }
+
+/// Ask the page, character by character, whether it lets `VALUE` be typed.
+const TYPING_ASKED: &str = "const w=P(e,'ownerDocument').defaultView;let no=0;\
+     for(const c of Array.from(VALUE).slice(0,256)){\
+     if(!M(e,'dispatchEvent',new w.InputEvent('beforeinput',\
+     {bubbles:true,cancelable:true,composed:true,inputType:'insertText',data:c})))no=1;}\
+     return JSON.stringify({no:no});";
 
 /// Why a person could not type into the field a [`FIELD_STATE`] read
 /// found, if they could not.
@@ -2376,7 +2778,7 @@ fn no_frame(target: &str, read: &Json) -> PageError {
     if read.get("w").and_then(Json::as_bool) == Some(true) {
         return PageError::FrameElsewhere(target.to_owned());
     }
-    PageError::LocatorZero(format!("{target} as a frame"))
+    PageError::NotAFrame(target.to_owned())
 }
 
 /// The per-item cell extractors of a list read, as one script
@@ -2387,8 +2789,9 @@ impl CdpPage {
         for field in fields {
             let scope = match &field.of {
                 Some(of) => {
-                    let (_, inner, _) = self.parts(of)?;
-                    format!("e=>M(e,'querySelector',{inner})")
+                    let (_, inner, ordinal) = self.parts(of)?;
+                    let at = ordinal.unwrap_or(1) - 1;
+                    format!("e=>M(e,'querySelectorAll',{inner})[{at}]||null")
                 }
                 None => "e=>e".to_owned(),
             };
@@ -2460,8 +2863,8 @@ impl CdpPage {
         timeout: Duration,
         what: &str,
     ) -> Result<(), PageError> {
-        if self.light() || until != LoadState::Load {
-            return await_load(self.driver.transport(), loads, until, timeout, what);
+        if self.light() {
+            return await_load(self.driver.transport(), loads, timeout, what);
         }
         let page = self.page_mut()?.clone();
         let started = Instant::now();
@@ -2483,8 +2886,9 @@ impl CdpPage {
             if event.session_id.as_deref() != Some(&page.session_id) {
                 continue;
             }
-            if event.method == "Page.loadEventFired" {
-                if stands {
+            if event.method == "Page.loadEventFired" || event.method == "Page.domContentEventFired"
+            {
+                if stands && event.method == reached_by(until) {
                     return Ok(());
                 }
             } else if event.method == "Network.loadingFailed" {
@@ -2507,6 +2911,9 @@ impl CdpPage {
                 stands |= loader.is_none() || named.and_then(Json::as_str) == loader;
                 if loader.is_none() {
                     reading = named.and_then(Json::as_str).map(str::to_owned);
+                }
+                if stands && until == LoadState::Commit {
+                    return Ok(());
                 }
             }
         }
@@ -2536,14 +2943,18 @@ impl CdpPage {
                 .and_then(Json::as_str);
             // A document the browser could not load never reaches the
             // entry's address: its own error page stands there instead.
-            if committed && until == LoadState::Load {
+            if committed && until != LoadState::Commit {
                 self.refused_landing(answer, left)?;
             }
             // `commit` is the browser's own move to the entry: the
             // history's index names it, before the document has loaded.
             let reached = committed
                 && (until == LoadState::Commit
-                    || matches!(self.text("document.readyState").as_deref(), Ok("complete")))
+                    || match self.text("document.readyState").as_deref() {
+                        Ok("complete") => true,
+                        Ok("interactive") => until == LoadState::Domcontentloaded,
+                        _ => false,
+                    })
                 && match url {
                     Some(url) => {
                         matches!(self.text("location.href").as_deref(), Ok(href) if href == url)
@@ -2565,6 +2976,165 @@ impl CdpPage {
             }
             std::thread::sleep(HISTORY_POLL);
         }
+    }
+
+    fn guard_refused(&self) -> bool {
+        self.host_guard
+            .as_ref()
+            .zip(self.session.as_ref())
+            .is_some_and(|(guard, page)| guard.refused_navigation(&page.target_id).is_some())
+    }
+
+    /// Whether the run itself keeps `at` from loading: the guard, which
+    /// reports its own, or a route that aborts and was asked to.
+    fn refused_on_purpose(&mut self, at: &str) -> bool {
+        self.guard_refused()
+            || self
+                .contexts
+                .get(self.current)
+                .is_some_and(|context| crate::context::aborts(&context.routes.lock().unwrap(), at))
+    }
+
+    /// Push the document of the frame element `target` matches.
+    fn enter_frame_element(&mut self, target: &str) -> Result<(), PageError> {
+        self.gate(Capability::Dom)?;
+        if self.is_ax(target) || self.is_dom(target) {
+            let (object, _) = self.single_object(target)?;
+            let read = self.object_body(
+                &object,
+                1,
+                "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
+            )?;
+            if read.get("v").and_then(Json::as_bool) != Some(true) {
+                return Err(no_frame(target, &read));
+            }
+            // The frame expression must reach the same element across
+            // later evaluations, so the one retained handle parks on
+            // the page under its frame depth.
+            let index = self.frames.len();
+            self.keep_object(&object, index)?;
+            let gone = quote(&format!("{}{target}", frame_mark()))?;
+            self.frames.push(format!(
+                "((e)=>{{if(!e||!e.contentDocument)throw new Error({gone});\
+                 return e.contentDocument;}})\
+                 (Object.hasOwn(window,'__webprobeKeep')?window.__webprobeKeep[{index}]:null)"
+            ));
+            return Ok(());
+        }
+        let script = self.act_on(
+            target,
+            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
+        )?;
+        let read = self.evaluate_json(&script)?;
+        self.resolved(target, &read)?;
+        if read.get("v").and_then(Json::as_bool) != Some(true) {
+            return Err(no_frame(target, &read));
+        }
+        let (_, selector, ordinal) = self.parts(target)?;
+        let entered = frame_expr(&self.doc_expr(), target, &selector, ordinal)?;
+        // Read once now, which keeps this element and no later one.
+        self.evaluate_json(&format!("JSON.stringify({{v:!!{entered}}})"))?;
+        self.frames.push(entered);
+        Ok(())
+    }
+
+    /// Wait until `script` answers `true` over the current page.
+    fn until_told(&mut self, script: &str, timeout: Duration, what: &str) -> Result<(), PageError> {
+        let started = Instant::now();
+        loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
+            match self.reread(|page| page.text(script)) {
+                Ok(told) if told == "true" => return Ok(()),
+                Err(error) if !left_behind(&error) => return Err(error),
+                _ if started.elapsed() >= timeout => {
+                    let bound = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+                    return Err(PageError::TimedOut(what.to_owned(), bound));
+                }
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    /// Wait for the document of the frame just entered: the blank one a
+    /// frame stands with until its own has come answers every check that
+    /// something is not there. A lazy frame loads once scrolled to.
+    fn frame_arrived(&mut self, target: &str, timeout: Duration) -> Result<(), PageError> {
+        let come = format!(
+            "(d=>{{const e=d.defaultView&&d.defaultView.frameElement;\
+             if(e&&e.loading==='lazy')e.scrollIntoView();\
+             return String(d.readyState!=='loading'&&!(d.URL==='about:blank'&&e\
+             &&!e.hasAttribute('srcdoc')&&/^https?:/.test(e.src)))}})({})",
+            self.doc_expr()
+        );
+        let what = format!("the load of the document in the frame {target:?}");
+        self.until_told(&come, timeout, &what)
+    }
+
+    /// Whether light's `Tab` stopped on an element nobody can see, or
+    /// stayed where it was with one there to stop it: its walk passes
+    /// neither, where a browser's does.
+    fn tab_stuck(&mut self) -> Result<bool, PageError> {
+        let script = "(function(){const d=(DOC),e=d.activeElement;\
+             if(!e||e===d.body)return JSON.stringify({h:0});\
+             const hidden=x=>{const style=n=>n.ownerDocument.defaultView.getComputedStyle(n);\
+             if(/hidden|collapse/.test(style(x).visibility))return true;\
+             for(let n=x;n&&n.nodeType===1;n=n.parentElement){\
+             if(style(n).display==='none'||n.hidden===true\
+             ||(n.localName==='dialog'&&!n.hasAttribute('open')))return true;\
+             const p=n.parentElement;\
+             if(p&&p.localName==='details'&&!p.hasAttribute('open')\
+             &&n!==[...p.children].find(c=>c.localName==='summary'))return true;}\
+             return false;};\
+             const can='a[href],button,input,select,textarea,[tabindex]';\
+             const h=hidden(e)||e===window.__webprobeTab\
+             &&[...d.querySelectorAll(can)].some(x=>x!==e&&!x.disabled&&hidden(x));\
+             return JSON.stringify({h:h?1:0});})()"
+            .replace("DOC", &self.doc_expr());
+        let read = self.evaluate_json(&script)?;
+        Ok(read.get("h").and_then(Json::as_u64) == Some(1))
+    }
+
+    /// Whether the current page has no element and no text to show.
+    fn shows_nothing(&mut self) -> Result<bool, PageError> {
+        let empty = "String(!document.body||!document.body.firstElementChild\
+             &&!document.body.textContent.trim())";
+        Ok(self.reread(|page| page.text(empty))? == "true")
+    }
+
+    /// An action whose page could not be loaded fails: the browser shows
+    /// its own error page there, which reads as any page does.
+    fn opened(&mut self, opening: Opening) -> Result<(), PageError> {
+        if self.light() && opening.keeps_page {
+            let at = opening.address.clone().unwrap_or_default();
+            let attached = opening.attached;
+            self.emptied = self
+                .session
+                .as_ref()
+                .map(|page| (page.target_id.clone(), at, attached));
+        }
+        // The light engine shows a reset connection as status 0 and an
+        // error status with no body as an empty page.
+        let failed = opening.why.is_some() || opening.unreachable.is_some();
+        let why = match opening.status {
+            Some(0) => Some("the connection gave no answer".to_owned()),
+            Some(status @ 400..) if failed || (self.light() && self.shows_nothing()?) => {
+                Some(format!("HTTP {status}"))
+            }
+            _ => opening.why,
+        };
+        if why.is_none() && opening.unreachable.is_none() {
+            return Ok(());
+        }
+        let at = opening.unreachable.or(opening.address).unwrap_or_default();
+        if self.refused_on_purpose(&at) {
+            return Ok(());
+        }
+        let why = why.map_or_else(String::new, |why| format!(": {why}"));
+        Err(PageError::NavigationFailed(format!(
+            "the page it opened did not load{why} ({at})"
+        )))
     }
 
     /// The history navigation landed on nothing the site answered: the
@@ -2609,7 +3179,16 @@ impl CdpPage {
         Err(PageError::NavigationFailed(match said {
             _ if blocked => "net::ERR_BLOCKED_BY_CLIENT: a route aborted the document".to_owned(),
             Some(text) => text.to_owned(),
-            None => "the browser shows its own error page: the document did not load".to_owned(),
+            None => {
+                let cause = self
+                    .session
+                    .as_ref()
+                    .and_then(error_code)
+                    .map_or_else(String::new, |code| format!(": {code}"));
+                format!(
+                    "the browser shows its own error page: the document did not load{cause} ({unloaded})"
+                )
+            }
         }))
     }
 
@@ -2819,6 +3398,23 @@ impl BrowserDriver for CdpPage {
     }
 
     fn whose_silence(&mut self, error: PageError) -> PageError {
+        // Only the page itself closes a page in a browser of webprobe's
+        // own; in a person's, they may have.
+        if let PageError::Backend(Error::Protocol(why)) = &error {
+            let any = |words: &[&str]| words.iter().any(|word| why.contains(word));
+            if self.driver.owned().is_none()
+                && any(&["No target with given id", "Session with given id not found"])
+            {
+                return PageError::PageGone("the page closed itself".into());
+            }
+            if left_behind(&error) {
+                return PageError::PageGone(
+                    "the page left for another while the step worked on it: wait for what the \
+                     last page shows before this step"
+                        .into(),
+                );
+            }
+        }
         let PageError::Backend(Error::CallDeadline(said)) = error else {
             return error;
         };
@@ -2855,8 +3451,23 @@ impl BrowserDriver for CdpPage {
     }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
+        self.emptied = None;
+        self.arriving = false;
         let gone = self.goto_impl(url, until, timeout);
         self.stop_cancelled(&gone);
+        // Where full keeps the page it had, light may stand on an empty
+        // one, or show the file: a later read must not take it for the
+        // site's.
+        if self.light()
+            && let Err(PageError::NavigationFailed(why)) = &gone
+        {
+            let file = why.contains("the answer is a file");
+            let at = self.page_url().unwrap_or_default();
+            self.emptied = self
+                .session
+                .as_ref()
+                .map(|page| (page.target_id.clone(), at, file));
+        }
         gone
     }
 
@@ -2883,11 +3494,53 @@ impl BrowserDriver for CdpPage {
         if ready == "complete" || (state == LoadState::Domcontentloaded && ready != "loading") {
             return Ok(());
         }
-        await_load(self.driver.transport(), &loads, state, timeout, "the load")
+        await_load(self.driver.transport(), &loads, timeout, "the load")
     }
 
     fn page_url(&mut self) -> Result<String, PageError> {
         self.reread(|page| page.text("location.href"))
+    }
+
+    fn error_page(&mut self) -> Result<Option<String>, PageError> {
+        // Light leaves an empty page where a full browser keeps the one it
+        // had, so nothing missing there says anything.
+        if let Some((target, at, attached)) = self.emptied.clone()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|page| page.target_id == target)
+            && (self.shows_nothing()? || attached && self.page_url()? == at)
+        {
+            return Ok(Some(format!(
+                "the light browser left the page for what {at} answered and has nothing to read: goto again, or use class full"
+            )));
+        }
+        // Light's error page is a page of fixed markup at the address.
+        let shown = if self.light() {
+            "String(!!document.body&&document.body.innerHTML\
+             .startsWith('<h1>Navigation failed</h1><p>Reason: '))"
+        } else {
+            "String(location.protocol==='chrome-error:')"
+        };
+        if self.reread(|page| page.text(shown))? != "true" {
+            return Ok(None);
+        }
+        let at = if self.light() {
+            self.page_url()?
+        } else {
+            let tree = self
+                .page_mut()?
+                .call("Page.getFrameTree", json!({}))
+                .map_err(backend)?;
+            tree.pointer("/frameTree/frame/unreachableUrl")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        // What the guard refused is its own finding; a route's abort
+        // leaves the same error page as any other, not to be read.
+        Ok((!self.guard_refused())
+            .then(|| format!("this is the browser's own error page: {at} did not load")))
     }
 
     fn page_title(&mut self) -> Result<String, PageError> {
@@ -2902,9 +3555,10 @@ impl BrowserDriver for CdpPage {
         if self.is_dom(locator) {
             return self.dom_count(locator);
         }
-        let (selector, _) = self.selector(locator)?;
+        let (selector, ordinal) = self.selector(locator)?;
+        let list = picked_list(&format!("D.querySelectorAll({selector})"), ordinal);
         let script = format!(
-            "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
+            "(function(){{const D={doc};const l={list};\
              return JSON.stringify({{n:l.length}});}})()",
             doc = self.doc_expr(),
         );
@@ -3049,12 +3703,13 @@ impl BrowserDriver for CdpPage {
             }
             return Ok(rows);
         }
-        let (_, root, _) = self.parts(locator)?;
+        let (_, root, ordinal) = self.parts(locator)?;
+        let list = picked_list(&format!("D.querySelectorAll({root})"), ordinal);
         let cells = self.list_cells(fields)?;
         let limit = limit.map_or_else(|| "Infinity".to_owned(), |limit| limit.to_string());
         let script = format!(
             "(function(){{{OWN}const own=globalThis.__webprobeOwn=[];\
-             const D={doc};const l=D.querySelectorAll({root});const out=[];\
+             const D={doc};const l={list};const out=[];\
              const n=Math.min(l.length,{limit});\
              for(let i=0;i<n;i++){{const item=l[i];const row=[];{cells}out.push(row);}}\
              return JSON.stringify(out);}})()",
@@ -3091,8 +3746,22 @@ impl BrowserDriver for CdpPage {
         &mut self,
         target: &str,
         all: bool,
+        from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
-        self.read_page_box(target, all)
+        self.read_page_box(target, all, from_window)
+    }
+
+    fn runs_left(&mut self) -> bool {
+        let read = self.evaluate_json(
+            "(()=>{const s=document.scrollingElement;return JSON.stringify(!!s&&\
+             s.scrollWidth>s.clientWidth&&[s,document.body].some(e=>e&&getComputedStyle(e).direction==='rtl'));})()",
+        );
+        read.ok().and_then(|left| left.as_bool()) == Some(true)
+    }
+
+    fn pixel_ratio(&mut self) -> f64 {
+        let read = self.evaluate_json("JSON.stringify(window.devicePixelRatio)");
+        read.ok().and_then(|ratio| ratio.as_f64()).unwrap_or(1.0)
     }
 
     fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError> {
@@ -3125,12 +3794,16 @@ impl BrowserDriver for CdpPage {
         self.run_axe(bundle, scope, tags, timeout)
     }
 
-    fn screenshot(
-        &mut self,
-        shot: &crate::geometry::Shot,
-        freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError> {
-        self.screenshot(shot, freeze_animations)
+    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError> {
+        self.screenshot(shot)
+    }
+
+    fn freeze(&mut self, hold: bool) -> Result<(), PageError> {
+        self.freeze(hold)
+    }
+
+    fn settle_window(&mut self) -> Result<(), PageError> {
+        self.settle_window()
     }
 
     fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError> {
@@ -3156,19 +3829,24 @@ impl BrowserDriver for CdpPage {
         }
         // A disabled control ignores a person's click, so the words say so.
         // A read that fails says nothing: the click finds what is wrong.
-        let off = self
-            .act_checked(
-                target,
-                "return JSON.stringify({d:!!M(e,'closest',':disabled')});",
-            )
-            .is_ok_and(|read| read.get("d").and_then(Json::as_bool) == Some(true));
-        let off = if off {
-            "; it is disabled and ignores a click"
+        let read = self.act_checked(target, CLICKED).unwrap_or_default();
+        let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
+        let light = self.light() && !coordinate;
+        let kept = read.get("k").and_then(Json::as_u64);
+        let mut off = if holds("d") {
+            "; it is disabled and ignores a click".to_owned()
+        } else if light && holds("h") {
+            "; it is not shown, and a person could not click it".to_owned()
+        } else if light && kept == Some(1) {
+            "; it is inert, and a person could not click it".to_owned()
+        } else if light && kept == Some(2) {
+            "; it lies behind an open modal dialog, and a person could not click it".to_owned()
         } else {
-            ""
+            String::new()
         };
-        if self.light() && !coordinate {
+        if light {
             let said = self.click_node(target)?;
+            off.push_str(&self.held_form(&read).unwrap_or_default());
             self.doubtful = !off.is_empty();
             Ok(format!("{said}{off}"))
         } else {
@@ -3176,7 +3854,8 @@ impl BrowserDriver for CdpPage {
             let (x, y) = self.center(target)?;
             let mut over = self.over(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
-            let missed = self.missed(target);
+            let missed = self.missed(target, button);
+            off.push_str(&self.held_form(&read).unwrap_or_default());
             if over.is_empty() {
                 over = missed;
             }
@@ -3195,6 +3874,9 @@ impl BrowserDriver for CdpPage {
 
     fn watch_opening(&mut self) -> Result<(), PageError> {
         self.take_refused();
+        if let Some(guard) = &self.host_guard {
+            guard.begin_navigation();
+        }
         let page = self.session()?.clone();
         self.opening = Some(page.transport().subscribe_all(OPENING_EVENTS));
         Ok(())
@@ -3233,13 +3915,19 @@ impl BrowserDriver for CdpPage {
                 }
             }
             if opening.coming.is_none() || opening.settled {
+                self.opened(opening)?;
                 return Ok(true);
             }
             let left = until.saturating_duration_since(Instant::now());
             match page.transport().next(&events, left) {
                 Ok(event) => opening.note(&event, &page),
                 // The watch waits for what may be a file.
-                Err(_) => return Ok(self.awaits_file()),
+                Err(_) => {
+                    self.opened(opening)?;
+                    let came = self.awaits_file();
+                    self.arriving = !came;
+                    return Ok(came);
+                }
             }
         }
     }
@@ -3257,7 +3945,21 @@ impl BrowserDriver for CdpPage {
         let quoted = quote(value)?;
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
+        // Typing asks the page first, and a page that says no to a
+        // character gets none of it from a person. Not for a secret: told
+        // one character at a time, the page would spell it where nothing
+        // knows it again.
+        let cancelled = !self.driver.transport().holds_secret(value)
+            && act(self, target, &TYPING_ASKED.replace("VALUE", &quoted))?
+                .get("no")
+                .and_then(Json::as_u64)
+                == Some(1);
         if self.light() {
+            if cancelled {
+                return Err(PageError::NoEffect(format!(
+                    "{target} takes none of it: the page cancels the input (beforeinput)"
+                )));
+            }
             let node = self.node_id(target)?;
             self.session()?
                 .call("LP.fillNode", json!({ "nodeId": node, "text": value }))
@@ -3298,8 +4000,10 @@ impl BrowserDriver for CdpPage {
                  return JSON.stringify({v:VALUE});";
             act(self, target, &body.replace("VALUE", &quoted))?;
             let longer = longer(&read, value);
-            self.doubtful = locked(&read).is_some() || longer.is_some();
-            Ok(match locked(&read) {
+            let why = locked(&read)
+                .or_else(|| cancelled.then_some("the page cancels typing it (beforeinput)"));
+            self.doubtful = why.is_some() || longer.is_some();
+            Ok(match why {
                 Some(why) => format!("filled {target}, {why}: a person could not"),
                 None => format!("filled {target}{}", longer.unwrap_or_default()),
             })
@@ -3321,6 +4025,9 @@ impl BrowserDriver for CdpPage {
             self.focus(on)?;
         }
         let page = self.session()?.clone();
+        if self.light() {
+            self.types_on_light(keys)?;
+        }
         for chord in keys {
             let key = key_of(chord)?;
             let bits = modifier_bits(std::slice::from_ref(chord))?;
@@ -3336,6 +4043,13 @@ impl BrowserDriver for CdpPage {
                 "modifiers": bits,
             });
             set_key_fields(&mut down, &key);
+            let tabbed = self.light() && key.spelling == "Tab";
+            if tabbed {
+                self.evaluate_json(&format!(
+                    "JSON.stringify({{v:!!(window.__webprobeTab=({}).activeElement)}})",
+                    self.doc_expr()
+                ))?;
+            }
             // Control, Alt and Meta make a shortcut of a key: it types
             // nothing, as Shift alone still does.
             if let Some(text) = key.text.as_ref().filter(|_| bits & !SHIFT_BIT == 0) {
@@ -3349,6 +4063,13 @@ impl BrowserDriver for CdpPage {
             });
             set_key_fields(&mut up, &key);
             page.call("Input.dispatchKeyEvent", up).map_err(backend)?;
+            if tabbed && self.tab_stuck()? {
+                return Err(PageError::NoEffect(
+                    "light's Tab cannot pass an element nobody can see: check the keyboard order \
+                     on class full"
+                        .to_owned(),
+                ));
+            }
         }
         Ok(format!("pressed {}", keys.join(" ")))
     }
@@ -3363,11 +4084,22 @@ impl BrowserDriver for CdpPage {
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let focus = "M(e,'focus');return JSON.stringify({done:1});";
-        if self.is_custom(target)? {
-            self.act_in_page(target, focus)?;
+        // A page may answer the focus by moving it on, so only a focus that
+        // stayed where it was, elsewhere, says the element takes none.
+        let focus = "const top=()=>{let a=P(e,'ownerDocument').activeElement;\
+             while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;return a;};\
+             const had=top();M(e,'focus');const now=top();\
+             let up=now;while(up&&!M(e,'contains',up))up=up.getRootNode().host;\
+             return JSON.stringify({kept:had===now&&!up?1:0});";
+        let read = if self.is_custom(target)? {
+            self.act_in_page(target, focus)?
         } else {
-            self.act_checked(target, focus)?;
+            self.act_checked(target, focus)?
+        };
+        if read.get("kept").and_then(Json::as_u64) == Some(1) {
+            return Err(PageError::NoEffect(format!(
+                "{target} took no focus: it is disabled, hidden or nothing a person can focus"
+            )));
         }
         Ok(format!("focused {target}"))
     }
@@ -3375,8 +4107,9 @@ impl BrowserDriver for CdpPage {
     fn blur(&mut self) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         self.evaluate_json(
-            "(function(){const a=document.activeElement;\
-             if(a&&a.blur)a.blur();return JSON.stringify({done:1});})()",
+            &"(function(){const a=(DOC).activeElement;\
+              if(a&&a.blur)a.blur();return JSON.stringify({done:1});})()"
+                .replacen("DOC", &self.doc_expr(), 1),
         )?;
         Ok("blurred the active element".to_owned())
     }
@@ -3551,20 +4284,30 @@ impl BrowserDriver for CdpPage {
 
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let node = self.node_id(target)?;
-        if files.len() > 1 {
-            let read = self.act_eval(
-                target,
-                "return JSON.stringify({v:P(e,'multiple')===true?1:0});",
-            )?;
-            self.resolved(target, &read)?;
-            if read.get("v").and_then(Json::as_u64) != Some(1) {
-                return Err(PageError::NoEffect(format!(
-                    "{target} takes one file, having no `multiple`, and the step gives {}",
-                    files.len()
-                )));
-            }
+        let read = self.act_eval(
+            target,
+            "return JSON.stringify({f:P(e,'type')==='file'&&P(e,'localName')==='input'?1:0,\
+             v:P(e,'multiple')===true?1:0,w:P(e,'webkitdirectory')===true?1:0,\
+             d:M(e,'matches',':disabled')?1:0});",
+        )?;
+        self.resolved(target, &read)?;
+        let is = |key: &str| read.get(key).and_then(Json::as_u64) == Some(1);
+        if !is("f") {
+            return Err(PageError::NoEffect(format!("{target} is no file field")));
         }
+        if files.len() > 1 && !is("v") {
+            return Err(PageError::NoEffect(format!(
+                "{target} takes one file, having no `multiple`, and the step gives {}",
+                files.len()
+            )));
+        }
+        if is("w") && !self.light() {
+            return Err(PageError::NoEffect(format!(
+                "{target} asks for a folder, and an `upload` gives files, which leave it empty"
+            )));
+        }
+        // Read last: a read of the page's tree puts new ids on its nodes.
+        let node = self.node_id(target)?;
         let paths: Vec<String> = files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
@@ -3575,7 +4318,13 @@ impl BrowserDriver for CdpPage {
                 json!({ "files": paths, "nodeId": node }),
             )
             .map_err(backend)?;
-        Ok(format!("uploaded {} file(s) to {target}", files.len()))
+        self.doubtful = is("d");
+        let off = if is("d") {
+            "; it is disabled, and a person could not"
+        } else {
+            ""
+        };
+        Ok(format!("uploaded {} file(s) to {target}{off}", files.len()))
     }
 
     fn mouse_path(&mut self, target: &str, steps: u64) -> Result<String, PageError> {
@@ -3620,7 +4369,8 @@ impl BrowserDriver for CdpPage {
     fn mutate(&mut self, targets: &[String], hide: bool) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let action = if hide {
-            "P(e,'style').display='none';return JSON.stringify({done:1});"
+            "const s=P(e,'style');for(const [k,v] of [['transition','none'],\
+                         ['visibility','hidden'],['opacity','0']])s.setProperty(k,v,'important');return JSON.stringify({done:1});"
         } else {
             "M(e,'remove');return JSON.stringify({done:1});"
         };
@@ -3663,17 +4413,17 @@ impl BrowserDriver for CdpPage {
         let held = match (target, within) {
             (Some(target), _) => self.focus_held_over(
                 target,
-                "return JSON.stringify({v:document.activeElement===e});",
+                "return JSON.stringify({v:Focus(P(e,'ownerDocument')).includes(e)});",
             )?,
             (None, Some(within)) => self.focus_held_over(
                 within,
-                "return JSON.stringify({v:M(e,'contains',document.activeElement)});",
+                "return JSON.stringify({v:Focus(P(e,'ownerDocument')).some(a=>M(e,'contains',a))});",
             )?,
             (None, None) => self
-                .evaluate_json(
-                    "(function(){return JSON.stringify({v:document.activeElement\
-                     !==document.body});})()",
-                )?
+                .evaluate_json(&format!(
+                    "(function(){{const D={};return JSON.stringify({{v:D.activeElement!==D.body}});}})()",
+                    self.doc_expr()
+                ))?
                 .get("v")
                 .and_then(Json::as_bool)
                 .unwrap_or(false),
@@ -3682,46 +4432,43 @@ impl BrowserDriver for CdpPage {
     }
 
     fn focus_name(&mut self) -> String {
-        let name = "(function(){const h=document.activeElement;\
-             if(!h||h===document.body)return JSON.stringify({v:'no focus'});\
+        let name = "(function(){const D=DOC;let h=D.activeElement;\
+             while(h&&h.shadowRoot&&h.shadowRoot.activeElement)h=h.shadowRoot.activeElement;\
+             if(!h||h===D.body)return JSON.stringify({v:'no focus'});\
              return JSON.stringify({v:'the focus on '+h.localName+(h.id?'#'+h.id:h.classList.length?'.'+h.classList[0]:'')});})()";
-        let read = self.evaluate_json(name).ok();
+        let read = self
+            .evaluate_json(&name.replacen("DOC", &self.doc_expr(), 1))
+            .ok();
         let said = read.as_ref().and_then(|read| read.get("v")?.as_str());
         said.unwrap_or("the focus elsewhere").to_owned()
     }
 
-    fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
-        self.gate(Capability::Dom)?;
-        if self.is_ax(target) || self.is_dom(target) {
-            let (object, _) = self.single_object(target)?;
-            let read = self.object_body(
-                &object,
-                1,
-                "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
-            )?;
-            if read.get("v").and_then(Json::as_bool) != Some(true) {
-                return Err(no_frame(target, &read));
-            }
-            // The frame expression must reach the same element across
-            // later evaluations, so the one retained handle parks on
-            // the page under its frame depth.
-            let index = self.frames.len();
-            self.keep_object(&object, index)?;
-            self.frames
-                .push(format!("window.__webprobeKeep[{index}].contentDocument"));
+    fn enter_frame(&mut self, target: &str, timeout: Duration) -> Result<(), PageError> {
+        self.enter_frame_element(target)?;
+        let arrived = self.frame_arrived(target, timeout);
+        if arrived.is_err() {
+            self.frames.pop();
+        }
+        arrived
+    }
+
+    fn await_arrival(&mut self, timeout: Duration) -> Result<(), PageError> {
+        // A frame's own link is not waited for, but half of the document
+        // it brings must not answer either.
+        if !self.frames.is_empty() {
+            let parsed = format!("String(({}).readyState!=='loading')", self.doc_expr());
+            self.until_told(&parsed, timeout, "the arrival of the frame's document")?;
+        }
+        if !self.arriving {
             return Ok(());
         }
-        let script = self.act_on(
-            target,
-            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
+        let parsed = "String(document.readyState!=='loading')".to_owned();
+        self.until_told(
+            &parsed,
+            timeout,
+            "the arrival of the page the last action opened",
         )?;
-        let read = self.evaluate_json(&script)?;
-        self.resolved(target, &read)?;
-        if read.get("v").and_then(Json::as_bool) != Some(true) {
-            return Err(no_frame(target, &read));
-        }
-        let element = self.element_expr(target)?;
-        self.frames.push(format!("({element}).contentDocument"));
+        self.arriving = false;
         Ok(())
     }
 
@@ -3865,6 +4612,7 @@ impl BrowserDriver for CdpPage {
             locale,
             timezone,
             text_zoom,
+            false,
         )
     }
 
@@ -3903,8 +4651,9 @@ impl BrowserDriver for CdpPage {
         self.keep_files_impl(dir);
     }
 
-    fn limit_written(&mut self, written: bool) {
+    fn limit_step(&mut self, bound: Option<Duration>, written: bool) {
         self.limited = written;
+        self.driver.transport().limit(bound, written);
     }
 
     fn disarm(&mut self, armed: Armed) {
@@ -3967,26 +4716,22 @@ pub(crate) fn deadline(error: Error, what: &str, timeout: Duration) -> PageError
     }
 }
 
+/// The event that says a page has come to `state`.
+fn reached_by(state: LoadState) -> &'static str {
+    match state {
+        LoadState::Load => "Page.loadEventFired",
+        LoadState::Domcontentloaded => "Page.domContentEventFired",
+        LoadState::Commit => "Page.frameNavigated",
+    }
+}
+
 /// Await one load event, naming the state it waited for.
 pub(crate) fn await_load(
     transport: &crate::transport::Transport,
     loads: &std::sync::mpsc::Receiver<crate::transport::Event>,
-    state: LoadState,
     timeout: Duration,
     what: &str,
 ) -> Result<(), PageError> {
-    match state {
-        LoadState::Load => {}
-        LoadState::Domcontentloaded | LoadState::Commit => {
-            return Err(PageError::WaitUnsupported(format!(
-                "wait-until={}",
-                match state {
-                    LoadState::Domcontentloaded => "domcontentloaded",
-                    _ => "commit",
-                }
-            )));
-        }
-    }
     transport
         .next(loads, timeout)
         .map(|_| ())

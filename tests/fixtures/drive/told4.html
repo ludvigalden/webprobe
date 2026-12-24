@@ -1,0 +1,29 @@
+<!doctype html>
+<title>told4</title>
+<style>
+  body {
+    margin: 0;
+    background: #fff;
+  }
+  .box {
+    width: 100px;
+    height: 60px;
+    background: #f00;
+    margin: 20px auto;
+  }
+</style>
+<div class="box" id="near"></div>
+<form action="/sent">
+  <input name="email" type="email" required value="ann" /><button id="send">Send</button>
+</form>
+<button id="leave">Leave</button>
+<button id="ask">Ask</button>
+<div style="height: 3000px"></div>
+<div class="box" id="far"></div>
+<script>
+  leave.onclick = () => (location.href = "/login?next=/");
+  ask.onclick = () => fetch("/api/save", { method: "POST" });
+  console.error("order failed", 500, true, null, undefined, NaN, "E1");
+  console.log("total: %d items, 100%", 5, 7);
+  console.error(404);
+</script>

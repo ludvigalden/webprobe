@@ -1,0 +1,14 @@
+<!doctype html>
+<title>told24</title>
+<button id="add">Add</button>
+<div id="slot"></div>
+<script>
+  // The frame stands blank until its own slow document comes.
+  if (location.pathname === "/") document.getElementById("add").onclick = () => {
+    const frame = document.createElement("iframe");
+    frame.id = "late";
+    frame.src = "/late-frame";
+    document.getElementById("slot").append(frame);
+  };
+  else document.write('<li class="row">one</li>');
+</script>

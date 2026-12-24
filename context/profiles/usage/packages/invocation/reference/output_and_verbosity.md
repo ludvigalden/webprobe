@@ -9,16 +9,16 @@ works with any level. Both come from the command line only.
 - **`text`** (default): one line per reporting step, then the verdict.
 
   ```text
-  ok    page:main/3   primary button :: rgb(31, 95, 153)
-  FAIL  page:main/4   button at least 44px :: 40 ge 44 [width=320]
-  warn  page:main/1   remove css=#banner :: locator-zero (optional; elided)
-  ·     page:main/2   title = "Welcome"
+  warn   page/remove:6 remove :: locator-zero (optional; elided)
+  ·      page/title:7 title = Welcome
+  ok     page/expect:9 primary button :: rgb(31, 95, 153)
+  FAIL   page/widths/{width=320}/expect:13 button at least 44px :: 40 ge 44
   verdict: exit 1 fail — checks 2 executed / 2 sites
   elisions: optional misses 1; duration waits 0; eval uses 0; matrix cells skipped 0
   ```
 
-  Matrix runs suffix each line with the cell, for example
-  `[width=320 scheme=dark]`. Queue progress goes to stderr. The last
+  The number at the end of a path is the step's line in the document, and
+  the steps of a matrix carry their cell in it. Queue progress goes to stderr. The last
   line, `run: <folder>`, names the run's folder; `diff` and `runs pin`
   take its last part, the run id.
 
@@ -32,8 +32,8 @@ works with any level. Both come from the command line only.
   the stream:
 
   ```text
-  page:main/3   primary button ok 12ms
-  page:main/4   button height FAIL 5ms :: 40 ge 44 :: artifact=/…/artifacts/page-main-4.png
+  page/expect:9 primary button ok 12ms
+  page/expect:13 button height FAIL 5ms :: 40 ge 44 :: artifact=/…/artifacts/page-main-4.png
   {"schemaVersion":1,"code":1,"exit":"fail","reason":"fail (step 4)",…}
   ```
 
@@ -90,7 +90,7 @@ its `result`, filtered by the init level like steps.
 Every step produces one record with the same fields in every encoding;
 a multi-key `press` produces one record per key (see
 `document_anatomy.md`).
-The fields include a stable step path (for example `page:main/3.2`,
+The fields include a stable step path (for example `page/repeat[0]/expect:9`,
 with loop, matrix-cell, fragment and per-key segments), the source line, the
 node name, the label, the status (`ok`, `FAIL`, `warn`, `error` or
 `not-run`), a named code for anything other than `ok`, the observed and
@@ -159,8 +159,10 @@ screenshot, a download or a cookie jar whose bytes changed.
 
 `show=` on a capturing step controls only how that capture's value
 prints in `text` output: `value` (one line), `json`, `table` (a list of
-records), `path` (a screenshot or download path) or `none` (the label
-without the value). It never decides whether an event is written, and
+records), `path` (a screenshot or download path) or `none`, the same as
+no `show=`: the value on one line. To keep a
+value out of the output, capture it with `secret=#true` or run at
+`quiet`. It never decides whether an event is written, and
 `ndjson` and `json` always carry the value.
 
 ## `cache_key`
@@ -251,9 +253,13 @@ redacts secrets before encoding, so redaction holds in every encoding,
 at every level, and in every text artifact. It knows a value as it is
 written, in base64 of its own, and with any of its characters escaped
 as an address, a sent form, HTML, JSON or a quoted string escapes
-them, whichever ones the page or its server chose to escape. What changes a value in another way (reverses, hashes or
-cuts it, encodes it twice or together with other text, as `Basic`
-credentials are) shows what no redaction can know. Redacted values print as
+them, whichever ones the page or its server chose to escape. It also
+knows a value of several lines in the one line a text read makes of it,
+and one that can stand in a host name in small letters. What changes a
+value in another way (reverses, hashes or cuts it, writes it in other
+letters, with its accents apart from their letters, in hexadecimal, as `head-hex` does, or in the escapes of CSS,
+encodes it twice or together with other text, as `Basic` credentials
+are) shows what no redaction can know. Redacted values print as
 `«secret:<name>»`; comparisons on secrets run on the real values and
 print redacted operands. There is no flag that reveals them. A secret
 shorter than 4 bytes is refused rather than redacted (see

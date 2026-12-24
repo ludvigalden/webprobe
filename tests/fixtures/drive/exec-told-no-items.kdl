@@ -1,0 +1,11 @@
+// A check over each item of a list that has none fails.
+probe "told-no-items" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=.nowhere" as=rows { field "name" text; }
+        expect-fields "${rows}" label="each has a name" { is name ne ""; }
+        expect-ordered "${rows}" asc key=name
+    }
+}

@@ -1,0 +1,11 @@
+probe "told-patient" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#busy"
+        wait-text "css=#st" eq "Done" timeout-ms=20000
+        text "css=#st" as=shown
+        expect "${shown}" eq "Done"
+    }
+}

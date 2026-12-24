@@ -1,0 +1,9 @@
+probe "told-vendor-type" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/vendor-type"
+        text "css=body" as=b
+        expect "${b}" not-contains "zzz"
+    }
+}

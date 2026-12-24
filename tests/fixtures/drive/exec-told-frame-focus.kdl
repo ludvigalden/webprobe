@@ -1,0 +1,15 @@
+// The focus of a frame's document is its own, never the page's.
+probe "told-frame-focus" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#own" {
+            expect-focused none=#true label="none yet"
+            focus "css=#field"
+            expect-focused "css=#field"
+            expect-focused within="css=body"
+            expect-focused "css=#field" none=#true label="not this one"
+        }
+    }
+}

@@ -1,0 +1,10 @@
+probe "told-no-focus" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        focus "css=#first"
+        press "z" on="css=#off"
+        expect 1 eq 1
+    }
+}

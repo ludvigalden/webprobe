@@ -16,6 +16,7 @@ axe-toolchain.ndjson               valid
 axe.ndjson                         valid
 cancel-deadline.ndjson             valid
 cancel-goto.ndjson                 valid
+cancel-http.ndjson                 valid
 cancel-provider.ndjson             valid
 cancel-wait.ndjson                 valid
 capture-artifacts.ndjson           valid
@@ -29,6 +30,8 @@ context-journey-full.ndjson        valid
 context-same-page.ndjson           valid
 # a segment refused at vet is an invalid result: the wire line is valid
 context-light-refused.ndjson       valid
+dense-shot.ndjson                  valid
+deadline-steps.ndjson              valid
 deadline.ndjson                    valid
 # an empty line is no end of input
 empty-line.ndjson                  invalid=3 refused=violation
@@ -87,6 +90,8 @@ page-hangs.ndjson                  valid
 page-only-slow.ndjson              valid
 # line 3 is not JSON: the reader ends the session protocol-error (exit 6)
 protocol-error.ndjson              invalid=3 refused=violation
+provider-eof.ndjson                valid
+provider-told.ndjson               valid
 provider-callback-timeout.ndjson   valid
 provider-callback.ndjson           valid
 purpose-in-segment.ndjson          valid

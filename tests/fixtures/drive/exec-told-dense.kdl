@@ -1,0 +1,24 @@
+// A shot with several pixels to a CSS pixel is masked and read in CSS pixels.
+probe "told-dense" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  page {
+    viewport 700 300 dpr=2
+    goto "/"
+    screenshot as=plain scope=viewport
+    pixels "${plain}" sample at="130,130" as=red
+    pixels "${plain}" luminance at="100,100,60,60" as=lit
+    screenshot as=masked scope=viewport { mask "css=#hid" "css=#held"; }
+    pixels "${masked}" luminance at="100,100,60,60" as=dark
+    pixels "${masked}" luminance at="300,100,60,60" as=held
+    screenshot as=rect { rect 90 90 80 80; mask "css=#hid"; }
+    pixels "${rect}" luminance at="10,10,60,60" as=inner
+    pixels "${rect}" sample at="4,40" as=beside
+    expect "${red}" eq "rgb(255, 0, 0)"
+    expect "${lit}" eq "0.2126"
+    expect "${dark}" eq 0
+    expect "${held}" eq 0
+    expect "${inner}" eq 0
+    expect "${beside}" eq "rgb(0, 0, 255)"
+  }
+}

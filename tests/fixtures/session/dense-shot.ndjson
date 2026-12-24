@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"dense-shot"}
+{"v":1,"id":"w1","type":"run","kdl":"viewport 700 300 dpr=2\ngoto \"{{BASE}}/\"\neval \"document.body.innerHTML = '<style>body{margin:0;background:#00f}div{position:absolute;left:100px;top:100px;width:60px;height:60px;background:#f00}</style><div></div>'; 1\" reason=\"a page of two colours\"\nscreenshot as=shot scope=viewport\nset taken \"${shot}\""}
+{"v":1,"id":"w2","type":"run","kdl":"eval \"document.body.style.background = '#0f0'; 1\" reason=\"another page\"\nscreenshot as=other scope=viewport\npixels \"${taken}\" sample at=\"130,130\" as=within\nexpect \"${within}\" eq \"rgb(255, 0, 0)\"\npixels \"${taken}\" sample at=\"20,20\" as=beside\nexpect \"${beside}\" eq \"rgb(0, 0, 255)\""}
+{"v":1,"id":"c5","type":"close"}

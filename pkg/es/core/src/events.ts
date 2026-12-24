@@ -123,12 +123,19 @@ function requireString(value: unknown, key: string): string {
 	return value;
 }
 
+/** Whether the binary wrote a secret's marker in a field's place. */
+export function isRedacted(value: unknown): boolean {
+	return typeof value === "string" && value.startsWith("«secret:");
+}
+
 function numberOrNull(
 	object: Record<string, unknown>,
 	key: string,
 ): number | null {
 	const value = object[key];
 	if (value === null || value === undefined) return null;
+	// A number that equals a secret is written as the secret's marker.
+	if (isRedacted(value)) return null;
 	if (typeof value !== "number" || !Number.isInteger(value)) {
 		throw new ResultContractError(`${key} is not an integer`);
 	}

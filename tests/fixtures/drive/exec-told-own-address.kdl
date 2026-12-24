@@ -1,0 +1,13 @@
+// What a page holds itself is asked of no other origin.
+probe "told-own-address" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard external=block
+  page {
+    goto "/"
+    click "css=#own"
+    wait-text "css=#told" eq "given made"
+    text "css=#told" as=told
+    expect "${told}" eq "given made"
+  }
+}

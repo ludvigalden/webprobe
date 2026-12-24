@@ -293,7 +293,8 @@ fn drain<R: std::io::Read>(stream: Option<&mut R>) -> Vec<u8> {
     }
 }
 
-/// The tail of a tool's stderr, what a failure message carries.
+/// The tail of a tool's stderr, what a failure message carries. One that
+/// was cut starts at a word: half a secret would not be known as one.
 fn tail(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim();
@@ -301,7 +302,13 @@ fn tail(bytes: &[u8]) -> String {
     while !text.is_char_boundary(cut) {
         cut += 1;
     }
-    text[cut..].to_owned()
+    if cut == 0 {
+        return text.to_owned();
+    }
+    text[cut..].split_once(char::is_whitespace).map_or_else(
+        || format!("(a word of {} bytes, left out)", text.len()),
+        |(_, whole)| whole.to_owned(),
+    )
 }
 
 /// Resolve the pinned axe-core bundle text through the toolchain. The

@@ -1,0 +1,22 @@
+// A picture shows the whole element, and leaves the page as it was.
+probe "told-shot" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=warn
+    page {
+        goto "/"
+        viewport 800 600
+        box "css=#near" as=before
+        screenshot as=near target="css=#near"
+        screenshot as=far target="css=#far"
+        box "css=#near" as=after
+        pixels "${far}" sample at="1,30" as=left
+        pixels "${far}" sample at="98,30" as=right
+        pixels "${near}" sample at="1,30" as=start
+        pixels "${near}" sample at="98,30" as=end
+        print "${left} ${right} ${start} ${end}"
+        expect "${left} ${right}" eq "${start} ${end}"
+        expect "${left}" eq "${right}"
+        expect "${after.x}" eq "${before.x}"
+    }
+}

@@ -36,7 +36,8 @@ about arranging it into a test.
    ```
    The read-back binds `status`, `url`, `body`, the browser's own
    `headers` by lower-case name (`${req.headers.x-robots-tag}`), and a
-   JSON body's fields as `json` (`${req.json.state}`), as `http` binds
+   JSON body's fields as `json` (`${req.json.state}`; a key with `_` or
+   another sign in quotes, `#"${req.json["order_id"]}"#`), as `http` binds
    them: a check reads what the browser received, not a second request.
    The pattern is a glob over the request's whole absolute URL —
    scheme, host, port, path and query — and it must match all of it:
@@ -50,7 +51,7 @@ about arranging it into a test.
    per `is` row. Its operand can be one record (a named `cookies`
    read, a single `style` read, an `http` answer's
    `${req.headers}`) or a list of records, where every record must
-   hold each row. `expect-focused` asserts the active element,
+   hold each row; an empty list fails. `expect-focused` asserts the active element,
    `expect-ordered` and `expect-same-set` compare lists. All are
    checks; a plain capture never is.
 7. **Collect, do not bail.** Inside a page, every check runs and

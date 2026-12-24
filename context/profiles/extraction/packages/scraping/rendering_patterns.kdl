@@ -7,7 +7,10 @@
 // arriving. Every condition wait is bounded; one that runs out is an
 // execution error, never an empty list.
 fragment island-ready {
-    wait "${island}" attached
+    retry-until every-ms=250 max=40 {
+        count "${island}" as=there
+        until "${there}" ge 1
+    }
     list "${island}" as=rows show=table {
         field label text
     }

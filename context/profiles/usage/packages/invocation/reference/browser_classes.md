@@ -75,8 +75,14 @@ check on light would pass or fail on made-up numbers. So:
   closed nor reported: every light run declares the
   `popups-unobservable-on-light` limitation;
 - a `<meta http-equiv="refresh">` with a delay and a `Refresh` header are
-  not followed on light,
-  and a disabled `<select>` no option of which is marked `selected` reads
+  not followed on light. One without a delay is followed after the `goto`
+  has ended, which answers with the page that redirects: `wait` for what
+  the next one shows before you read. A click answered 204, 205 or a file
+  leaves the page on light, where full stays on it: the next read fails
+  `navigation-failed` until a `goto`, also after a `download` block. An
+  answer light renders nothing of (`+json`, no `Content-Type`) fails a
+  `goto`, or the read after a click, the same way. A
+  link with a named `target` opens in the page itself. A disabled `<select>` no option of which is marked `selected` reads
   as the empty string, where chromium answers its first option;
 - downloads run on light with a declared limitation: the light engine
   delivers byte-exact files but emits no download events, so webprobe
@@ -86,19 +92,46 @@ check on light would pass or fail on made-up numbers. So:
   link's `download` attribute (full lets the attribute win); with no
   Content-Disposition the attribute names the file on both classes.
 - light loads no frame and runs no worker, so nothing they would show, ask
-  for or raise is there to be checked. It asks for no image, stylesheet or
-  font and sends no beacon either, so neither `guard external=block` nor
+  for or raise is there to be checked. It asks for linked stylesheets, so
+  that what they hide is not shown, but for no image or font, and sends no
+  beacon, so neither `guard external=block` nor
   `expect-no-request` can hear one there: look for a tracking pixel on
-  full;
+  full. It opens a WebSocket and tells of none, to neither;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
+- `back` onto the answer to a sent form asks its address again with GET
+  on light, where full fails the step or shows the answer it kept: check
+  such a journey on full;
+- light's `Tab` cannot pass a hidden element (the `press` fails
+  `action-no-effect`), gives a `<summary>` no focus and may walk a closed
+  `popover`: check keyboard order on full;
+- light moves no focus when a dialog opens or for `autofocus`, so
+  `expect-focused`, `text "focused"` and `press "Tab"` after either can
+  answer wrongly: check focus order on full;
+- light rejects `import()` called from an inline handler attribute, and
+  a click on a `download` link outside a `download` block asks for
+  nothing there, so `expect-no-request` cannot hear it: check either on
+  full;
+- light's stylesheets are the linked ones alone: it requests no
+  `@import`, ignores `adoptedStyleSheets` and applies a sheet marked
+  `disabled`, so what such a sheet alone hides or shows is judged wrongly:
+  check a page styled that way on full;
+- a page whose script never ends can cost light some twenty seconds
+  beyond `run-ms` before the run ends `infra`;
+- light can tell of an error the page itself catches: a `response.json()`
+  that is no JSON raises `page-error: SyntaxError: failed to parse` though a
+  `catch` handles it, and the `catch` of `new Response(text).json()` never
+  runs. Judge such a page on full, or turn the guard off;
 - a script that names an element by its bare `id` can work on light and
   not in a browser people use, where the window's own property of that name
   wins (`status`, `name`, `top`): check a page people use on full;
 - a dialog holds its page still until someone answers it, so light and
   chromium answer each at once: an `alert` and the question before leaving
   a page are accepted, a `confirm` and a `prompt` cancelled. A page that
-  must hear yes gets it from an `init-script` that replaces `confirm`;
+  must hear yes gets it from an `init-script` that replaces `confirm`
+  (full only), or after the `goto` from
+  `eval "window.confirm = () => true; 1" reason="answer yes"` (the `1`
+  because a function is no value to answer with);
 - webprobe's own reads and actions run beside the page's JavaScript, on
   light and chromium: they share its document and none of its globals, so
   a page that replaces `JSON.stringify`, `getComputedStyle` or
@@ -125,11 +158,19 @@ check on light would pass or fail on made-up numbers. So:
   classes, as full decodes it.
 
 What light does run: clicks, fills, checks and focus are dispatched to
-the DOM element, not to screen coordinates; keys go to the focused
-element; `wait … visible` and `wait … hidden` are judged from the
+the DOM element, not to screen coordinates, so one behind an open modal
+dialog or in an `inert` part takes them (a `click` says so) and a locator
+still finds it, where full does neither; keys go to the focused
+element, but type nothing into a field of a shadow root or one that takes
+a date or a color (`action-no-effect`; `fill` sets it), and more than
+`maxlength` lets a person type; in a `contenteditable` text goes to the
+front of what is there and `End` and the arrows move nothing, and an `e`
+in a number field drops what was typed before it: use full for both; `wait … visible` and `wait … hidden` are judged from the
 element's connection and its `display`/`visibility` cascade, the same
 rule on both classes; `text` is whitespace-normalised `textContent` on
-both classes.
+both classes, which holds nothing of a shadow root and nothing a page
+puts in a slot of one: read a slotted title by its own locator, not
+through the dialog that shows it.
 
 ## Resolution
 

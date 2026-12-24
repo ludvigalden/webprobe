@@ -1,0 +1,17 @@
+// A blank page a script wrote into is read as any other, and so is one a
+// document went to on purpose.
+probe "told-written" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        eval reason="writes the page itself" "document.body.textContent = 'a'"
+        count "css=.error" as=errors
+        expect "${errors}" eq 0
+        wait "css=.spinner" hidden
+    }
+    page "blank" { goto "about:blank"; }
+    page "blank" {
+        count "css=.error" as=none
+        expect "${none}" eq 0
+    }
+}

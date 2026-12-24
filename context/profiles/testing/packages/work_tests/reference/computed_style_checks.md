@@ -21,6 +21,10 @@ values, and a check on made-up numbers would pass or fail by accident
 `style` and `box` take `all=#true` to read every match instead of
 exactly one.
 
+An element that is not displayed has no box: `box` and `overflow-x`
+read zeros from it, and a check that something is no wider than its
+container holds over them. Put `wait <locator> visible` first.
+
 `stability` needs no script from you: webprobe runs its own frame loop
 that compares every element's box between animation frames. Without a
 `stability-arm` step the window is the page's whole life; the read
@@ -53,8 +57,9 @@ expect "${jumps.count}" eq 0 label="nothing jumped but the caption box"
 - **Design-token colours.** Compare the computed `color` or
   `background-color` against the exact string the browser reports,
   such as `"rgb(31, 95, 153)"`.
-- **Sizes.** Lengths are compared as numbers with the unit stripped.
-  Use `approx` with `tol=` where sub-pixel rounding is expected:
+- **Sizes.** `box` binds bare numbers, in CSS pixels; `style` binds what the
+  browser says, unit and all, so compare that text (`expect
+  "${s.font-size}" eq "16px"`). Use `approx` with `tol=` where sub-pixel rounding is expected:
   ```kdl
   box "role=button[name=\"Save\"]" as=b
   expect "${b.height}" approx 44 tol=0.5 label="save button height"

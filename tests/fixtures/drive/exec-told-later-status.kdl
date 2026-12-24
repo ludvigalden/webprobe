@@ -1,0 +1,9 @@
+probe "told-later-status" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        title as=t
+        expect "${t}" ne ""
+    }
+}

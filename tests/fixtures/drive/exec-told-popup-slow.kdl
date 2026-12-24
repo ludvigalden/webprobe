@@ -1,0 +1,14 @@
+probe "told-popup-slow" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        popup "order" timeout-ms=10000 {
+            click "css=#order"
+            page "order" {
+                count "css=#refused" as=refusals
+            }
+        }
+        expect "${refusals}" eq 1
+    }
+}

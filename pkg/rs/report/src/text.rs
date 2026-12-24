@@ -56,7 +56,14 @@ pub(crate) fn contained(text: &str) -> String {
         match char {
             '\n' => shown.push_str("\n       "),
             '\t' => shown.push(char),
-            '\u{61c}'
+            '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{3164}'
+            | '\u{ffa0}'
             | '\u{200b}'
             | '\u{200e}'
             | '\u{200f}'
@@ -136,6 +143,68 @@ fn table(value: &crate::event::Value) -> Option<String> {
     )
 }
 
+/// What a step saw, and beside it what its check asked for.
+pub(crate) fn judged(step: &crate::outcome::Step) -> Option<String> {
+    let observed = step.observed_shown()?;
+    Some(match &step.detail().expected {
+        // A step that ended in error says itself what it waited for.
+        Some(expected) if step.status() != Status::Error => {
+            let wanted = expected.shown();
+            if unseen(&observed, &wanted) {
+                format!("{} {} {}", quoted(&observed), expected.op, quoted(&wanted))
+            } else {
+                format!("{observed} {} {wanted}", expected.op)
+            }
+        }
+        _ => observed.into_owned(),
+    })
+}
+
+/// Whether what tells two values apart is nothing a reader sees: one is
+/// empty or begins or ends in space, they differ in space alone, or one
+/// holds a space or an accent of another kind than the other.
+fn unseen(left: &str, right: &str) -> bool {
+    let bare = |text: &str| text.is_empty() || text.trim() != text;
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let odd = |text: &str| text.contains(odd);
+    bare(left)
+        || bare(right)
+        || (left != right && words(left) == words(right))
+        || odd(left) != odd(right)
+}
+
+/// A space that looks like the plain one, or an accent written apart from
+/// its letter.
+fn odd(char: char) -> bool {
+    (char.is_whitespace() && !char.is_ascii()) || ('\u{300}'..='\u{36f}').contains(&char)
+}
+
+/// `text` in quotes, its spaces but the plain one spelled out, and the
+/// accents apart from their letters.
+fn quoted(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len() + 2);
+    shown.push('"');
+    for char in text.chars() {
+        match char {
+            ' ' => shown.push(char),
+            '"' | '\\' => shown.extend(['\\', char]),
+            '\n' => shown.push_str("\\n"),
+            '\t' => shown.push_str("\\t"),
+            '\r' => shown.push_str("\\r"),
+            _ if char.is_whitespace() || odd(char) => {
+                shown.push_str(&format!("\\u{{{:x}}}", u32::from(char)))
+            }
+            _ => shown.push(char),
+        }
+    }
+    shown.push('"');
+    shown
+}
+
 /// One step at text width. The column is six wide; the closing
 /// `::`-separated segments tell what the step saw.
 fn step_line(step: &crate::outcome::Step) -> String {
@@ -176,14 +245,7 @@ fn step_line(step: &crate::outcome::Step) -> String {
     if let Some(code) = step.code() {
         segments.push(code.spelling().to_owned());
     }
-    match (step.observed_shown(), &detail.expected) {
-        // A step that ended in error says itself what it waited for.
-        (Some(observed), Some(expected)) if status != Status::Error => {
-            segments.push(format!("{observed} {} {}", expected.op, expected.shown()));
-        }
-        (Some(observed), _) => segments.push(observed.into_owned()),
-        (None, _) => {}
-    }
+    segments.extend(judged(step));
     let elisions = step.elisions();
     if !elisions.is_empty() {
         let list: Vec<&str> = elisions

@@ -1,0 +1,11 @@
+probe "told-hop-again" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/"
+        click "css=#again"
+        wait-url contains "/landed"
+        expect 1 eq 1
+    }
+}

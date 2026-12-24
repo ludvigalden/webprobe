@@ -1,0 +1,11 @@
+// A right click the page answers by removing the target reached it.
+probe "told-right" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#menu" button=right
+        count "css=#menu" as=menus
+        expect "${menus}" eq 0
+    }
+}

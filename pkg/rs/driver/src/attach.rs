@@ -3,9 +3,10 @@
 //! there and nothing more: it never closes the browser, never signals
 //! it, and never touches a target it did not open.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -26,8 +27,13 @@ const DISCOVER_CAP: Duration = Duration::from_secs(5);
 const DISCOVER_MAX: u64 = 64 * 1024;
 /// How long one owned target may take to close as the run ends.
 const RELEASE_CAP: Duration = Duration::from_secs(2);
-/// How often the end looks for pages opened since it last looked.
-const RELEASE_ROUNDS: usize = 4;
+/// How long a page the run did not ask for may take to name its address
+/// before it closes: whoever types meanwhile types into it.
+const NAMED_CAP: Duration = Duration::from_millis(100);
+/// The address an unasked page showed, and whether it was there to close.
+type Told = (Option<String>, bool);
+/// How long the end goes on closing: a page may open one more meanwhile.
+const RELEASE_MOST: Duration = Duration::from_secs(8);
 
 /// A browser's debugging endpoint on this machine: a loopback address,
 /// written as one, and a port.
@@ -83,9 +89,18 @@ pub struct Owned {
     files: Files,
     /// The contexts the run made.
     contexts: Arc<Mutex<Vec<String>>>,
+    /// The pages that opened unasked, closed: the address each showed.
+    strays: Arc<Mutex<BTreeMap<String, Told>>>,
+    /// Set while a page that opens may bring the file a `download` awaits.
+    awaits_file: Arc<AtomicBool>,
+    /// When the last unasked page was closed.
+    last_stray: Arc<Mutex<Option<Instant>>>,
     /// The profile in use as the run began, by its context: left to the
     /// browser, each page would open in the one whose window was used last.
     profile: Option<Arc<str>>,
+    /// The tab the person was at when it was last known, and the first of
+    /// theirs in the browser's list then.
+    front: Arc<Mutex<Option<(String, String)>>>,
 }
 
 struct Targets {
@@ -151,10 +166,182 @@ impl Owned {
             ended: Arc::default(),
             files: files.clone(),
             contexts: Arc::default(),
+            strays: Arc::default(),
+            last_stray: Arc::default(),
+            awaits_file: Arc::default(),
             profile,
+            front: Arc::default(),
         };
+        owned.watch_strays();
         files.serve(owned.clone(), transport);
         Ok(owned)
+    }
+
+    /// Close each page a page of the run opens as the browser says so,
+    /// between two steps and two commands too: it comes to the front, and
+    /// what the person types would go to it.
+    fn watch_strays(&self) {
+        let created = self.transport.subscribe("Target.targetCreated");
+        let owned = self.clone();
+        std::thread::spawn(move || {
+            while let Ok(event) = created.recv() {
+                let info = |key: &str| {
+                    let at = format!("/targetInfo/{key}");
+                    event.params.pointer(&at).and_then(Value::as_str)
+                };
+                let (Some("page"), Some(target), Some(_)) =
+                    (info("type"), info("targetId"), info("openerId"))
+                else {
+                    continue;
+                };
+                owned.adopt_created();
+                if event.session_id.is_none()
+                    && owned.opened(target)
+                    && !owned.awaits_file.load(Ordering::SeqCst)
+                {
+                    owned.close_stray(target);
+                }
+            }
+        });
+    }
+
+    /// Whether a page that opens now may bring an awaited file.
+    pub(crate) fn await_file(&self, awaits: bool) {
+        self.awaits_file.store(awaits, Ordering::SeqCst);
+    }
+
+    /// Close a page that opened unasked, once, and say what address it
+    /// showed, and whether it was still there to close.
+    pub(crate) fn close_stray(&self, target: &str) -> Told {
+        let mut strays = self.strays.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(told) = strays.get(target) {
+            return told.clone();
+        }
+        // Of many at once, only the first is waited for.
+        let mut last = self
+            .last_stray
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let burst = last.is_some_and(|last| last.elapsed() < NAMED_CAP * 5);
+        let until = Instant::now() + if burst { Duration::ZERO } else { NAMED_CAP };
+        let mut url = None;
+        loop {
+            let asked = json!({ "targetId": target });
+            let Ok(info) = self
+                .transport
+                .call("Target.getTargetInfo", asked, None, RELEASE_CAP)
+            else {
+                break;
+            };
+            url = info
+                .pointer("/targetInfo/url")
+                .and_then(Value::as_str)
+                .filter(|url| !url.is_empty())
+                .map(str::to_owned);
+            if url.is_some() || Instant::now() >= until {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let front = self.front();
+        let closed = close_target_within(&self.transport, target, RELEASE_CAP).is_ok();
+        if closed {
+            self.remove(target);
+        }
+        if let Some(front) = front
+            && !self.in_front(&front)
+        {
+            self.give_front_back(front);
+        }
+        *last = Some(Instant::now());
+        strays.insert(target.to_owned(), (url.clone(), closed));
+        (url, closed)
+    }
+
+    /// The person's tabs, by when each was last brought into view. A click
+    /// into a window that stands in view already is not told.
+    fn theirs(&self) -> Vec<String> {
+        let mut tabs = self.tabs();
+        self.adopt_created();
+        tabs.retain(|id| !self.opened(id));
+        tabs
+    }
+
+    /// Whether the browser went back to this tab by itself, as it does
+    /// where the page that closed stood beside it: the cursor is then where
+    /// the person had it, in the address bar too, while a tab brought to
+    /// the front takes it into its page.
+    fn in_front(&self, tab: &str) -> bool {
+        let until = Instant::now() + NAMED_CAP;
+        loop {
+            if self.tabs().first().is_some_and(|first| first == tab) {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Every tab of the browser, the one brought into view last first.
+    fn tabs(&self) -> Vec<String> {
+        const LIST_MAX: u64 = 8 << 20;
+        let tabs = ask(self.endpoint, "/json/list", LIST_MAX)
+            .ok()
+            .and_then(|body| serde_json::from_slice::<Vec<Value>>(&body).ok());
+        let text = |tab: &Value, key: &str| tab.get(key)?.as_str().map(str::to_owned);
+        tabs.unwrap_or_default()
+            .iter()
+            .filter(|tab| text(tab, "type").as_deref() == Some("page"))
+            .filter_map(|tab| text(tab, "id"))
+            .collect()
+    }
+
+    /// Note which tab the person is at as a page of the run opens beside it:
+    /// the browser opens one in the window in use.
+    fn note_front(&self, page: &str) {
+        let window = |target: &str| {
+            let asked = json!({ "targetId": target });
+            let answer =
+                self.transport
+                    .call("Browser.getWindowForTarget", asked, None, RELEASE_CAP);
+            answer.ok()?.get("windowId")?.as_i64()
+        };
+        let Some(ours) = window(page) else {
+            return;
+        };
+        let theirs = self.theirs();
+        let beside = theirs.iter().find(|tab| window(tab) == Some(ours));
+        if let (Some(tab), Some(first)) = (beside, theirs.first()) {
+            *self.front.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((tab.clone(), first.clone()));
+        }
+    }
+
+    /// The tab the person is at: the one noted, or the one they brought
+    /// into view since.
+    fn front(&self) -> Option<String> {
+        let theirs = self.theirs();
+        let first = theirs.first()?;
+        let noted = self.front.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*noted {
+            Some((tab, then)) if then == first && theirs.contains(tab) => Some(tab.clone()),
+            _ => Some(first.clone()),
+        }
+    }
+
+    /// Put the person's tab in front again, after a page of the run came
+    /// there: the browser itself goes back to a tab of the same window
+    /// alone, which may not be theirs.
+    fn give_front_back(&self, tab: String) {
+        let asked = json!({ "targetId": tab });
+        let _ = self
+            .transport
+            .call("Target.activateTarget", asked, None, RELEASE_CAP);
+        if let Some(first) = self.theirs().first() {
+            *self.front.lock().unwrap_or_else(PoisonError::into_inner) = Some((tab, first.clone()));
+        }
     }
 
     /// The context of the profile the run's unnamed pages open in.
@@ -256,6 +443,7 @@ impl Owned {
         }
         let target = make()?;
         self.add(&target);
+        self.note_front(&target);
         Ok(target)
     }
 
@@ -328,8 +516,13 @@ impl Owned {
         self.end();
         let mut stopped = false;
         let mut again: Option<Transport> = None;
-        // A page may open one more while the others close.
-        for _ in 0..RELEASE_ROUNDS {
+        // A page may open one more while the others close, and a busy
+        // browser may be slow to say that one did.
+        let until = Instant::now() + RELEASE_MOST;
+        while Instant::now() < until {
+            if again.as_ref().is_some_and(|again| again.dead().is_some()) {
+                return;
+            }
             let transport = match &again {
                 Some(transport) => transport,
                 None if self.transport.dead().is_none() => &self.transport,
@@ -346,6 +539,10 @@ impl Owned {
             }
             let targets = self.list().open.clone();
             if targets.is_empty() {
+                if self.standing(transport) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
                 break;
             }
             for target in targets.iter().rev() {
@@ -356,6 +553,20 @@ impl Owned {
                 self.remove(target);
             }
         }
+    }
+
+    /// Whether the browser still lists a tab of the run's; each such one
+    /// is open again.
+    fn standing(&self, transport: &Transport) -> bool {
+        let listed = listed(transport);
+        let mut left = false;
+        for (target, _) in &listed {
+            if self.opened(target) {
+                self.add(target);
+                left = true;
+            }
+        }
+        left
     }
 
     /// Let no further target be created, waiting for one that is, as
@@ -405,23 +616,7 @@ impl Owned {
     /// The same from the browser's list of what is open now, for what
     /// was made while no connection stood.
     fn adopt_listed(&self, transport: &Transport) {
-        let Ok(answer) = transport.call("Target.getTargets", json!({}), None, RELEASE_CAP) else {
-            return;
-        };
-        let pairs: Vec<(&str, &str)> = answer
-            .get("targetInfos")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .filter(|info| info.get("type").and_then(Value::as_str) == Some("page"))
-            .filter_map(|info| {
-                Some((
-                    info.get("targetId")?.as_str()?,
-                    info.get("openerId")?.as_str()?,
-                ))
-            })
-            .collect();
+        let pairs = listed(transport);
         while let Some((target, _)) = pairs
             .iter()
             .find(|(target, opener)| self.opened(opener) && !self.opened(target))
@@ -429,6 +624,29 @@ impl Owned {
             self.add(target);
         }
     }
+}
+
+/// The browser's open tabs, each with the one that opened it: `""` where
+/// none did. Empty when it does not answer.
+fn listed(transport: &Transport) -> Vec<(String, String)> {
+    let answer = transport
+        .call("Target.getTargets", json!({}), None, RELEASE_CAP)
+        .unwrap_or_default();
+    let text = |info: &Value, key: &str| Some(info.get(key)?.as_str()?.to_owned());
+    answer
+        .get("targetInfos")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|info| info.get("type").and_then(Value::as_str) == Some("page"))
+        .filter_map(|info| {
+            Some((
+                text(info, "targetId")?,
+                text(info, "openerId").unwrap_or_default(),
+            ))
+        })
+        .collect()
 }
 
 /// Attach to the browser listening at `endpoint`. The websocket is
@@ -463,7 +681,8 @@ fn discover(endpoint: Endpoint) -> Result<String, Error> {
              --remote-debugging-port and a --user-data-dir of its own"
         ))
     };
-    let body = ask(endpoint).map_err(|error| failed(error.to_string()))?;
+    let body =
+        ask(endpoint, "/json/version", DISCOVER_MAX).map_err(|error| failed(error.to_string()))?;
     let answer: Value = serde_json::from_slice(&body)
         .map_err(|_| failed("/json/version answered no JSON".to_owned()))?;
     let named = answer
@@ -485,16 +704,16 @@ fn discover(endpoint: Endpoint) -> Result<String, Error> {
     Ok(path.to_owned())
 }
 
-/// `GET /json/version`, bounded in time and size, on a socket of its
+/// `GET path`, bounded in time and size, on a socket of its
 /// own: no proxy of the environment's stands between.
-fn ask(endpoint: Endpoint) -> std::io::Result<Vec<u8>> {
+fn ask(endpoint: Endpoint, path: &str, most: u64) -> std::io::Result<Vec<u8>> {
     use std::io::{Error as IoError, ErrorKind};
     let until = Instant::now() + DISCOVER_CAP;
     let mut stream = TcpStream::connect_timeout(&endpoint.0, DISCOVER_CAP)?;
     stream.set_write_timeout(Some(DISCOVER_CAP))?;
     write!(
         stream,
-        "GET /json/version HTTP/1.1\r\nHost: {endpoint}\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {endpoint}\r\nConnection: close\r\n\r\n"
     )?;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 4096];
@@ -515,7 +734,7 @@ fn ask(endpoint: Endpoint) -> std::io::Result<Vec<u8>> {
             ));
         }
         bytes.extend_from_slice(&chunk[..read]);
-        if bytes.len() as u64 > DISCOVER_MAX {
+        if bytes.len() as u64 > most {
             return Err(IoError::new(
                 ErrorKind::InvalidData,
                 "the answer is too long",
@@ -536,13 +755,13 @@ fn body_of(bytes: &[u8]) -> std::io::Result<Option<Vec<u8>>> {
     let mut lines = head.split("\r\n");
     let status = lines.next().unwrap_or_default();
     if status.split(' ').nth(1) != Some("200") {
-        return Err(bad(format!("/json/version answered {status:?}")));
+        return Err(bad(format!("it answered {status:?}")));
     }
     let length = lines
         .filter_map(|line| line.split_once(':'))
         .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
         .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-        .ok_or_else(|| bad("/json/version named no length".to_owned()))?;
+        .ok_or_else(|| bad("the answer named no length".to_owned()))?;
     let body = &bytes[at + 4..];
     Ok((body.len() >= length).then(|| body[..length].to_vec()))
 }

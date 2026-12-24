@@ -27,12 +27,20 @@ guard console=fail page-error=fail csp-violation=warn external=block
 - A guard watches while the run lasts, and the run ends with its last
   step. An error the page raises later, from a timer or a late
   response, is not seen: wait for what the page does last before the
-  final check.
+  final check. That holds for an error raised just as a step leaves the
+  page too: whether the browser still tells of it is chance.
 - `external=block` fails the run (exit 1) the moment a request leaves
   the origins the run holds internal — every `serve` origin, the
-  `base`, and each URL the run itself navigates to. Everything else is
+  `base`, and each URL the run itself navigates to, with what the server
+  redirects that `goto` to. What any other request is redirected to (a
+  link's, a script's `fetch`) counts as a request too. So does the address of
+  a window the page opens on full, in a `popup` block or not, where it
+  is one on a server (`about:blank` asks no one). Everything else is
   external: the guard observes the browser's own network events (both
   classes carry them), so a leak is a failure, never infrastructure.
+  A WebSocket belongs to the origin of the same host and port over
+  HTTP; the light engine tells of none, so check sockets on full. A
+  `data:` address asks no one, and a `blob:` one is its page's own.
   `record` runs with the gap declared as a limit, and `allow` lets
   requests through silently.
 - CSP violations cannot be observed on the light class: under
@@ -51,23 +59,20 @@ Wait on a condition, never on the clock:
 
 | Step                                | Holds until                                                                                                             |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable` |
+| `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable`; an empty element counts as visible, so wait for a message with `wait-text … ne ""`; where nothing matches, only `hidden` and `detached` hold; `enabled` and `disabled` are the browser's own: read `aria-disabled` with `attr` |
 | `wait-load`                         | a page load state is reached                                                                                            |
 | `wait-text <locator> <op> <expected>` | the element's text satisfies the comparison; an element not there yet is waited for |
 | `wait-url <op> <expected>`          | the URL satisfies the comparison                                                                                        |
 | `wait-network-idle quiet-ms=`       | no request has been in flight for the quiet window                                                                      |
 | `wait-animations-settled [within=]` | running animations have finished                                                                                        |
-| `wait-fonts`                        | web fonts have loaded                                                                                                   |
+| `wait-fonts`                        | web fonts have loaded; one the browser asked for and could not load ends the step, named                              |
 | `retry-until every-ms= max= { … }`  | the reads inside satisfy the `until` comparison, at most `max` times                                                    |
 
 `goto`, `reload`, `back` and `forward` take `wait-until=load` (the
-default), `domcontentloaded` or `commit`. Only `load` is held by every
-navigation. `back` and `forward` also hold `wait-until=commit`: the step
-returns the moment the browser has moved to the history entry, proven
-by its history index, before the entry's document has loaded, so follow
-it with `wait-load` or another wait before reading the page. Every other
-combination of step and early form has no verified event yet, and the
-run names `driver-unavailable` (exit 4) rather than guess.
+default), `domcontentloaded` (the document is read whole, its images may
+not be) or `commit` (the browser stands on the new document, of which
+nothing may be there yet). After either, wait for what the next step
+needs before reading the page.
 
 Every wait is bounded by the step timeout; a wait that times out is an
 execution error (exit 3), never a pass. A `repeat … until` or
@@ -91,7 +96,7 @@ a loose comparison can hold on the page you are leaving. During
 client-side routing, `wait-url contains "/login"` holds on
 `/login?next=/account` before the sign-in redirect has happened, and
 the steps after it read the wrong page. Wait for the destination with
-`eq` and the full URL — `wait-url eq "${base}/account"` — or with a
+`eq` and the full URL — `wait-url eq "https://shop.example/account"` — or with a
 comparison only the destination can satisfy, such as `ends-with`.
 
 `wait-text <locator> <op> <expected>` holds the moment the element's
@@ -121,13 +126,14 @@ holds:
 ```kdl
 repeat 5 {
     click "role=button[name=\"Submit\"]"
-    wait "role=status" visible
+    wait-text "role=status" ne "" timeout-ms=10000
     text "role=status" as=status
     until "${status}" contains "Saved"
 }
 ```
 
-Bound every pass with a condition wait rather than a duration wait,
+An empty element counts as visible, so what the pass waits for is the
+element's text. Bound every pass with a condition wait rather than a duration wait,
 so a slow answer is waited for and a missing one exhausts the count as
 `bound-exhausted` rather than passing. Unlike `retry-until`, a read in
 a `repeat` body that misses its target is an execution error, not a

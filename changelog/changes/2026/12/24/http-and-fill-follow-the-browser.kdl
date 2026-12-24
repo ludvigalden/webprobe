@@ -1,0 +1,13 @@
+change http-and-fill-follow-the-browser {
+    summary "Redirect `http` as `fetch` does, and ask a field before filling it"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "8ed21c75752011209a8c06eade1b0d1ca8a42d39"
+    detail """
+        A cross-origin redirect drops the document's own headers, and `Authorization` \
+        and `Cookie` go to no other site. `fill` asks the page's `beforeinput` for \
+        each character: where it cancels one, chromium says that a person could not \
+        type it and light ends `action-no-effect`.
+        """
+}

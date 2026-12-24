@@ -231,7 +231,8 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("stdout="))
                 .unwrap_or_default()
-                .to_owned(),
+                .replace("%20", " ")
+                .replace("%25", "%"),
             stdout_lacks: row
                 .options
                 .iter()
@@ -307,7 +308,10 @@ pub fn run() -> ExitCode {
                 .map(|env| {
                     env.split_whitespace()
                         .filter_map(|pair| pair.split_once(':'))
-                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .map(|(name, value)| {
+                            let value = value.replace("%20", " ").replace("%0A", "\n");
+                            (name.to_owned(), value.replace("%09", "\t"))
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -876,6 +880,7 @@ fn drive(
                 "attach-cookie-names" => attach::cookie_names(binary, &browser, &dir),
                 "attach-signal" => attach::interrupted(binary, &browser, &dir),
                 "attach-session" => attach::session(binary, &browser, &dir),
+                "attach-front" => attach::front(binary, &browser, &dir),
                 "attach-left" => attach::left(binary, &browser, &dir),
                 "attach-gone" => attach::gone(binary, &browser, &dir),
                 "attach-refused" => attach::refused(binary, &browser, &dir),
@@ -1282,11 +1287,18 @@ impl Page {
                             "410 Gone"
                         } else if target == "/empty" {
                             "204 No Content"
+                        } else if target == "/broken" {
+                            "500 Internal Server Error"
+                        } else if target == "/nowhere" {
+                            // A redirect that names no address.
+                            "302 Found"
                         } else {
                             "200 OK"
                         };
                         let hop = if target.starts_with("/hop-host") || turned("hop") {
                             Some(format!("http://localhost:{port}/landed"))
+                        } else if target.starts_with("/hop-broken") {
+                            Some("/broken".to_owned())
                         } else if target.starts_with("/hop-private") {
                             Some("http://10.255.255.1/landed".to_owned())
                         } else if turned("sign-in") && target != "/sign-in" {
@@ -1294,13 +1306,22 @@ impl Page {
                         } else {
                             None
                         };
+                        // The page as a file to save, and as a type no
+                        // engine but chromium's shows.
+                        let kind = if target.starts_with("/attached") {
+                            "Content-Type: text/html\r\nContent-Disposition: attachment\r\n"
+                        } else if target.starts_with("/vendor-type") {
+                            "Content-Type: application/vnd.api+json\r\n"
+                        } else {
+                            "Content-Type: text/html\r\n"
+                        };
                         let head = match &hop {
                             Some(to) => format!(
                                 "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\
                                  Connection: close\r\n\r\n"
                             ),
                             None => format!(
-                                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n\
+                                "HTTP/1.1 {status}\r\n{kind}\
                                  Cache-Control: no-store\r\nContent-Length: {}\r\n\
                                  Connection: close\r\n\r\n",
                                 bytes.len()

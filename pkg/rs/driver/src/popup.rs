@@ -100,6 +100,10 @@ fn release(
     }
 }
 
+/// How long what an opener wrote stands before the popup counts as
+/// written.
+const WRITTEN_STILL: Duration = Duration::from_secs(1);
+
 /// How long the bind sleeps between looks.
 const POLL: Duration = Duration::from_millis(30);
 
@@ -259,33 +263,78 @@ impl CdpPage {
         self.install_prepared(watches);
         // The popup navigates from its initial blank document; it is
         // bound once it has left it and finished loading.
+        // One its opener writes into has no load to wait for: it is bound
+        // once what was written stands still. Such a document has its
+        // opener's address and came from no server.
+        let late =
+            || PageError::TimedOut("the popup's load".to_owned(), timeout.as_millis() as u64);
+        let mut written: Option<(u64, Instant)> = None;
         let url = loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let state = session
-                .read("JSON.stringify([location.href, document.readyState])")
-                .map_err(PageError::Backend)?;
-            let pair: Option<(String, String)> = state
+            let look = "JSON.stringify([location.href,document.readyState,\
+                 (document.documentElement?document.documentElement.outerHTML.length:0),\
+                 !!(document.body&&document.body.childNodes.length),\
+                 (()=>{if(document.readyState!=='loading')return false;\
+                 const n=performance.getEntriesByType('navigation')[0];if(n&&n.responseStart>0)return false;\
+                 try{return !!opener&&opener.location.href.split('#')[0]===location.href.split('#')[0]}\
+                 catch{return false}})()])";
+            let params = json!({ "expression": look, "returnByValue": true });
+            // A page whose server has not answered answers nothing either.
+            let left = deadline.saturating_duration_since(Instant::now());
+            let state = match session.evaluate_in_world(params, left.min(CALL_TIMEOUT)) {
+                Ok(answer) => crate::session::value_of(&answer)
+                    .map_err(PageError::Backend)?
+                    .unwrap_or(Json::Null),
+                Err(_) if Instant::now() >= deadline => return Err(late()),
+                Err(Error::CallDeadline(_)) => continue,
+                Err(error) => return Err(PageError::Backend(error)),
+            };
+            let told: Option<(String, String, u64, bool, bool)> = state
                 .as_str()
                 .and_then(|text| serde_json::from_str(text).ok());
-            if let Some((href, ready)) = pair
-                && href != "about:blank"
-                && ready == "complete"
-            {
-                break href;
+            if let Some((href, ready, size, filled, open)) = told {
+                let blank = href == "about:blank";
+                if !blank && ready == "complete" {
+                    break href;
+                }
+                let stands = written
+                    .is_some_and(|(was, since)| was == size && since.elapsed() >= WRITTEN_STILL);
+                if stands {
+                    break href;
+                }
+                if !(filled && (blank || open)) {
+                    written = None;
+                } else if written.is_none_or(|(was, _)| was != size) {
+                    written = Some((size, Instant::now()));
+                }
             }
             if Instant::now() >= deadline {
-                return Err(PageError::TimedOut(
-                    "the popup's load".to_owned(),
-                    timeout.as_millis() as u64,
-                ));
+                return Err(late());
             }
             std::thread::sleep(POLL);
         };
+        // The browser's own error page is no page the site answered.
+        if url.starts_with("chrome-error:") {
+            let tree = session
+                .call("Page.getFrameTree", json!({}))
+                .map_err(PageError::Backend)?;
+            let at = tree
+                .pointer("/frameTree/frame/unreachableUrl")
+                .and_then(Json::as_str)
+                .map_or_else(String::new, |url| format!(" ({url})"));
+            let cause = crate::page::error_code(&session)
+                .map_or_else(String::new, |code| format!(": {code}"));
+            return Err(PageError::NavigationFailed(format!(
+                "the popup's page did not load{cause}{at}"
+            )));
+        }
         // The text zoom rides a stylesheet of the loaded document.
         self.apply_text_zoom()?;
+        self.apply_emulated()?;
         self.resume_opener_impl()?;
+        self.window_urls.push(url.clone());
         Ok(url)
     }
 
@@ -309,10 +358,15 @@ impl CdpPage {
                 }
             }
             if Instant::now() >= deadline {
-                return Err(PageError::TimedOut(
-                    "the popup".to_owned(),
-                    timeout.as_millis() as u64,
-                ));
+                let what = match self.unprepared() {
+                    Some(target) => {
+                        let at = self.target_url(&target);
+                        let at = at.map_or_else(String::new, |url| format!(" at {url}"));
+                        format!("the load of the popup's page{at}, which had opened,")
+                    }
+                    None => "the popup".to_owned(),
+                };
+                return Err(PageError::TimedOut(what, timeout.as_millis() as u64));
             }
         }
     }
@@ -361,7 +415,8 @@ impl CdpPage {
             {
                 context.parked.remove(at);
             }
-            if let Err(error) = self.driver.close_target_id(&target) {
+            let closed = self.driver.close_target_id(&target);
+            if let Err(error) = closed.or_else(crate::launch::gone_is_closed) {
                 first.get_or_insert(PageError::Backend(error));
             }
         }
@@ -378,17 +433,11 @@ impl CdpPage {
         first.map_or(Ok(()), Err)
     }
 
-    /// Every popup no block wrapped, closed and reported once. A popup
-    /// the armed block's opener created before the bind is the block's
-    /// candidate, never a stray.
-    pub(crate) fn drain_stray_popups(&mut self) -> Vec<GuardEvent> {
+    /// The pages opened since the last look, with what opened each.
+    fn note_created(&mut self) {
         let owned = self.driver.owned();
-        let awaits = self.download.is_some();
-        if let Some(owned) = &owned {
-            owned.adopt_created();
-        }
         let Some(log) = self.popup_log.as_mut() else {
-            return Vec::new();
+            return;
         };
         while let Ok(event) = log.created.try_recv() {
             if event.session_id.is_some() {
@@ -413,6 +462,37 @@ impl CdpPage {
             }
             log.pending.push((target.to_owned(), opener.to_owned()));
         }
+    }
+
+    /// The armed block's popup where it opened and could not be prepared
+    /// in time: the block's own, to close and to name, not a stray.
+    fn unprepared(&mut self) -> Option<String> {
+        self.note_created();
+        let watch = self.popup.as_mut()?;
+        let log = self.popup_log.as_mut()?;
+        let at = log
+            .pending
+            .iter()
+            .position(|(_, opener)| *opener == watch.opener)?;
+        let (target, _) = log.pending.remove(at);
+        log.bound.insert(target.clone());
+        watch.target = Some(target.clone());
+        Some(target)
+    }
+
+    /// Every popup no block wrapped, closed and reported once. A popup
+    /// the armed block's opener created before the bind is the block's
+    /// candidate, never a stray.
+    pub(crate) fn drain_stray_popups(&mut self) -> Vec<GuardEvent> {
+        let owned = self.driver.owned();
+        let awaits = self.download.is_some();
+        if let Some(owned) = &owned {
+            owned.adopt_created();
+        }
+        self.note_created();
+        let Some(log) = self.popup_log.as_mut() else {
+            return Vec::new();
+        };
         let candidate = self
             .popup
             .as_ref()
@@ -433,11 +513,14 @@ impl CdpPage {
         }
         let mut events = Vec::new();
         for target in strays {
-            let url = self.target_url(&target);
-            if let Some(owned) = &owned {
-                owned.add(&target);
-            }
-            let closed = self.driver.close_target_id(&target).is_ok();
+            let (url, closed) = match &owned {
+                Some(owned) => owned.close_stray(&target),
+                None => {
+                    let url = self.target_url(&target);
+                    (url, self.driver.close_target_id(&target).is_ok())
+                }
+            };
+            self.window_urls.extend(url.clone());
             let at = url.map_or_else(String::new, |url| format!(" at {url}"));
             let end = if closed { "closed" } else { "already gone" };
             events.push(GuardEvent::Popup {

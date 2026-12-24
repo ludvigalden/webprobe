@@ -1,0 +1,12 @@
+// What `storage` binds is a list, and a field read off it says so.
+probe "told-stored-key" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        eval reason="stores one key" "localStorage.setItem('theme', 'dark'); 1"
+        storage local as=kept
+        expect "${kept[0].value}" eq "dark"
+        expect "${kept.theme}" eq "dark"
+    }
+}

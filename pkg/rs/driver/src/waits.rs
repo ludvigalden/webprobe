@@ -82,7 +82,15 @@ pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
     });
     // The external guard's own channel: draining it never steals from
     // the idle accounting's subscription.
-    let requests = page.subscribe("Network.requestWillBeSent");
+    let requests = page
+        .transport()
+        // A window's own address is asked for by its new page, whose
+        // requests are not heard: the opener says where it goes.
+        .subscribe_all(&[
+            "Network.requestWillBeSent",
+            "Network.webSocketCreated",
+            "Page.windowOpen",
+        ]);
     Watches {
         guards,
         console,
@@ -208,10 +216,10 @@ impl CdpPage {
     }
 
     /// Every request URL the page started since the last drain, for the
-    /// external guard. A redirect's own request carries its
-    /// `redirectResponse`, so a navigation's chain stays one target; a
-    /// network watch that could not arm answers its error, never a
-    /// silent empty list.
+    /// external guard. What a redirect leads to is a request too, save
+    /// where the document of the run's own `goto` is redirected: its chain
+    /// stays one target. A network watch that could not arm answers its
+    /// error, never a silent empty list.
     pub(crate) fn take_request_urls(&mut self) -> Result<Vec<String>, PageError> {
         if let Some(why) = &self.net_error {
             return Err(PageError::Backend(Error::Protocol(format!(
@@ -219,6 +227,9 @@ impl CdpPage {
             ))));
         }
         let mine = self.session.clone();
+        let light = self.light();
+        // A window on `about:`, `data:` or the like asks no one.
+        let asks = |url: &str| url.starts_with("http:") || url.starts_with("https:");
         let Some(inbox) = self.requests.as_ref() else {
             // No target attached, no request: a run that never opened a
             // page cannot have leaked from one.
@@ -228,14 +239,28 @@ impl CdpPage {
         while let Ok(event) = inbox.try_recv() {
             let ours = mine.as_ref().is_none_or(|page| page.hears(&event))
                 || self.parked().any(|page| page.session.hears(&event));
-            if !ours {
+            let window = event.method == "Page.windowOpen";
+            if !ours || (window && light) {
                 continue;
             }
-            if event.params.get("redirectResponse").is_some() {
-                continue;
-            }
-            if let Some(url) = event.params.pointer("/request/url").and_then(Json::as_str) {
+            let asked = event.params.pointer("/request/url");
+            let url = asked.or_else(|| event.params.get("url"));
+            if let Some(url) = url.and_then(Json::as_str)
+                && (!window || asks(url))
+            {
+                let said = |key: &str| event.params.get(key).and_then(Json::as_str);
+                let own = said("type") == Some("Document")
+                    && said("loaderId").is_some_and(|id| self.gone_to.as_deref() == Some(id));
+                if own && event.params.get("redirectResponse").is_some() {
+                    continue;
+                }
                 urls.push(url.to_owned());
+            }
+        }
+        // Where a window went after its redirects, told once.
+        for url in std::mem::take(&mut self.window_urls) {
+            if asks(&url) && !urls.contains(&url) {
+                urls.push(url);
             }
         }
         Ok(urls)
@@ -280,7 +305,14 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let mut read = self.state_probe(target)?;
+            let mut read = match self.state_probe(target) {
+                // The page left under the probe: the next one is asked.
+                Err(error) if crate::page::left_behind(&error) && started.elapsed() < timeout => {
+                    std::thread::sleep(POLL);
+                    continue;
+                }
+                read => read?,
+            };
             // A custom element's `disabled` is its page's.
             if read.get("cu").and_then(Json::as_u64) == Some(1)
                 && matches!(state, ElementState::Enabled | ElementState::Disabled)
@@ -306,8 +338,15 @@ impl CdpPage {
             }
             if started.elapsed() >= timeout {
                 let spelling = state_spelling(state);
+                let seen = if read.get("z").is_some() {
+                    " (nothing matches it)"
+                } else if matches!(state, ElementState::Visible) {
+                    " (it is in the page, but not shown)"
+                } else {
+                    ""
+                };
                 return Err(PageError::TimedOut(
-                    format!("{spelling} of {target}"),
+                    format!("{spelling} of {target}{seen}"),
                     timeout.as_millis() as u64,
                 ));
             }
@@ -350,18 +389,28 @@ impl CdpPage {
     /// every state probe runs, over the bound `e` — document-free, so
     /// the css floor's script and the AX read share it verbatim.
     const STATE_BODY: &'static str = "const w=P(e,'ownerDocument').defaultView,on=P(e,'isConnected'),cs=w.getComputedStyle(e);\
-             let v=on&&cs.display!=='none'\
+             const up=n=>{if(!(n instanceof P(n,'ownerDocument').defaultView.Element))return null;\
+             const s=P(n,'assignedSlot');if(s)return s;\
+             const p=P(n,'parentNode');\
+             if(p&&p.host&&P(p,'nodeType')===11)return p.host;\
+             if(p&&P(p,'nodeType')===1)return p;\
+             try{return P(n,'ownerDocument').defaultView.frameElement;}catch(_){return null;}};\
+             let v=on&&cs.display!=='none'&&cs.contentVisibility!=='hidden'\
              &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
-             for(let c=e,p=P(e,'parentElement');v&&p;c=p,p=P(p,'parentElement')){\
-             const s=w.getComputedStyle(p);\
-             if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'\
+             const o=/^opt(ion|group)$/.test(P(e,'localName'));\
+             if(v&&!o&&cs.display!=='contents'&&typeof e.checkVisibility==='function'\
+             &&!M(e,'checkVisibility'))v=false;\
+             for(let c=e,p=up(e);v&&p;c=p,p=up(p)){\
+             const s=P(p,'ownerDocument').defaultView.getComputedStyle(p);\
+             if(P(p,'localName')==='canvas'||s.display==='none'\
+             ||(P(p,'ownerDocument')!==P(c,'ownerDocument')&&/hidden|collapse/.test(s.visibility))\
              ||s.contentVisibility==='hidden'\
              ||(P(p,'localName')==='details'&&!M(p,'hasAttribute','open')\
              &&c!==[...P(p,'children')].find(k=>P(k,'localName')==='summary'))){v=false;break;}}\
              return JSON.stringify({a:on?1:0,v:v?1:0,\
              en:M(e,'matches',':disabled')||e.disabled===true?0:1,\
              cu:C(e)&&!M(e,'matches',':disabled')?1:0,\
-             f:P(e,'ownerDocument').activeElement===e?1:0});";
+             f:Focus(P(e,'ownerDocument')).includes(e)?1:0});";
 
     /// The one-shot state probe of an element: its match, then the
     /// cascade and the input and focus facts. Zero and fewer-than-ordinal
@@ -519,8 +568,8 @@ impl CdpPage {
             return self.object_body(
                 &object,
                 1,
-                "if(!document.getAnimations)return JSON.stringify({s:1,n:0});\
-                 let a=document.getAnimations()\
+                "const D=P(e,'ownerDocument');if(!D.getAnimations)return JSON.stringify({s:1,n:0});\
+                 let a=D.getAnimations()\
                  .filter(function(x){return x.effect&&x.effect.target&&M(e,'contains',x.effect.target);});\
                  const s=a.every(function(x){const p=x.playState;return p==='finished'||p==='idle';});\
                  return JSON.stringify({s:s?1:0,n:a.length});",
@@ -536,11 +585,12 @@ impl CdpPage {
             None => "const W=null;".to_owned(),
         };
         let script = format!(
-            "(function(){{{OWN}{scope}if(!document.getAnimations)return JSON.stringify({{s:1,n:0}});\
-             let a=document.getAnimations();\
+            "(function(){{{OWN}{scope}const D={doc};if(!D.getAnimations)return JSON.stringify({{s:1,n:0}});\
+             let a=D.getAnimations();\
              if(W)a=a.filter(function(x){{return x.effect&&x.effect.target&&M(W,'contains',x.effect.target);}});\
              const s=a.every(function(x){{const p=x.playState;return p==='finished'||p==='idle';}});\
-             return JSON.stringify({{s:s?1:0,n:a.length}});}})()"
+             return JSON.stringify({{s:s?1:0,n:a.length}});}})()",
+            doc = self.doc_expr()
         );
         self.read_json(&script)
     }
@@ -556,10 +606,18 @@ impl CdpPage {
                 return Err(PageError::Cancelled);
             }
             let read = self.read_json(
-                "(function(){if(!document.fonts)return JSON.stringify({s:1});\
-                 return JSON.stringify({s:document.fonts.status==='loaded'?1:0});})()",
+                &"(function(){const D=DOC;if(!D.fonts)return JSON.stringify({s:1});\
+                  const bad=[];if(D.fonts.forEach)D.fonts.forEach(f=>{if(f.status==='error')bad.push(f.family);});\
+                  return JSON.stringify({s:D.fonts.status==='loaded'?1:0,b:[...new Set(bad)].join(', ')});})()"
+                    .replacen("DOC", &self.doc_expr(), 1),
             )?;
+            let bad = read.get("b").and_then(Json::as_str).unwrap_or_default();
             if read.get("s").and_then(Json::as_i64) == Some(1) {
+                // The browser counts a face it gave up as loaded, and
+                // never asks for it again.
+                if !bad.is_empty() {
+                    return Err(PageError::FontFailed(bad.to_owned()));
+                }
                 return Ok(elapsed_ms(started));
             }
             if started.elapsed() >= timeout {
@@ -576,15 +634,17 @@ impl CdpPage {
 /// Whether the probe's answer says the waited state holds.
 fn state_held(state: ElementState, read: &Json) -> bool {
     let flag = |key: &str| read.get(key).and_then(Json::as_i64) == Some(1);
+    // Nothing is no element that is disabled or without the focus.
+    let there = read.get("z").is_none();
     match state {
         ElementState::Visible => flag("v"),
         ElementState::Hidden => !flag("v"),
         ElementState::Attached => flag("a"),
         ElementState::Detached => !flag("a"),
         ElementState::Enabled => flag("en"),
-        ElementState::Disabled => !flag("en"),
+        ElementState::Disabled => there && !flag("en"),
         ElementState::Focused => flag("f"),
-        ElementState::NotFocused => !flag("f"),
+        ElementState::NotFocused => there && !flag("f"),
         ElementState::Stable => false,
     }
 }
@@ -669,6 +729,63 @@ impl NetWatch {
     }
 }
 
+/// What a page gave one console call, as a console shows it: the values
+/// in order, those a format string asks for in their places. An object is
+/// its kind alone.
+fn console_words(args: &[Json]) -> String {
+    let word = |arg: &Json| -> String {
+        let held = |key: &str| arg.get(key).filter(|held| !held.is_null());
+        match (
+            held("value"),
+            held("unserializableValue"),
+            held("description"),
+        ) {
+            (Some(Json::String(text)), ..) => text.clone(),
+            (Some(Json::Object(_) | Json::Array(_)), _, Some(Json::String(kind))) => kind.clone(),
+            (Some(value), ..) => value.to_string(),
+            (_, Some(Json::String(text)), _) | (.., Some(Json::String(text))) => text.clone(),
+            _ if arg.get("subtype").and_then(Json::as_str) == Some("null") => "null".to_owned(),
+            _ => arg
+                .get("type")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    };
+    let mut rest = args.iter();
+    let mut words = Vec::new();
+    if let Some(first) = rest.next() {
+        let format = word(first);
+        let formats = args.len() > 1 && first.get("value").is_some_and(Json::is_string);
+        let mut filled = String::new();
+        let mut signs = format.chars().peekable();
+        while let Some(sign) = signs.next() {
+            match signs.peek() {
+                Some('%') if formats && sign == '%' => {
+                    signs.next();
+                    filled.push('%');
+                }
+                Some(kind) if formats && sign == '%' && "sdifoOc".contains(*kind) => {
+                    let styled = *kind == 'c';
+                    match rest.next() {
+                        Some(arg) => {
+                            signs.next();
+                            if !styled {
+                                filled.push_str(&word(arg));
+                            }
+                        }
+                        None => filled.push('%'),
+                    }
+                }
+                _ => filled.push(sign),
+            }
+        }
+        words.push(filled);
+    }
+    words.extend(rest.map(word));
+    words.join(" ")
+}
+
 /// One protocol event as a console line, or none. The schema's four
 /// levels cover what the protocol reports; its extra kinds map onto
 /// the nearest one.
@@ -688,16 +805,7 @@ fn console_line(event: &Event) -> Option<(String, String)> {
                 .params
                 .get("args")
                 .and_then(Json::as_array)
-                .map(|args| {
-                    args.iter()
-                        .map(|arg| {
-                            arg.get("value")
-                                .map(text_of)
-                                .unwrap_or_else(|| text_of(arg.get("description").unwrap_or(arg)))
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
+                .map(|args| console_words(args))
                 .unwrap_or_default();
             Some((level, text))
         }
@@ -742,14 +850,7 @@ fn guard_event(event: &Event) -> Option<GuardEvent> {
                 .params
                 .get("args")
                 .and_then(Json::as_array)
-                .map(|args| {
-                    args.iter()
-                        .filter_map(|arg| {
-                            arg.get("value").and_then(Json::as_str).map(str::to_owned)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
+                .map(|args| console_words(args))
                 .filter(|joined| !joined.is_empty())
                 .unwrap_or_else(|| "a console error".to_owned());
             Some(GuardEvent::ConsoleError { message })

@@ -197,13 +197,14 @@ impl<'l> Subprocess<'l> {
         };
         let hello = read_line(&mut running, Instant::now() + HELLO_CAP)
             .map_err(|why| format!("the provider `{name}` said no hello: {why}"))
-            .and_then(|line| line.ok_or_else(no_hello))?;
+            .and_then(|line| line.ok_or_else(no_hello))
+            .map_err(|why| format!("{why}{}", wrote(&log_path)))?;
         let hello = wire::parse_hello(&hello)
             .map_err(|why| format!("the provider `{name}` broke the protocol: {why}"))?;
         if hello.provider != name {
             return Err(format!(
-                "the provider `{name}` announced itself as {:?}",
-                hello.provider
+                "the provider `{name}` announced itself under another name{}",
+                wrote(&log_path)
             ));
         }
         running.ops = hello.ops;
@@ -348,6 +349,17 @@ impl Drop for Subprocess<'_> {
 /// One environment value, the caller's own or the fallback named.
 fn base_env(name: &str, fallback: &str) -> std::ffi::OsString {
     std::env::var_os(name).unwrap_or_else(|| std::ffi::OsString::from(fallback))
+}
+
+/// Where a provider that never answered may have written why. Its words are
+/// not repeated: it was handed secrets the run knows nothing of.
+fn wrote(log: &std::path::Path) -> String {
+    let some = fs::metadata(log).is_ok_and(|file| file.len() > 0);
+    if some {
+        format!("; what it wrote is in {}", log.display())
+    } else {
+        Default::default()
+    }
 }
 
 /// One line off the provider's stdout, bounded by `deadline`. `Ok(None)`

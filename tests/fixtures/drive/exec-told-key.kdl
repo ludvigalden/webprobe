@@ -1,0 +1,13 @@
+// A secret of several lines is known in the one line a read makes of it.
+probe "told-key" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    env "WEBPROBE_TOLD_KEY" as=key secret=#true
+    page {
+        goto "/"
+        text "css=#key" as=shown
+        print "${shown}"
+        count "text=in no slot" as=n
+        expect "${n}" eq 2
+    }
+}

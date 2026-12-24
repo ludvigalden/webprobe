@@ -1,0 +1,24 @@
+<!doctype html>
+<title>told6</title>
+<link rel="icon" href="data:,">
+<form>
+  <input name="assignedSlot"><input name="ownerDocument"><input name="localName"><input name="host">
+  <b id="inform">in a form</b>
+</form>
+<select><option id="choice">A choice</option></select>
+<select style="display: none"><option id="unseen">None</option></select>
+<form action="/"><input id="k" name="k"></form>
+<button class="twin" data-testid="one">One</button><button class="twin" data-testid="two">Two</button>
+<input name="q" data-testid="words"><input name="q" data-testid="more">
+<label>Papers <input type="file" data-testid="papers" multiple></label>
+<p id="told"></p>
+<button id="big">Big</button>
+<button id="post">Post</button>
+<a id="save" download href="/style.css?saved">Save</a>
+<script>
+  for (const twin of document.querySelectorAll(".twin")) twin.onclick = () => (told.textContent += twin.textContent);
+  document.querySelector("[type=file]").onchange = (e) =>
+    (told.textContent += [...e.target.files].map((file) => file.name).join());
+  big.onclick = () => fetch("data:text/plain," + "x".repeat(300000));
+  post.onclick = () => fetch("/style.css?saved", { method: "POST" });
+</script>

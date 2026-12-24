@@ -1,0 +1,9 @@
+probe "told-click-lost" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#dead"
+        expect "a" eq "a"
+    }
+}

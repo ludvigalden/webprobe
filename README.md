@@ -14,6 +14,8 @@ probe "home page" {
         goto "/"
         title as=title
         expect "${title}" eq "Example Domain"
+        text "css=h1" as=heading
+        expect "${heading}" contains "Example"
     }
 }
 ```
@@ -27,8 +29,10 @@ webprobe run < page.kdl   # run it
 class light (declared)
 ·      page/title:7 title = Example Domain
 ok     page/expect:8 expect
+·      page/text:9 heading = Example Domain
+ok     page/expect:10 expect
 verdict: exit 0 pass — pass
-checks: 1 executed / 1 sites; 0 not run
+checks: 2 executed / 2 sites; 0 not run
 …
 run: /home/you/.local/state/webprobe/runs/01MADVD74G3K1KWBKVMYSTB95Y
 ```
@@ -37,6 +41,8 @@ run: /home/you/.local/state/webprobe/runs/01MADVD74G3K1KWBKVMYSTB95Y
   step that could not be done, 4 a fault of the host or the browser.
 - `class light` is a small, fast engine without layout; `class full` is
   Chromium, for clicks by position, screenshots and sizes.
+- A step names an element by CSS (`css=h1`), by role and name
+  (`role=button[name="Save"]`), by label (`label="Email"`) or by its text.
 - A step that reads (`text`, `attr`, `count`, `list`) binds a name with
   `as=`; a check compares values, so read first, then `expect`.
 - `webprobe browsers install` fetches the pinned browsers, and

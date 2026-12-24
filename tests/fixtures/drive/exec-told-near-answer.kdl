@@ -1,0 +1,13 @@
+// An answer that differs in its method alone is named.
+probe "told-near-answer" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=warn
+    page {
+        goto "/"
+        response "**/api/save" as=answer method="GET" timeout-ms=800 {
+            click "css=#ask"
+        }
+        expect "${answer.status}" eq 200
+    }
+}

@@ -1,0 +1,16 @@
+// What a context emulates holds in its pages, and a second step keeps it.
+probe "told-emulate-both" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  context "ahead" {
+    emulate color-scheme=dark
+    page {
+      goto "/"
+      emulate reduced-motion=reduce
+      style "css=#scheme" as=own { props "color" "background-color"; }
+      expect "${own.color}" eq "rgb(1, 2, 3)"
+      expect "${own.background-color}" eq "rgb(4, 5, 6)"
+    }
+  }
+}

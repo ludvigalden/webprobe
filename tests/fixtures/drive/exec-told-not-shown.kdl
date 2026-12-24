@@ -1,0 +1,11 @@
+// The light class clicks what no person could see, and says so.
+probe "told-not-shown" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#kept"
+        count "css=#kept" as=n
+        expect "${n}" eq 1
+    }
+}

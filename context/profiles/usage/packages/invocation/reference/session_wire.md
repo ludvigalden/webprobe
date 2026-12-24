@@ -21,8 +21,15 @@ against.
 3. Each command the session starts ends with exactly one `result`,
    the command's last line, with its `id`. Events of the command
    (`accepted`, `step`, `provider_call`, notes) come before it. `close`
-   is the one command without a result, and a `provide` answers a
-   `provider_call` and is no command. The guarantee covers the commands
+   is the one command without a result. One that a deadline, a `cancel` or
+   a failure stopped tells the steps it finished too, and its
+   `precedence_reason` names the step it stopped in; one a deadline or a
+   failure stopped also carries `counts` and `elisions`. A `provide` answers
+   a `provider_call` and is no command; one that comes after its call ended
+   (a deadline, a cancel) is ignored. A client that ends its input while a
+   call waits has said that no answer comes: the command ends
+   `provider-timeout` (exit 4) at once, or at its own `deadline_ms` where
+   it has one, and the queued commands go on. The guarantee covers the commands
    the session starts, not every line it read. The channel is FIFO and
    the reader runs ahead of the commands:
    - a command running when the session times out ends `interrupted`;
@@ -129,7 +136,7 @@ step's `path` counts from the document webprobe wraps the segment in.
 
 A line valid against `#/$defs/in` can still be refused: by the
 session's state (a reused `id`, a `cancel` of an id the session never
-read, a `provide` with no outstanding call, a first line that is not
+read, a `provide` for a call never made or already answered, a first line that is not
 `init`, a second `init`), and by checks that weigh a field against the
 class, the host or the files (`guard.csp_violation: "fail"` on the
 light class, a reservation outside the budget, a `serve` directory

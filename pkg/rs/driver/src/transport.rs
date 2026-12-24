@@ -116,6 +116,8 @@ struct Shared {
     crashed: Mutex<BTreeSet<String>>,
     /// What ends a wait for a page's answer before its deadline.
     cancel: Mutex<Option<crate::cancel::Cancel>>,
+    /// When the step that runs is to end, where the document says so.
+    limit: Mutex<Option<Limit>>,
 }
 
 impl Shared {
@@ -142,8 +144,18 @@ pub struct Sent {
     method: String,
     /// Whether a page is to answer, and not the browser itself.
     page: bool,
+    /// The page's session, where a script of webprobe's is to run in it.
+    runs_in: Option<String>,
     wait: Receiver<Reply>,
     shared: Arc<Shared>,
+}
+
+/// The time of the running step.
+#[derive(Clone, Copy)]
+struct Limit {
+    until: Instant,
+    /// The document sets it, so nothing goes on past it.
+    written: bool,
 }
 
 /// How long a page has to answer once the run is cancelled: ample for one
@@ -151,8 +163,16 @@ pub struct Sent {
 const CANCELLED_GRACE: Duration = Duration::from_millis(500);
 
 impl Sent {
+    /// Whether the page that is to run the script lost its renderer.
+    fn crashed(&self) -> bool {
+        let crashed = self.shared.crashed.lock().unwrap();
+        self.runs_in
+            .as_ref()
+            .is_some_and(|session| crashed.contains(session))
+    }
+
     /// The reply, awaited to the deadline, or to shortly after the run is
-    /// cancelled where a page is to give it.
+    /// cancelled or the page crashed where a page is to give it.
     fn answer(&self, deadline: Duration) -> Result<Reply, RecvTimeoutError> {
         let cancel = self.shared.cancel.lock().unwrap().clone();
         let Some(cancel) = cancel.filter(|_| self.page) else {
@@ -162,7 +182,7 @@ impl Sent {
         let mut left = deadline;
         let mut seen = false;
         loop {
-            if !seen && cancel.tripped() {
+            if !seen && (cancel.tripped() || self.crashed()) {
                 seen = true;
                 left = left.min(CANCELLED_GRACE);
             }
@@ -178,8 +198,16 @@ impl Sent {
         }
     }
 
-    /// The command's reply, within `deadline` from now.
+    /// The command's reply, within `deadline` from now, or by shortly after
+    /// the end of a step whose limit the document sets.
     pub fn wait(self, deadline: Duration) -> Result<Value, Error> {
+        let limit = *self.shared.limit.lock().unwrap();
+        let written = limit.filter(|limit| self.page && limit.written);
+        let deadline = written.map_or(deadline, |limit| {
+            let left = limit.until.saturating_duration_since(Instant::now());
+            deadline.min(left + CANCELLED_GRACE)
+        });
+        let asked = Instant::now();
         let answer = self.answer(deadline);
         self.shared.slots.lock().unwrap().remove(&self.id);
         let method = self.method;
@@ -192,7 +220,7 @@ impl Sent {
             Ok(Err(Ended::Ended(why))) => Err(Error::BackendCrashed(why)),
             Err(RecvTimeoutError::Timeout) => Err(Error::CallDeadline(format!(
                 "{method} answered nothing within {} ms",
-                deadline.as_millis()
+                deadline.min(asked.elapsed()).as_millis()
             ))),
             Err(RecvTimeoutError::Disconnected) => Err(Error::BackendCrashed(
                 shared_dead(&self.shared).unwrap_or_else(|| "the reader ended".to_owned()),
@@ -236,6 +264,7 @@ impl Transport {
             redact: Mutex::new(None),
             crashed: Mutex::new(BTreeSet::new()),
             cancel: Mutex::new(None),
+            limit: Mutex::new(None),
         });
         let watched = Arc::clone(&shared);
         // Joined on every normal close before the grant can be
@@ -268,6 +297,24 @@ impl Transport {
                 answer => return answer,
             }
         }
+    }
+
+    /// Hold what a page is asked from now on to a step's own time:
+    /// `written` where the document sets it.
+    pub(crate) fn limit(&self, within: Option<Duration>, written: bool) {
+        *self.shared.limit.lock().unwrap() = within.map(|within| Limit {
+            until: Instant::now() + within,
+            written,
+        });
+    }
+
+    /// How long a page may take over one answer: the time the running step
+    /// has left, for a page that is slow to come or busy answers when it
+    /// can, and the usual bound outside a step or near its end.
+    pub(crate) fn patience(&self) -> Duration {
+        let limit = *self.shared.limit.lock().unwrap();
+        let left = limit.map(|limit| limit.until.saturating_duration_since(Instant::now()));
+        left.unwrap_or_default().max(crate::session::CALL_TIMEOUT)
     }
 
     /// Have `cancel` end the wait for a page that does not answer.
@@ -348,6 +395,9 @@ impl Transport {
             id,
             method: method.to_owned(),
             page: session_id.is_some() || page_proxy.is_some(),
+            runs_in: session_id
+                .filter(|_| method.starts_with("Runtime."))
+                .map(str::to_owned),
             wait,
             shared: Arc::clone(&self.shared),
         })
@@ -384,6 +434,16 @@ impl Transport {
     /// Take the run's secrets out of what a page says with `redact`.
     pub(crate) fn redact_with(&self, redact: Redact) {
         *self.shared.redact.lock().unwrap() = Some(redact);
+    }
+
+    /// Whether `text` holds one of the run's secrets.
+    pub(crate) fn holds_secret(&self, text: &str) -> bool {
+        let redact = self.shared.redact.lock().unwrap().clone();
+        redact.is_some_and(|redact| {
+            let mut out = text.to_owned();
+            redact(&mut out);
+            out != text
+        })
     }
 
     /// The start of what a page says, for a step to repeat: its secrets

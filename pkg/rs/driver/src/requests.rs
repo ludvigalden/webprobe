@@ -33,6 +33,10 @@ pub(crate) struct RequestWatch {
     /// for the address it was opened at.
     heard: BTreeMap<String, (String, Option<String>)>,
     held: Option<Held>,
+    /// The addresses the page asked for since.
+    asked: BTreeSet<String>,
+    /// The addresses forms were sent to, whose answers are yet to come.
+    sent: BTreeSet<String>,
 }
 
 impl RequestWatch {
@@ -41,6 +45,7 @@ impl RequestWatch {
         let events = session.transport().subscribe_all(&[
             "Network.requestWillBeSent",
             "Network.webSocketCreated",
+            "Page.downloadWillBegin",
             "Target.attachedToTarget",
             "Target.targetCreated",
             "Target.targetInfoChanged",
@@ -51,6 +56,8 @@ impl RequestWatch {
             tabs: BTreeSet::new(),
             heard: BTreeMap::new(),
             held: tabs.then(|| Held::start(session)).transpose()?,
+            asked: BTreeSet::new(),
+            sent: BTreeSet::new(),
         })
     }
 
@@ -115,6 +122,24 @@ impl RequestWatch {
                     method: "GET".to_owned(),
                     kind: "websocket".to_owned(),
                 });
+            }
+            // The request of a `download` link is told by its file alone.
+            if event.method == "Page.downloadWillBegin" {
+                let url = said("/url");
+                // What a form sent brings its answer, and asks for nothing.
+                if !url.starts_with("http") || self.asked.contains(&url) || self.sent.remove(&url) {
+                    continue;
+                }
+                return Some(Asked {
+                    url,
+                    method: "GET".to_owned(),
+                    kind: "document".to_owned(),
+                });
+            }
+            if said("/request/method") == "GET" {
+                self.asked.insert(said("/request/url"));
+            } else if said("/type") == "Document" {
+                self.sent.insert(said("/request/url"));
             }
             return Some(Asked {
                 url: said("/request/url"),

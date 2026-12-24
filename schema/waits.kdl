@@ -75,7 +75,7 @@ schema webprobe version="2" {
             }
             field timeout-ms "optional<U64>"
             field op Op
-            field expected Template
+            field expected Content
         }
 
         object WaitText {
@@ -86,7 +86,7 @@ schema webprobe version="2" {
             field timeout-ms "optional<U64>"
             field target Locator
             field op Op
-            field expected Template
+            field expected Content
         }
 
         // 5000 ms is the highest cap a header can set; the plan refuses a

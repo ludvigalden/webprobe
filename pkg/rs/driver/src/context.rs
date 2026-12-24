@@ -75,7 +75,8 @@ pub struct CookieWrite {
 pub struct ResponseRecord {
     pub url: String,
     pub status: u64,
-    pub body: String,
+    /// The body, or why the browser could not read it back.
+    pub body: Result<String, String>,
     /// The response's headers as the browser received them, names
     /// lower-cased; a header the browser folded holds its joined value.
     pub headers: Vec<(String, String)>,
@@ -139,6 +140,20 @@ pub(crate) struct ContextState {
     /// is the unaugmented size. The sheet lives in one document, so
     /// every navigation re-applies it.
     pub(crate) text_zoom: Option<u64>,
+    /// What an `emulate` of the context asks of each page it opens.
+    emulated: Vec<Emulated>,
+}
+
+/// One `emulate` step's properties.
+#[derive(Clone, Default)]
+struct Emulated {
+    color_scheme: Option<String>,
+    reduced_motion: Option<String>,
+    media: Option<String>,
+    touch: Option<bool>,
+    javascript: Option<bool>,
+    locale: Option<String>,
+    timezone: Option<String>,
 }
 
 impl Parked {
@@ -161,6 +176,7 @@ impl ContextState {
             viewport: None,
             policy,
             text_zoom: None,
+            emulated: Vec::new(),
         }
     }
 }
@@ -511,7 +527,27 @@ impl CdpPage {
         // the light browser set.
         self.zone = None;
         self.sync_light_zone()?;
-        self.apply_text_zoom()
+        self.apply_text_zoom()?;
+        self.apply_emulated()
+    }
+
+    /// Emulate on the page now current what its context was given.
+    pub(crate) fn apply_emulated(&mut self) -> Result<(), PageError> {
+        let given = self.context().map(|context| context.emulated.clone());
+        for one in given.unwrap_or_default() {
+            self.emulate_impl(
+                one.color_scheme.as_deref(),
+                one.reduced_motion.as_deref(),
+                one.media.as_deref(),
+                one.touch,
+                one.javascript,
+                one.locale.as_deref(),
+                one.timezone.as_deref(),
+                None,
+                true,
+            )?;
+        }
+        Ok(())
     }
 
     /// Move the light browser's process-wide time zone to the current
@@ -834,6 +870,12 @@ impl CdpPage {
     /// Write one cookie into the context's jar.
     pub(crate) fn write_cookie_impl(&mut self, cookie: &CookieWrite) -> Result<(), PageError> {
         self.gate(Capability::CookieJar)?;
+        if cookie.value.contains([';', '\r', '\n', '\0']) {
+            return Err(PageError::CookieWriteFailed(format!(
+                "{} (a cookie's value holds no `;` and no line break)",
+                cookie.name
+            )));
+        }
         let mut params = json!({
             "name": cookie.name,
             "value": cookie.value,
@@ -859,8 +901,15 @@ impl CdpPage {
         if let Some(expires) = cookie.expires {
             params["expires"] = json!(expires);
         }
-        let written =
-            self.with_jar(|session| session.call("Network.setCookie", params).map_err(backend))?;
+        let written = self.with_jar(|session| {
+            let written = session.call("Network.setCookie", params);
+            written.map_err(|error| match error {
+                Error::Protocol(why) if why.contains("cookie") || why.contains("URL must") => {
+                    PageError::CookieWriteFailed(format!("{} ({why})", cookie.name))
+                }
+                error => backend(error),
+            })
+        })?;
         if written.get("success").and_then(Json::as_bool) != Some(true) {
             return Err(PageError::CookieWriteFailed(cookie.name.clone()));
         }
@@ -993,7 +1042,12 @@ impl CdpPage {
             StorageArea::Local => "localStorage",
             StorageArea::Session => "sessionStorage",
         };
-        let script = format!("(function(){{return JSON.stringify(Object.entries({store}));}})()");
+        // By position: a key that `Storage` has a member of the same name
+        // for, as `key` or `length`, is no property of it.
+        let script = format!(
+            "(function(){{const s={store},a=[];for(let i=0;i<s.length;i++)\
+             a.push([s.key(i),s.getItem(s.key(i))]);return JSON.stringify(a);}})()"
+        );
         let read = self.evaluate_json(&script)?;
         let mut rows = Vec::new();
         for entry in read.as_array().map(Vec::as_slice).unwrap_or(&[]) {
@@ -1011,6 +1065,19 @@ impl CdpPage {
         &mut self,
         headers: &[(String, String)],
     ) -> Result<(), PageError> {
+        let token = |name: &str| {
+            let plain =
+                |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);
+            !name.is_empty() && name.bytes().all(plain)
+        };
+        if let Some((name, _)) = headers
+            .iter()
+            .find(|(name, value)| !token(name) || value.contains(['\r', '\n', '\0']))
+        {
+            return Err(PageError::Unusable(format!(
+                "header {name:?}: a name is letters, digits and `-`, and a value one line"
+            )));
+        }
         self.gate(Capability::NetworkEvents)?;
         if let Some(context) = self.context_mut() {
             context.extra_headers = headers.to_vec();
@@ -1220,7 +1287,8 @@ impl CdpPage {
         self.set_inspector_sheet(&rule)
     }
 
-    /// The static and media emulation forms, gated per property.
+    /// The static and media emulation forms, gated per property; `again`
+    /// where a page takes what its context was given.
     #[allow(clippy::too_many_arguments)] // one parameter per emulation property
     pub(crate) fn emulate_impl(
         &mut self,
@@ -1232,6 +1300,7 @@ impl CdpPage {
         locale: Option<&str>,
         timezone: Option<&str>,
         text_zoom: Option<u64>,
+        again: bool,
     ) -> Result<String, PageError> {
         let mut observed = Vec::new();
         if color_scheme.is_some() || reduced_motion.is_some() || media.is_some() {
@@ -1251,6 +1320,31 @@ impl CdpPage {
                 ));
             }
         }
+        // In a context, before a page of it is open: for each that opens.
+        let ahead = self.session.is_none();
+        if ahead {
+            if touch.is_some() {
+                self.gate(Capability::EmulationViewport)?;
+            }
+            if text_zoom.is_some() {
+                self.gate(Capability::TextZoom)?;
+            }
+            let own = |text: Option<&str>| text.map(str::to_owned);
+            let asked = Emulated {
+                color_scheme: own(color_scheme),
+                reduced_motion: own(reduced_motion),
+                media: own(media),
+                touch,
+                javascript,
+                locale: own(locale),
+                timezone: own(timezone),
+            };
+            if let Some(context) = self.context_mut() {
+                context.emulated.push(asked);
+                context.text_zoom = text_zoom.or(context.text_zoom);
+            }
+            return Ok("emulated in every page the context opens".to_owned());
+        }
         let mut features = Vec::new();
         if let Some(scheme) = color_scheme {
             features.push(json!({ "name": "prefers-color-scheme", "value": scheme }));
@@ -1261,13 +1355,21 @@ impl CdpPage {
             observed.push(format!("reduced-motion={motion}"));
         }
         if !features.is_empty() || media.is_some() {
-            let mut params = json!({});
-            if !features.is_empty() {
-                params["features"] = json!(features);
-            }
             if let Some(media) = media {
-                params["media"] = json!(media);
                 observed.push(format!("media={media}"));
+            }
+            // The browser takes the media whole: what an earlier step set
+            // on the page is given again.
+            let page = self.page_mut()?.target_id.clone();
+            let known = self.media.entry(page).or_default();
+            known.1 = media.map(str::to_owned).or(known.1.take());
+            for feature in features {
+                known.0.retain(|other| other["name"] != feature["name"]);
+                known.0.push(feature);
+            }
+            let mut params = json!({ "features": known.0 });
+            if let Some(media) = &known.1 {
+                params["media"] = json!(media);
             }
             self.page_mut()?
                 .call_all("Emulation.setEmulatedMedia", params)
@@ -1296,7 +1398,16 @@ impl CdpPage {
         if let Some(locale) = locale {
             self.page_mut()?
                 .call_all("Emulation.setLocaleOverride", json!({ "locale": locale }))
-                .map_err(backend)?;
+                .map(|_| ())
+                .or_else(|error| match error {
+                    // A tab a page opened shares its opener's process, which
+                    // has the context's locale already.
+                    Error::Protocol(why) if again && why.contains("already in effect") => Ok(()),
+                    Error::Protocol(why) if why.contains("Invalid locale") => {
+                        Err(PageError::Unusable(format!("locale {locale:?}")))
+                    }
+                    error => Err(backend(error)),
+                })?;
             observed.push(format!("locale={locale}"));
         }
         if let Some(timezone) = timezone {
@@ -1305,7 +1416,12 @@ impl CdpPage {
                     "Emulation.setTimezoneOverride",
                     json!({ "timezoneId": timezone }),
                 )
-                .map_err(backend)?;
+                .map_err(|error| match error {
+                    Error::Protocol(why) if why.contains("Invalid timezone") => {
+                        PageError::Unusable(format!("time zone {timezone:?}"))
+                    }
+                    error => backend(error),
+                })?;
             self.zone = Some(timezone.to_owned());
             if self.driver.class() == webprobe_lease::Class::Light {
                 self.light_zone = self.zone.clone();
@@ -1420,11 +1536,28 @@ impl CdpPage {
         timeout: Duration,
     ) -> Result<ResponseRecord, PageError> {
         let Some(watch) = self.responses.take() else {
-            return Err(PageError::ResponseUnmatched(pattern.to_owned()));
+            return Err(PageError::ResponseUnmatched(
+                pattern.to_owned(),
+                String::new(),
+            ));
         };
         let session = self.page_mut()?.clone();
         let mut methods: Vec<(String, String)> = Vec::new();
+        // The questions a browser asks another origin before the request.
+        let mut preflights = std::collections::BTreeSet::new();
         let mut ended: Vec<(String, Result<(), String>)> = Vec::new();
+        // What came close: the method of an answer from the address, and
+        // how many came from others, the last by name.
+        let mut near: Option<String> = None;
+        let mut last: Option<(usize, String)> = None;
+        // The request asked for, sent and not answered yet.
+        let mut sent_off: Option<(String, String)> = None;
+        // A redirect is told of by the request that follows it.
+        let mut hop: Option<(f64, ResponseRecord)> = None;
+        let at = |event: &Event| {
+            let at = event.params.get("timestamp").and_then(Json::as_f64);
+            at.unwrap_or(f64::MAX)
+        };
         let started = Instant::now();
         loop {
             if self.cancel.tripped() {
@@ -1433,6 +1566,40 @@ impl CdpPage {
             while let Ok(event) = watch.requests.try_recv() {
                 if !session.hears(&event) {
                     continue;
+                }
+                let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+                let asks = "/request/headers/Access-Control-Request-Method";
+                let id = said("/requestId").unwrap_or_default();
+                if said("/type") == Some("Preflight") || said(asks).is_some() {
+                    preflights.insert(id.to_owned());
+                } else if let Some(url) = said("/request/url")
+                    && let Some(how) = said("/request/method")
+                    && method.is_none_or(|method| method == how)
+                    && glob_match(pattern, url)
+                {
+                    sent_off = Some((id.to_owned(), format!("{how} {url}")));
+                }
+                if let Some(answer) = event.params.get("redirectResponse")
+                    && hop.is_none()
+                    && let Some(url) = answer.get("url").and_then(Json::as_str)
+                    && glob_match(pattern, url)
+                {
+                    let sent = methods.iter().rfind(|(request, _)| request == id);
+                    let sent = sent.map(|(_, sent)| sent.clone());
+                    if method.is_none() || sent.as_deref() == method {
+                        let record = ResponseRecord {
+                            url: url.to_owned(),
+                            status: answer
+                                .get("status")
+                                .and_then(Json::as_u64)
+                                .unwrap_or_default(),
+                            body: Ok(String::new()),
+                            headers: headers_told(answer),
+                        };
+                        hop = Some((at(&event), record));
+                    } else {
+                        near = sent.or(near);
+                    }
                 }
                 methods.push((
                     event
@@ -1458,7 +1625,12 @@ impl CdpPage {
                     .pointer("/response/url")
                     .and_then(Json::as_str)
                     .unwrap_or_default();
+                if let Some((_, hop)) = hop.take_if(|(told, _)| *told <= at(&event)) {
+                    return Ok(hop);
+                }
                 if !glob_match(pattern, url) {
+                    let came = last.map_or(0, |(came, _)| came);
+                    last = Some((came + 1, url.to_owned()));
                     continue;
                 }
                 let id = event
@@ -1466,13 +1638,18 @@ impl CdpPage {
                     .get("requestId")
                     .and_then(Json::as_str)
                     .unwrap_or_default();
-                if let Some(method) = method
-                    && methods
-                        .iter()
-                        .find(|(request, _)| request.as_str() == id)
-                        .map(|(_, written)| written.as_str())
-                        != Some(method)
+                let written = methods
+                    .iter()
+                    .find(|(request, _)| request.as_str() == id)
+                    .map(|(_, written)| written.as_str());
+                let kind = event.params.get("type").and_then(Json::as_str);
+                if method != Some("OPTIONS")
+                    && (kind == Some("Preflight") || preflights.contains(id))
                 {
+                    continue;
+                }
+                if method.is_some() && written != method {
+                    near = written.map(str::to_owned).or(near);
                     continue;
                 }
                 let status = event
@@ -1485,7 +1662,7 @@ impl CdpPage {
                 // nothing for it, and may cancel the unread stream, so
                 // waiting on the load or reading a body would only fail.
                 let body = if bodiless(&event.params) {
-                    json!({ "body": "" })
+                    Ok(String::new())
                 } else {
                     // The body is stored at loadingFinished, which
                     // trails responseReceived: the read-back waits for
@@ -1499,64 +1676,57 @@ impl CdpPage {
                             break outcome;
                         }
                         if started.elapsed() >= timeout {
-                            return Err(PageError::TimedOut(
-                                format!("the body of {url}"),
-                                timeout.as_millis() as u64,
-                            ));
+                            // Chromium loads a body no script of the page
+                            // reads no further than its first part.
+                            break Err("no end of it came within the step's time".to_owned());
                         }
                         std::thread::sleep(Duration::from_millis(30));
                     };
-                    if let Err(why) = finished {
-                        return Err(PageError::Backend(Error::Protocol(format!(
-                            "the response {url} failed to load: {why}"
-                        ))));
-                    }
+                    // A page may drop its own request, and a server its
+                    // answer: the status and the headers came all the same.
                     // The body is kept where it was told of.
                     let from = event.session_id.as_deref().unwrap_or(&session.session_id);
-                    session
-                        .transport()
-                        .call(
-                            "Network.getResponseBody",
-                            json!({ "requestId": id }),
-                            Some(from),
-                            crate::session::CALL_TIMEOUT,
-                        )
-                        .map_err(backend)?
+                    match finished {
+                        Err(why) => Err(why),
+                        Ok(()) => read_body(&session, id, from)?,
+                    }
                 };
-                let text = body.get("body").and_then(Json::as_str).unwrap_or_default();
-                let decoded = if body.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
-                    use base64::Engine as _;
-                    base64::engine::general_purpose::STANDARD
-                        .decode(text.as_bytes())
-                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                        .unwrap_or_default()
-                } else {
-                    text.to_owned()
-                };
-                let mut headers: Vec<(String, String)> = event
+                let headers = event
                     .params
-                    .pointer("/response/headers")
-                    .and_then(Json::as_object)
-                    .map(|map| {
-                        map.iter()
-                            .filter_map(|(name, value)| {
-                                value
-                                    .as_str()
-                                    .map(|value| (name.to_ascii_lowercase(), value.to_owned()))
-                            })
-                            .collect()
-                    })
+                    .get("response")
+                    .map(headers_told)
                     .unwrap_or_default();
-                headers.sort();
                 return Ok(ResponseRecord {
                     url: url.to_owned(),
                     status,
-                    body: decoded,
+                    body,
                     headers,
                 });
             }
+            if let Some((_, hop)) = hop {
+                return Ok(hop);
+            }
             if started.elapsed() >= timeout {
-                return Err(PageError::ResponseUnmatched(pattern.to_owned()));
+                if let Some((id, sent)) = sent_off {
+                    let how = match settled(&watch, &session, &id, &mut ended) {
+                        Some(Err(why)) => format!("got no answer: {why}"),
+                        _ => format!("was not answered within {} ms", timeout.as_millis()),
+                    };
+                    return Err(PageError::ResponseUnmatched(
+                        pattern.to_owned(),
+                        format!("; {sent} was sent and {how}"),
+                    ));
+                }
+                let note = match (near, last) {
+                    (Some(other), _) => format!(
+                        " with the method {}: a {other} answer did",
+                        method.unwrap_or_default()
+                    ),
+                    (None, Some((1, url))) => format!("; the one that came was {url}"),
+                    (None, Some((came, url))) => format!("; {came} came, the last {url}"),
+                    (None, None) => String::new(),
+                };
+                return Err(PageError::ResponseUnmatched(pattern.to_owned(), note));
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -1565,6 +1735,14 @@ impl CdpPage {
     /// Begin watching for a download into `dir` on the current page.
     pub(crate) fn arm_download_impl(&mut self, into: std::path::PathBuf) -> Result<(), PageError> {
         self.gate(Capability::Downloads)?;
+        // Chromium drops without a word what a page saves after ten files
+        // within a second.
+        if self.downloads.len() == 10
+            && let Some(first) = self.downloads.pop_front()
+        {
+            std::thread::sleep(Duration::from_millis(1200).saturating_sub(first.elapsed()));
+        }
+        self.downloads.push_back(Instant::now());
         // A file may come by way of a tab the page opens.
         self.watch_popups()?;
         // The browser writes over a file of the same name, so each watch
@@ -1574,6 +1752,7 @@ impl CdpPage {
         let session = self.page_mut()?.clone();
         if let Some(owned) = self.driver.owned() {
             owned.files().keep(into);
+            owned.await_file(true);
             self.download = Some(DownloadWatch::Attached {
                 answered: session.subscribe("Network.responseReceived"),
                 coming: Coming::watch(&session),
@@ -1588,6 +1767,7 @@ impl CdpPage {
         });
         let dir = arrivals
             .next()
+            .and_then(std::fs::canonicalize)
             .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", into.display())))?;
         // Asked by the page, chromium tells nothing of a tab's download.
         let asks = light.then_some(session.session_id.as_str());
@@ -1677,6 +1857,7 @@ impl CdpPage {
                     let late = matches!(taken, Err(PageError::TimedOut(..)));
                     let vain = late && !coming.read() && !owned.files().coming(&owned, mark);
                     owned.files().unmark(vain.then_some(&*coming.session));
+                    owned.await_file(false);
                 }
                 return taken;
             }
@@ -1726,7 +1907,7 @@ impl CdpPage {
             let error = if self.cancel.tripped() {
                 Some(PageError::Cancelled)
             } else if bound.over(on_its_way) {
-                Some(late_download(&answers, bound.timeout))
+                Some(late_download(&answers, on_its_way, bound.timeout))
             } else if on_its_way {
                 None
             } else {
@@ -1756,6 +1937,7 @@ impl CdpPage {
             && let Some(owned) = self.driver.owned()
         {
             owned.files().unmark(None);
+            owned.await_file(false);
         }
     }
 
@@ -1801,6 +1983,8 @@ impl CdpPage {
         let mut guid = String::new();
         let mut url: Option<String> = None;
         let mut answers: Vec<Event> = Vec::new();
+        // The bytes that came, and how many the server announced.
+        let (mut came, mut whole) = (0, 0);
         let frame = self.session()?.target_id.clone();
         loop {
             if self.cancel.tripped() {
@@ -1836,6 +2020,13 @@ impl CdpPage {
                     if let Some(seen) = event.params.get("state").and_then(Json::as_str) {
                         state = Some(seen.to_owned());
                     }
+                    // The protocol's numbers here are floats.
+                    let bytes = |key: &str| {
+                        let read = event.params.get(key).and_then(Json::as_f64);
+                        read.unwrap_or_default() as u64
+                    };
+                    came = came.max(bytes("receivedBytes"));
+                    whole = whole.max(bytes("totalBytes"));
                 }
                 match state.as_deref() {
                     Some("completed") => {
@@ -1859,9 +2050,18 @@ impl CdpPage {
                             .find_map(error_status);
                         return Err(refusal.map_or_else(
                             || {
-                                PageError::DownloadFailed(format!(
-                                    "the download of {name:?} broke off; the server may have refused it"
-                                ))
+                                PageError::DownloadFailed(match (came, whole) {
+                                    (0, _) => format!(
+                                        "no byte of {name:?} came; the server may have refused it"
+                                    ),
+                                    (_, 0) => format!(
+                                        "the download of {name:?} broke off after {came} bytes"
+                                    ),
+                                    _ => format!(
+                                        "the download of {name:?} broke off after {came} of \
+                                         {whole} bytes"
+                                    ),
+                                })
                             },
                             unanswered,
                         ));
@@ -1883,7 +2083,7 @@ impl CdpPage {
             }
             let on_its_way = coming.read() || name.is_some();
             if bound.over(on_its_way) {
-                return Err(late_download(&answers, bound.timeout));
+                return Err(late_download(&answers, on_its_way, bound.timeout));
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -1946,6 +2146,9 @@ impl CdpPage {
                 }
                 None => transfers.fate("", &others),
             };
+            if let Fate::Refused(status) = fate {
+                return Err(unanswered(status));
+            }
             if let Fate::Broken(why) = fate {
                 return Err(PageError::DownloadFailed(format!(
                     "the transfer broke off: {why}"
@@ -1963,8 +2166,13 @@ impl CdpPage {
                 return Err(unanswered(status));
             }
             if bound.over(transfers.open() || candidate.is_some()) {
+                let what = if transfers.open() || candidate.is_some() {
+                    BEGUN
+                } else {
+                    NO_FILE
+                };
                 return Err(PageError::TimedOut(
-                    "the download to complete".to_owned(),
+                    what.to_owned(),
                     bound.timeout.as_millis() as u64,
                 ));
             }
@@ -2092,9 +2300,14 @@ fn refused(event: &Event, frame: &str) -> Option<u64> {
     error_status(event).filter(|status| own && *status != 503)
 }
 
+/// What a `download` waited for that no file ever came to.
+const NO_FILE: &str = "a download (no file had begun to come)";
+/// The same, of a file on its way.
+const BEGUN: &str = "the end of the download, which had begun,";
+
 /// No file came in time; a document answered with an error status is
 /// likely why.
-fn late_download(answers: &[Event], timeout: Duration) -> PageError {
+fn late_download(answers: &[Event], begun: bool, timeout: Duration) -> PageError {
     let status = answers
         .iter()
         .rev()
@@ -2104,7 +2317,7 @@ fn late_download(answers: &[Event], timeout: Duration) -> PageError {
         format!(" (a document it asked for was answered HTTP {status})")
     });
     PageError::TimedOut(
-        format!("the download to complete{why}"),
+        format!("{}{why}", if begun { BEGUN } else { NO_FILE }),
         timeout.as_millis() as u64,
     )
 }
@@ -2121,6 +2334,8 @@ struct Bound {
     started: Instant,
     /// When something was last on its way.
     last: Instant,
+    /// When the wait was last told of.
+    told: Instant,
 }
 
 impl Bound {
@@ -2135,12 +2350,20 @@ impl Bound {
             firm,
             started,
             last: started,
+            told: started,
         }
     }
 
     fn over(&mut self, on_its_way: bool) -> bool {
         if on_its_way {
             self.last = Instant::now();
+            if !self.firm && self.told.elapsed() >= Duration::from_secs(30) {
+                self.told = Instant::now();
+                eprintln!(
+                    "still waiting for the file a `download` step asked for; its `timeout-ms`, \
+                     `timeout run-ms` or an interrupt ends it"
+                );
+            }
         }
         self.started.elapsed() >= self.timeout && (self.firm || self.last.elapsed() >= Self::GAP)
     }
@@ -2350,6 +2573,8 @@ pub(crate) struct Transfers {
 /// One of them: the names its file may have, and how it stands.
 struct Transfer {
     names: Vec<String>,
+    /// The error status it was answered with.
+    status: Option<u64>,
     fate: Fate,
 }
 
@@ -2357,6 +2582,8 @@ struct Transfer {
 enum Fate {
     Open,
     Ended,
+    /// The server answered it with this error status.
+    Refused(u64),
     Broken(String),
 }
 
@@ -2416,8 +2643,10 @@ impl Transfers {
                 .entry(text(&event, "/requestId"))
                 .or_insert(Transfer {
                     names: Vec::new(),
+                    status: None,
                     fate: Fate::Open,
                 });
+            transfer.status = transfer.status.or_else(|| error_status(&event));
             transfer.names.extend(file_names(&event.params));
         }
         for event in finished {
@@ -2427,10 +2656,12 @@ impl Transfers {
         }
         for event in failed {
             if let Some(transfer) = self.seen.get_mut(&text(&event, "/requestId")) {
-                transfer.fate = Fate::Broken(match text(&event, "/errorText").as_str() {
-                    "" => "the engine gave no reason".to_owned(),
-                    why => why.to_owned(),
-                });
+                let why = text(&event, "/errorText");
+                transfer.fate = match transfer.status {
+                    Some(status) => Fate::Refused(status),
+                    None if why.is_empty() => Fate::Broken("the engine gave no reason".to_owned()),
+                    None => Fate::Broken(why),
+                };
             }
         }
     }
@@ -2516,6 +2747,18 @@ fn decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// An answer's headers, their names in small letters, in order.
+fn headers_told(answer: &Json) -> Vec<(String, String)> {
+    let told = answer.get("headers").and_then(Json::as_object);
+    let mut headers: Vec<(String, String)> = told
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.to_ascii_lowercase(), value.as_str()?.to_owned())))
+        .collect();
+    headers.sort();
+    headers
+}
+
 /// The rule that answers a request. The latest that matches wins, so a
 /// later `route` for the same pattern replaces the answer an earlier one
 /// gave.
@@ -2590,6 +2833,39 @@ fn spawn_router(
                     continue;
                 }
             }
+            // The question a browser asks another origin first is answered
+            // for the request that a mock then answers.
+            let asks = |name: &str| {
+                let headers = event.params.pointer("/request/headers")?.as_object()?;
+                let mut headers = headers.iter();
+                let of = headers.find(|(key, _)| key.eq_ignore_ascii_case(name));
+                of.and_then(|(_, value)| value.as_str())
+            };
+            if method == "OPTIONS"
+                && let Some(wants) = asks("Access-Control-Request-Method")
+                && rule_for(&rules.lock().unwrap(), url, wants)
+                    .is_some_and(|rule| matches!(rule.action, RouteAction::Fulfill))
+            {
+                let given = [
+                    ("Access-Control-Allow-Origin", asks("Origin").unwrap_or("*")),
+                    ("Access-Control-Allow-Credentials", "true"),
+                    ("Access-Control-Allow-Methods", wants),
+                    (
+                        "Access-Control-Allow-Headers",
+                        asks("Access-Control-Request-Headers").unwrap_or("content-type"),
+                    ),
+                ];
+                let headers: Vec<Json> = given
+                    .iter()
+                    .map(|(name, value)| json!({ "name": name, "value": value }))
+                    .collect();
+                let _ = session.answer(
+                    &event,
+                    "Fetch.fulfillRequest",
+                    json!({ "requestId": id, "responseCode": 204, "responseHeaders": headers }),
+                );
+                continue;
+            }
             let matched = rule_for(&rules.lock().unwrap(), url, method).cloned();
             let answer = match &matched {
                 None => session.answer(&event, "Fetch.continueRequest", json!({ "requestId": id })),
@@ -2608,6 +2884,16 @@ fn spawn_router(
                         let mut headers = Vec::new();
                         if let Some(kind) = &rule.content_type {
                             headers.push(json!({ "name": "Content-Type", "value": kind }));
+                        }
+                        // A page may read what it asked of another origin.
+                        let origin = event.params.pointer("/request/headers/Origin");
+                        if let Some(origin) = origin {
+                            headers.push(
+                                json!({ "name": "Access-Control-Allow-Origin", "value": origin }),
+                            );
+                            headers.push(
+                                json!({ "name": "Access-Control-Allow-Credentials", "value": "true" }),
+                            );
                         }
                         session.answer(
                             &event,
@@ -2876,7 +3162,8 @@ fn release_kin(
 }
 
 /// One glob over URL text: `**` crosses `/`, `*` stays inside a
-/// segment.
+/// segment. An address is judged as it goes to its server, without the
+/// `#` part, which light tells and full does not.
 pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
     fn inner(pattern: &[u8], url: &[u8]) -> bool {
         match (pattern.first(), url.first()) {
@@ -2903,6 +3190,7 @@ pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
             _ => false,
         }
     }
+    let url = url.split('#').next().unwrap_or_default();
     inner(pattern.as_bytes(), url.as_bytes())
 }
 
@@ -3166,12 +3454,13 @@ fn routes_param(
         .lock()
         .unwrap()
         .iter()
-        .map(|rule| {
-            json!({
-                "urlPattern": rule.pattern.replace("**", "*"),
-                "requestStage": "Request",
-            })
+        .flat_map(|rule| {
+            // Light compares an address with its `#` part on.
+            let asked = rule.pattern.replace("**", "*");
+            let within = format!("{asked}#*");
+            [asked, within]
         })
+        .map(|asked| json!({ "urlPattern": asked, "requestStage": "Request" }))
         .collect();
     if auth || guard.is_some() {
         // Auth handling pauses what a pattern matches: every request,
@@ -3216,7 +3505,7 @@ fn viewport_on(
     Ok(())
 }
 
-fn viewport_param(width: u64, height: u64, dpr: Option<&str>) -> Json {
+pub(crate) fn viewport_param(width: u64, height: u64, dpr: Option<&str>) -> Json {
     let scale = dpr
         .and_then(|spelled| spelled.parse::<f64>().ok())
         .unwrap_or(1.0);
@@ -3269,6 +3558,33 @@ fn settled(
         .iter()
         .find(|(request, _)| request == id)
         .map(|(_, outcome)| outcome.clone())
+}
+
+/// The body of one answer, or why the browser kept none.
+fn read_body(session: &Session, id: &str, from: &str) -> Result<Result<String, String>, PageError> {
+    let read = session.transport().call(
+        "Network.getResponseBody",
+        json!({ "requestId": id }),
+        Some(from),
+        crate::session::CALL_TIMEOUT,
+    );
+    let body = match read {
+        Ok(body) => body,
+        Err(Error::Protocol(why)) => return Ok(Err(why)),
+        Err(error) => return Err(backend(error)),
+    };
+    let text = body.get("body").and_then(Json::as_str).unwrap_or_default();
+    Ok(Ok(
+        if body.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(text.as_bytes())
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default()
+        } else {
+            text.to_owned()
+        },
+    ))
 }
 
 /// A reply that by its own status or headers carries no body, so the

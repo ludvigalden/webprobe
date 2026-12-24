@@ -1,0 +1,11 @@
+// A page that handles the button itself is told nothing of its form.
+probe "told-own-send" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#own"
+        text "css=#got" as=got
+        expect "${got}" eq "went on"
+    }
+}

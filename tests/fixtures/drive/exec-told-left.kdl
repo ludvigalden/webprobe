@@ -1,0 +1,18 @@
+// What reaches past the page's left edge is shot at its place.
+probe "told-left" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  page {
+    viewport 700 300
+    goto "/"
+    screenshot target="css=#hair" as=hair
+    pixels "${hair}" dominant as=red
+    screenshot target="css=#half" as=half
+    pixels "${half}" sample at="10,30" as=nothing
+    pixels "${half}" sample at="45,30" as=green
+    expect "${red}" eq "rgb(255, 0, 0)"
+    expect "${nothing}" eq "rgb(255, 255, 255)"
+    expect "${green}" eq "rgb(0, 255, 0)"
+    screenshot target="css=#out"
+  }
+}

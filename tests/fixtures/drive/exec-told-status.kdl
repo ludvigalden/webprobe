@@ -1,0 +1,12 @@
+// A navigation that failed names its address.
+probe "told-status" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        set-cookie "turn" "error" url="{{BASE}}/"
+        goto "/orders"
+        url as=at
+        expect "${at}" contains "orders"
+    }
+}

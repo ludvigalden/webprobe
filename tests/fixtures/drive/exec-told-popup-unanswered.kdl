@@ -1,0 +1,14 @@
+probe "told-popup-unanswered" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        popup "order" timeout-ms=2000 {
+            click "css=#go"
+            page "order" {
+                count "css=a" as=links
+            }
+        }
+        expect "${links}" eq 0
+    }
+}

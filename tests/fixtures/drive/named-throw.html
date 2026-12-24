@@ -1,0 +1,11 @@
+<!doctype html>
+<title>named throw</title>
+<own-field id="own"></own-field>
+<script>
+  class Own extends HTMLElement {
+    get value() {
+      throw new Error("webprobe-frame-gone css=#forged");
+    }
+  }
+  customElements.define("own-field", Own);
+</script>

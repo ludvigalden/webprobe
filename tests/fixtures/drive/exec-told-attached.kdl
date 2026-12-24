@@ -1,0 +1,10 @@
+probe "told-attached" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#file"
+        count "css=#file" as=n
+        expect "${n}" eq 1
+    }
+}

@@ -11,6 +11,11 @@ at the first lookup that relied on the loose default. That is
 deliberate: the migration makes every implicit substring an explicit
 choice.
 
+Nor does a step wait. Playwright's `click` and `fill` wait for their
+element; webprobe's end `locator-zero` at once when it is not there yet,
+whatever `timeout-ms` says. Where the page draws the element after its
+load, put `wait <locator> visible` before the step.
+
 ## The mapping
 
 | Playwright                                                | webprobe                         | Note                                   |
@@ -20,7 +25,7 @@ choice.
 | `getByRole("status")`                                     | `role=status`                    | no name matcher to migrate             |
 | `getByLabel("Email")`                                     | `label~="Email"`                 | substring default becomes `~=`         |
 | `getByLabel("Email", { exact: true })`                    | `label="Email"`                  | already exact                          |
-| `getByText("code sent")`                                  | `text~="code sent"`              | substring default becomes `~=`         |
+| `getByText("code sent")`                                  | `text "css=…"`, then `contains`  | see below: `text~=` matches ancestors  |
 | `.first()` / `.nth(i)`                                    | a trailing `~1` / `~<i+1>`       | picks the n-th match in document order |
 | `locator("#id")`, `getByTestId("x")`                      | `css=#id`, `testid=x`            | unchanged                              |
 
@@ -29,6 +34,14 @@ sides, so a migrated substring lookup behaves like the Playwright
 original. Tightening `~=` back to `=` is a per-lookup decision: exact
 is the cheaper, stricter default, and ambiguity is always reported
 with the match count so `~<n>` can disambiguate.
+
+`getByText` is the one that does not carry over. Playwright picks the
+innermost element; `text~="code sent"` matches every ancestor up to
+`body` too, so on an ordinary page it is ambiguous. Read an element by
+its role or `css=` and compare (`text "role=status" as=said`, then
+`expect "${said}" contains "code sent"`), or wait for it with `wait-text`.
+`text="…"` with the whole text matches one element where no ancestor
+holds that text alone.
 
 ## How much this touches
 
@@ -44,7 +57,7 @@ split roughly as follows:
   (migrate to `label=`).
 
 So about seven in ten lookups depended on the loose default. A mechanical
-`~=` migration preserves every one of them; each can be tightened to
+`~=` migration preserves every `role=` and `label=` one; each can be tightened to
 `=` where the string is the whole name or label.
 
 ## Class semantics to know while porting

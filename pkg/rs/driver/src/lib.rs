@@ -52,7 +52,8 @@ pub use launch::{Driver, LaunchConfig, ProxyLaunch, Teardown, VersionProbe};
 pub use netcount::{NetCounts, OriginCounts};
 pub use page::{
     AXE_ROWS_CAP, Armed, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo,
-    HtmlOptions, ListField, PageError, ProxyCredentials, Scroll, SourceBody,
+    HtmlOptions, ListField, PageError, ProxyCredentials, Scroll, SourceBody, frame_gone,
+    left_behind,
 };
 pub use source::SOURCE_CALL_FAILED;
 pub use tlsfront::TlsFront;

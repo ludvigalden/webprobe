@@ -15,6 +15,7 @@ quoted-absent                  3    unset-variable        args="run --format ndj
 quoted-empty.kdl               2    interpolation-malformed
 quoted-unclosed.kdl            2    interpolation-malformed
 quoted-brace.kdl               2    interpolation-malformed
+unquoted-field.kdl             2    interpolation-malformed    stderr="quote it: "
 quoted-file                    0    -                     doc=quoted-file.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
 json-path-filter               0    -                     doc=json-path-filter.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
 json-path-interp               0    -                     doc=json-path-interp.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py

@@ -35,6 +35,7 @@ attach-files-late                class=full mode=attach-files-late
 attach-file-slow                 class=full mode=attach-file-slow
 attach-cookie-names              class=full mode=attach-cookie-names
 attach-session                   class=full mode=attach-session
+attach-front                     class=full mode=attach-front
 attach-left                      class=full mode=attach-left
 attach-gone                      class=full mode=attach-gone
 attach-refused                   class=full mode=attach-refused
@@ -183,6 +184,7 @@ exec-provider-fail               mode=exec doc=provider-fail class=light exit=3 
 exec-provider-unknown            mode=exec doc=provider-unknown class=light exit=3 codes=provider-op-unknown providers=echo.kdl
 exec-provider-timeout            mode=exec doc=provider-timeout class=light exit=4 codes=provider-timeout providers=slow.kdl
 exec-provider-crash              mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash.kdl
+exec-provider-crash-key          mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash-key.kdl env=CRASH_KEY:key-of-the-inbox stdout-lacks=key-of-the-inbox stdout=what%20it%20wrote%20is%20in
 exec-provider-crash-mid-call     mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash-mid-call.kdl
 exec-provider-bad-json           mode=exec doc=provider-bad-json class=light exit=4 codes=provider-unreachable providers=bad-json.kdl
 exec-pass-ndjson                 mode=exec doc=pass class=light exit=0 format=ndjson
@@ -279,8 +281,8 @@ exec-secret-spellings mode=exec doc=secret-spellings page=secret-spellings.html 
 # The `${name|url}` filter: the encoded term reaches the navigation on
 # both classes, and a secret encoded through it never leaves a byte —
 # literal or encoded — in any output.
-exec-url-filter-light            mode=exec doc=url-filter class=light exit=0 stdout=encoded=a%2Bb%20c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
-exec-url-filter-full             mode=exec doc=url-filter class=full exit=0 stdout=encoded=a%2Bb%20c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
+exec-url-filter-light            mode=exec doc=url-filter class=light exit=0 stdout=encoded=a%2Bb%2520c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
+exec-url-filter-full             mode=exec doc=url-filter class=full exit=0 stdout=encoded=a%2Bb%2520c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
 # The interaction verbs: the form journey and the DOM mutators run on
 # both classes (node-addressed LP.* dispatch on light, trusted input on
 # full); the F-W9 counter-case document declares light while holding
@@ -453,12 +455,9 @@ exec-step-ms-light               mode=exec doc=step-ms class=light exit=3 codes=
 exec-step-ms-full                mode=exec doc=step-ms class=full exit=3 codes=step-timeout page=waits.html stdout=1234
 exec-step-ms-own-light           mode=exec doc=step-ms-own class=light exit=0 page=waits.html
 exec-step-ms-own-full            mode=exec doc=step-ms-own class=full exit=0 page=waits.html
-# A load-state wait form with no verified event is an infra condition,
-# never a step record: the run names driver-unavailable and exits 4,
-# and the outcome model must not refuse it. `secret=refused` holds the
-# refusal message out of every stream and run-tree file.
-exec-wait-commit-light           mode=exec doc=wait-commit class=light exit=4 codes=driver-unavailable secret=refused
-exec-wait-commit-full            mode=exec doc=wait-commit class=full exit=4 codes=driver-unavailable secret=refused
+# `commit` returns once the browser stands on the new document.
+exec-wait-commit-light           mode=exec doc=wait-commit class=light exit=0
+exec-wait-commit-full            mode=exec doc=wait-commit class=full exit=0
 # Chromium restores a history entry without a single Page event, so
 # back and forward prove their settle from browser state on both
 # classes.
@@ -472,11 +471,11 @@ exec-wait-text-timeout-full       mode=exec doc=wait-text-timeout class=full exi
 exec-nav-history-light           mode=exec doc=nav-history exit=0 serves=1
 exec-nav-history-full            mode=exec doc=nav-history class=full exit=0 serves=1
 # `back` and `forward` take wait-until=commit, settled by the history
-# index alone; domcontentloaded keeps no verified event on either class.
+# index alone; domcontentloaded adds that the document is read.
 exec-nav-history-commit-light     mode=exec doc=nav-history-commit exit=0 serves=1
 exec-nav-history-commit-full      mode=exec doc=nav-history-commit class=full exit=0 serves=1
-exec-nav-history-domready-light   mode=exec doc=nav-history-domready exit=4 codes=driver-unavailable serves=1
-exec-nav-history-domready-full    mode=exec doc=nav-history-domready class=full exit=4 codes=driver-unavailable serves=1
+exec-nav-history-domready-light   mode=exec doc=nav-history-domready exit=0 serves=1
+exec-nav-history-domready-full    mode=exec doc=nav-history-domready class=full exit=0 serves=1
 # A same-page fragment goto settles on the same-document navigation
 # on both classes, never on a load event that does not come; under the
 # rendering class the document the hop leaves is the one it lands in.
@@ -1460,3 +1459,220 @@ exec-serve-streams mode=exec doc=serve-streams exit=0 serves=1 serve-healthy=1
 exec-navigation-mailto mode=exec doc=navigation-mailto class=full exit=0
 exec-visible-boxless-light mode=exec doc=visible-boxless exit=0
 exec-visible-boxless-full mode=exec doc=visible-boxless class=full exit=0
+# What a step says for whoever reads its line alone: why nothing came of
+# it, where it ended, and what it last saw.
+exec-told-form-full mode=exec doc=told-form page=told.html class=full exit=0 stdout=form%20while%20input[name=email]%20is%20not%20valid
+exec-told-not-shown-light mode=exec doc=told-not-shown page=told.html exit=0 stdout=it%20is%20not%20shown
+exec-told-elsewhere-light mode=exec doc=told-elsewhere page=told.html exit=0 format=agent stdout=ended%20at%20http hops=1
+exec-told-elsewhere-full mode=exec doc=told-elsewhere page=told.html class=full exit=0 stdout=ended%20at%20http hops=1
+exec-told-until-light mode=exec doc=told-until page=told.html exit=3 codes=bound-exhausted stdout=last%20compared%20"loading"%20eq%20"ready"
+exec-told-repeat-light mode=exec doc=told-repeat page=told.html exit=3 codes=bound-exhausted stdout=last%20compared%20"loading"%20eq%20"ready"
+exec-told-number-light mode=exec doc=told-number page=told.html exit=3 codes=operand-invalid stdout=first,%20"12,50",%20is%20none
+exec-told-absent-light mode=exec doc=told-absent page=told.html exit=3 codes=step-timeout stdout=(nothing%20matches%20it)
+exec-told-unshown-light mode=exec doc=told-unshown page=told.html exit=3 codes=step-timeout stdout=(it%20is%20in%20the%20page,%20but%20not%20shown)
+exec-told-unshown-full mode=exec doc=told-unshown page=told.html class=full exit=3 codes=step-timeout stdout=(it%20is%20in%20the%20page,%20but%20not%20shown)
+exec-told-refused-light mode=exec doc=told-refused page=told.html exit=3 codes=download-failed stdout=HTTP%20404,%20not%20a%20file hops=1
+exec-told-refused-full mode=exec doc=told-refused page=told.html class=full exit=3 codes=download-failed stdout-lacks=broke hops=1
+exec-told-optional-light mode=exec doc=told-optional page=told.html exit=0 format=agent stdout=::%20locator-zero elisions=optional_misses:1
+exec-told-status-light mode=exec doc=told-status page=told.html exit=3 codes=navigation-failed stdout=/orders) hops=1
+exec-told-status-full mode=exec doc=told-status page=told.html class=full exit=3 codes=navigation-failed stdout=/orders) hops=1
+exec-told-space-light mode=exec doc=told-space page=told.html exit=1 stdout="1\u{a0}200"%20eq%20"1%20200"
+exec-told-frame-kept-full mode=exec doc=told-frame-kept page=told2.html class=full exit=0
+exec-told-frame-gone-full mode=exec doc=told-frame-gone page=told2.html class=full exit=3 codes=locator-zero stdout=the%20block%20entered%20is%20gone
+exec-told-replaced-full mode=exec doc=told-replaced page=told2.html class=full exit=0 stdout=took%20css=#swapped%20away%20as%20it%20was%20pressed
+exec-told-covered-full mode=exec doc=told-covered page=told2.html class=full exit=0 stdout=replaced%20css=#covered%20as%20it%20was%20pressed
+exec-told-taken-back-full mode=exec doc=told-taken-back page=told2.html class=full exit=3 codes=action-no-effect stdout=stayed%20unchecked
+exec-told-flood-light mode=exec doc=told-flood page=told2.html exit=1 stdout=and%201950%20more
+exec-told-flood-full mode=exec doc=told-flood page=told2.html class=full exit=1 stdout=and%201950%20more
+exec-told-closed-full mode=exec doc=told-closed page=told2.html class=full exit=3 codes=page-gone stdout=the%20page%20closed%20itself
+exec-list-filled-light           mode=exec doc=list-filled exit=0 page=text.html
+exec-told-frame-anew-full mode=exec doc=told-frame-anew page=told3.html class=full exit=0
+exec-told-frame-nth-full mode=exec doc=told-frame-nth page=told3.html class=full exit=3 codes=locator-zero stdout=the%20block%20entered%20is%20gone
+exec-told-own-send-full mode=exec doc=told-own-send page=told3.html class=full exit=0 stdout-lacks=not%20valid
+exec-told-right-full mode=exec doc=told-right page=told3.html class=full exit=0 stdout-lacks=pressed
+exec-told-spelled-light mode=exec doc=told-spelled page=told3.html exit=0 stdout-lacks=ended
+exec-told-spelled-full mode=exec doc=told-spelled page=told3.html class=full exit=0 stdout-lacks=ended
+exec-named-frame-form mode=exec doc=named-frame page=named-form.html class=full exit=0
+exec-named-frame-frame mode=exec doc=named-frame page=named-frame.html class=full exit=0
+exec-named-frame-twice mode=exec doc=named-frame page=named-twice.html class=full exit=0
+exec-named-throw mode=exec doc=named-throw page=named-throw.html class=full exit=3 codes=eval-failed
+exec-named-long mode=exec doc=named-long page=named-long.html class=full exit=0 stdout=too%20long%20to%20show stdout-lacks=xxxx
+exec-told-moved-light mode=exec doc=told-moved page=told4.html exit=3 codes=locator-zero stdout=the%20page%20is%20at%20http
+exec-told-moved-full mode=exec doc=told-moved page=told4.html class=full exit=3 codes=locator-zero stdout=the%20page%20is%20at%20http
+exec-told-held-light mode=exec doc=told-held page=told4.html exit=0 stdout=while%20input[name=email]%20is%20not%20valid
+exec-told-held-full mode=exec doc=told-held page=told4.html class=full exit=0 stdout=while%20input[name=email]%20is%20not%20valid
+exec-told-near-answer-light mode=exec doc=told-near-answer page=told4.html exit=3 codes=response-unmatched stdout=a%20POST%20answer%20did
+exec-told-near-answer-full mode=exec doc=told-near-answer page=told4.html class=full exit=3 codes=response-unmatched stdout=a%20POST%20answer%20did
+exec-told-words-light mode=exec doc=told-words page=told4.html exit=0
+exec-told-words-full mode=exec doc=told-words page=told4.html class=full exit=0
+exec-told-shot-full mode=exec doc=told-shot page=told4.html class=full exit=0
+exec-told-none-light mode=exec doc=told-none page=told4.html exit=5 stdout=nothing%20in%20the%20block%20ran
+# What a frame, a slot and a hanging page do to a step. Each case that
+# fails passed once over what it now names.
+exec-told-frame-focus-full mode=exec doc=told-frame-focus page=told5.html class=full exit=1 stdout=the%20focus%20on%20input#field
+exec-told-frame-own-full mode=exec doc=told-frame-own page=told5.html class=full exit=3 codes=step-timeout stdout=settled%20animations
+exec-told-unheard-boxed-full mode=exec doc=told-unheard-boxed page=told5.html class=full exit=1 stdout=style.css?pic
+exec-told-unheard-save-full mode=exec doc=told-unheard-save page=told5.html class=full exit=1 stdout=style.css?saved
+exec-told-routed-boxed-full mode=exec doc=told-routed-boxed page=told5.html class=full exit=0 stdout=Failed%20to%20fetch
+exec-told-drawn-light mode=exec doc=told-drawn page=told5.html exit=0
+exec-told-drawn-full mode=exec doc=told-drawn page=told5.html class=full exit=0
+exec-told-undrawn-frame-full mode=exec doc=told-undrawn-frame page=told5.html class=full exit=3 codes=step-timeout stdout=not%20shown
+exec-told-limit-full mode=exec doc=told-limit page=told5.html class=full exit=3 codes=step-timeout stdout-lacks=5000
+exec-told-key-light mode=exec doc=told-key page=told5.html exit=0 secret=first-half-of-it stdout=«secret:key» env=WEBPROBE_TOLD_KEY:-----BEGIN%20KEY-----%0Afirst-half-of-it%0A%09second-half-of-it%0A-----END%20KEY-----
+exec-told-key-full mode=exec doc=told-key page=told5.html class=full exit=0 secret=first-half-of-it stdout=«secret:key» env=WEBPROBE_TOLD_KEY:-----BEGIN%20KEY-----%0Afirst-half-of-it%0A%09second-half-of-it%0A-----END%20KEY-----
+exec-told-commit-light mode=exec doc=told-commit page=told5.html exit=0
+exec-told-commit-full mode=exec doc=told-commit page=told5.html class=full exit=0
+exec-told-clobbered-light mode=exec doc=told-clobbered page=told6.html exit=0
+exec-told-clobbered-full mode=exec doc=told-clobbered page=told6.html class=full exit=0
+exec-told-unmatched-long-full mode=exec doc=told-unmatched-long page=told6.html class=full exit=3 codes=response-unmatched stdout=bytes)
+exec-told-unheard-get-full mode=exec doc=told-unheard-get page=told6.html class=full exit=1 stdout=style.css?saved
+exec-told-key-sent-full mode=exec doc=told-key-sent page=told6.html class=full exit=0 secret=second%2Bhalf stdout=«secret:key» env=WEBPROBE_TOLD_KEY:AAAA/first+half==%0ABBBB/second+half==
+exec-told-named-light mode=exec doc=told-named page=told6.html exit=0
+exec-told-named-full mode=exec doc=told-named page=told6.html class=full exit=0
+exec-told-papers-light mode=exec doc=told-papers page=told6.html exit=3 codes=action-no-effect stdout=is%20no%20file%20field
+exec-told-papers-full mode=exec doc=told-papers page=told6.html class=full exit=3 codes=action-no-effect stdout=is%20no%20file%20field
+# What a check once held over by mistake: each failed, or passed, for a
+# reason it did not name.
+exec-told-socket-full mode=exec doc=told-socket page=told7.html class=full exit=1 stdout=ws://localhost:9/live
+exec-told-own-address-light mode=exec doc=told-own-address page=told7.html exit=0
+exec-told-own-address-full mode=exec doc=told-own-address page=told7.html class=full exit=0
+exec-told-no-element-light mode=exec doc=told-no-element page=told7.html exit=3 codes=step-timeout stdout=nothing%20matches%20it
+exec-told-no-element-full mode=exec doc=told-no-element page=told7.html class=full exit=3 codes=step-timeout stdout=nothing%20matches%20it
+exec-told-shadow-focus-light mode=exec doc=told-shadow-focus page=told7.html exit=0
+exec-told-shadow-focus-full mode=exec doc=told-shadow-focus page=told7.html class=full exit=0
+exec-told-emulate-both-full mode=exec doc=told-emulate-both page=told7.html class=full exit=0
+exec-told-shot-inside-full mode=exec doc=told-shot-inside page=told7.html class=full exit=0
+exec-told-hidden-place-full mode=exec doc=told-hidden-place page=told7.html class=full exit=0
+exec-told-font-absent-full mode=exec doc=told-font-absent page=told7.html class=full exit=3 codes=step-timeout stdout=font%20Absent%20could%20not%20be%20loaded
+exec-told-until-found-full mode=exec doc=told-until-found page=told7.html class=full exit=0
+exec-told-picture-light mode=exec doc=told-picture page=told7.html exit=0
+exec-told-picture-full mode=exec doc=told-picture page=told7.html class=full exit=0
+exec-told-dropped-full mode=exec doc=told-dropped page=told7.html class=full hops=1 exit=0
+exec-told-framed-shot-full mode=exec doc=told-framed-shot page=told8.html class=full exit=0
+exec-told-shown-in-hidden-light mode=exec doc=told-shown-in-hidden page=told8.html exit=0
+exec-told-shown-in-hidden-full mode=exec doc=told-shown-in-hidden page=told8.html class=full exit=0
+exec-told-sent-form-full mode=exec doc=told-sent-form page=told8.html class=full hops=1 exit=0
+exec-told-popup-locale-full mode=exec doc=told-popup-locale page=told8.html class=full hops=1 exit=0
+exec-told-asked-first-full mode=exec doc=told-asked-first page=told8.html class=full exit=0
+exec-told-many-files-full mode=exec doc=told-many-files page=told8.html class=full exit=0
+exec-told-width-kept-full mode=exec doc=told-width-kept page=told8.html class=full exit=0
+exec-told-nth-light mode=exec doc=told-nth page=told9.html exit=0
+exec-told-nth-full mode=exec doc=told-nth page=told9.html class=full exit=0
+exec-told-nth-box-full mode=exec doc=told-nth-box page=told9.html class=full exit=0
+exec-told-moved-on-full mode=exec doc=told-moved-on page=told9.html class=full hops=1 exit=3 codes=step-timeout stdout=/elsewhere?%20by%20now
+exec-told-redrawn-full mode=exec doc=told-redrawn page=told10.html class=full exit=0
+exec-told-bad-link-full mode=exec doc=told-bad-link page=told10.html class=full exit=3 codes=navigation-failed,navigation-failed
+exec-told-unknown-zone-light mode=exec doc=told-unknown-zone page=told10.html exit=3 codes=operand-invalid
+exec-told-unknown-zone-full mode=exec doc=told-unknown-zone page=told10.html class=full exit=3 codes=operand-invalid
+exec-told-odd-cookie-light mode=exec doc=told-odd-cookie page=told10.html exit=3 codes=cookie-write-failed
+exec-told-odd-cookie-full mode=exec doc=told-odd-cookie page=told10.html class=full exit=3 codes=cookie-write-failed
+exec-told-odd-header-full mode=exec doc=told-odd-header page=told10.html class=full exit=3 codes=operand-invalid
+exec-told-file-fill-light mode=exec doc=told-file-fill page=told10.html exit=3 codes=action-no-effect
+exec-told-file-fill-full mode=exec doc=told-file-fill page=told10.html class=full exit=3 codes=action-no-effect
+exec-told-typed-day-light mode=exec doc=told-typed-day page=told10.html exit=3 codes=action-no-effect
+exec-told-typed-shadow-light mode=exec doc=told-typed-shadow page=told10.html exit=3 codes=action-no-effect
+exec-told-typed-shadow-full mode=exec doc=told-typed-shadow page=told10.html class=full exit=0
+exec-told-broken-wait-light mode=exec doc=told-broken-wait page=told10.html exit=3 codes=pattern-invalid
+exec-told-frame-edge-full mode=exec doc=told-frame-edge page=told11.html class=full exit=0
+exec-told-dense-full mode=exec doc=told-dense page=told12.html class=full exit=0
+exec-told-left-full mode=exec doc=told-left page=told12.html class=full exit=3 codes=screenshot-failed
+exec-told-moving-full mode=exec doc=told-moving page=told12.html class=full exit=0
+exec-told-plain-page-full mode=exec doc=told-plain-page page=told13.html class=full exit=0
+exec-told-unread-full mode=exec doc=told-unread page=told13.html class=full exit=0 hops=1
+exec-told-folder-full mode=exec doc=told-folder page=told13.html class=full exit=3 codes=action-no-effect stdout=a%20person%20could%20not
+exec-told-rtl-full mode=exec doc=told-rtl page=told14.html class=full exit=3 codes=screenshot-failed
+exec-told-odd-space-light mode=exec doc=told-odd-space page=told.html exit=1 stdout="Total:%201\u{a0}299%20kr"%20contains%20"1%20299"
+exec-told-empty-answer-light mode=exec doc=told-empty-answer exit=3 codes=navigation-failed stdout=HTTP%20404
+exec-told-empty-answer-full mode=exec doc=told-empty-answer class=full exit=3 codes=navigation-failed stdout=HTTP%20404
+exec-told-unopened-light mode=exec doc=told-unopened exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-unopened-full mode=exec doc=told-unopened class=full exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-unopened-wait-light mode=exec doc=told-unopened-wait page=told.html exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-unopened-wait-full mode=exec doc=told-unopened-wait page=told.html class=full exit=3 codes=locator-zero stdout=has%20opened%20no%20address
+exec-told-written-full mode=exec doc=told-written page=told.html class=full exit=0
+exec-told-stored-key-light mode=exec doc=told-stored-key page=told.html exit=3 stdout=is%20a%20list%20of%201,%20each%20with%20key,%20value
+# What a command did before its deadline ended it is told, with the step
+# it ended in.
+session-deadline-steps-light mode=session doc=deadline-steps exit=3 codes=command-timeout statuses=error stdout="observed":"Exec%20fixture"
+session-deadline-steps-full mode=session doc=deadline-steps class=full exit=3 codes=command-timeout statuses=error stdout=in%20`wait`%20at%20line%204
+exec-told-frozen-full mode=exec doc=told-frozen page=told12.html class=full exit=0
+exec-told-no-items-light mode=exec doc=told-no-items page=told.html exit=1 stdout=each%20has%20a%20name:%20name%20::%20an%20empty%20list
+exec-told-order-light mode=exec doc=told-order page=told.html exit=1 stdout=9%20before%20120.5
+exec-told-wide-full mode=exec doc=told-wide page=told12.html class=full exit=3 codes=screenshot-failed
+# A shot an earlier command took is read in CSS pixels all the same, and
+# a later one does not take its file.
+session-dense-shot-full mode=session doc=dense-shot class=full exit=0 statuses=pass,pass
+# What a redirect leads to is a request of the page's, save in the chain
+# of the document's own `goto`.
+exec-told-hop-out-light mode=exec doc=told-hop-out page=told15.html hops=1 exit=1 stdout=/landed
+exec-told-hop-out-full mode=exec doc=told-hop-out page=told15.html class=full hops=1 exit=1 stdout=/landed
+exec-told-hop-own-light mode=exec doc=told-hop-own page=told15.html hops=1 exit=0
+exec-told-hop-own-full mode=exec doc=told-hop-own page=told15.html class=full hops=1 exit=0
+# An address is matched without its `#` part on both classes.
+exec-told-fragment-light mode=exec doc=told-fragment page=told15.html exit=1 stdout=/plans
+exec-told-fragment-full mode=exec doc=told-fragment page=told15.html class=full exit=1 stdout=/plans
+exec-told-members-light mode=exec doc=told-members page=told15.html exit=0
+exec-told-members-full mode=exec doc=told-members page=told15.html class=full exit=0
+exec-told-no-focus-light mode=exec doc=told-no-focus page=told15.html exit=3 codes=action-no-effect stdout=took%20no%20focus
+exec-told-no-focus-full mode=exec doc=told-no-focus page=told15.html class=full exit=3 codes=action-no-effect stdout=took%20no%20focus
+exec-told-answered-hop-light mode=exec doc=told-answered-hop page=told15.html hops=1 exit=0
+exec-told-answered-hop-full mode=exec doc=told-answered-hop page=told15.html class=full hops=1 exit=0
+exec-told-popup-held-full mode=exec doc=told-popup-held page=told15.html class=full hops=1 exit=3 codes=step-timeout stdout=within%202000%20ms
+exec-told-popup-written-full mode=exec doc=told-popup-written page=told15.html class=full exit=0
+# A provider call still waited for when the input ends is waited for no
+# longer, and the session tells its end, whether a `close` was sent or not.
+session-provider-told mode=session doc=provider-told exit=4 stdout=input%20ended events=hello,ready,provider_call,step,result,summary statuses=infra
+session-provider-eof mode=session doc=provider-eof exit=4 stdout=input%20ended events=hello,ready,provider_call,result,summary statuses=infra
+# A server that never answers holds neither a cancel nor a deadline up.
+session-cancel-http mode=session doc=cancel-http page=told15.html hops=1 cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout stdout=in%20`fetch` statuses=interrupted,error,pass
+# The address of the last `goto` asked for again by a link is a request
+# like any other, wherever it is sent on to.
+exec-told-hop-again-light mode=exec doc=told-hop-again page=told16.html hops=1 exit=1 stdout=/landed
+exec-told-hop-again-full mode=exec doc=told-hop-again page=told16.html class=full hops=1 exit=1 stdout=/landed
+# A popup with an address of its own is bound once it is whole.
+exec-told-popup-slow-full mode=exec doc=told-popup-slow page=told16.html class=full hops=1 exit=0
+exec-told-behind-light mode=exec doc=told-behind page=told16.html exit=0 stdout=behind%20an%20open%20modal%20dialog
+exec-told-patient-light mode=exec doc=told-patient page=told17.html exit=0
+exec-told-patient-full mode=exec doc=told-patient page=told17.html class=full exit=0
+exec-told-unanswered-light mode=exec doc=told-unanswered page=told17.html hops=1 exit=3 codes=response-unmatched stdout=was%20sent%20and%20was%20not%20answered
+exec-told-unanswered-full mode=exec doc=told-unanswered page=told17.html class=full hops=1 exit=3 codes=response-unmatched stdout=was%20sent%20and%20was%20not%20answered
+exec-told-address-light mode=exec doc=told-address page=told17.html exit=3 codes=operand-invalid stdout=is%20no%20address%20a%20probe%20opens
+exec-told-popup-unanswered-full mode=exec doc=told-popup-unanswered page=told18.html class=full hops=1 exit=3 codes=step-timeout stdout=which%20had%20opened
+exec-told-lost-hop-full     mode=exec doc=told-lost-hop page=told18.html class=full hops=1 exit=3 codes=navigation-failed stdout=HTTP%20500%20after%20a%20redirect
+exec-told-lost-hop-light    mode=exec doc=told-lost-hop page=told18.html class=light hops=1 exit=3 codes=navigation-failed stdout=after%20a%20redirect
+exec-told-nowhere-full      mode=exec doc=told-nowhere page=told18.html class=full hops=1 exit=3 codes=http-failed stdout=HTTP%20status%20302
+exec-told-sheet-hidden-light mode=exec doc=told-sheet-hidden page=told19.html class=light exit=0
+exec-told-sheet-hidden-full  mode=exec doc=told-sheet-hidden page=told19.html class=full exit=0
+exec-told-popup-lost-full    mode=exec doc=told-popup-lost page=told20.html class=full exit=3 codes=navigation-failed stdout=popup's%20page%20did%20not%20load
+exec-told-old-jar-full       mode=exec doc=told-old-jar page=told20.html class=full exit=0 stdout=1%20more%20had%20expired
+exec-told-old-jar-light      mode=exec doc=told-old-jar page=told20.html class=light exit=0 stdout=1%20more%20had%20expired
+exec-told-click-lost-full    mode=exec doc=told-click-lost page=told20.html class=full exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-click-lost-light   mode=exec doc=told-click-lost page=told20.html class=light exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-sent-nowhere-full  mode=exec doc=told-sent-nowhere page=told21.html class=full exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-sent-nowhere-light mode=exec doc=told-sent-nowhere page=told21.html class=light exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-click-empty-full   mode=exec doc=told-click-empty page=told22.html class=full hops=1 exit=3 codes=navigation-failed stdout=HTTP%20404
+exec-told-click-empty-light  mode=exec doc=told-click-empty page=told22.html class=light hops=1 exit=3 codes=navigation-failed stdout=HTTP%20404
+exec-told-read-aborted-full   mode=exec doc=told-read-aborted page=told22.html class=full hops=1 exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-read-aborted-light  mode=exec doc=told-read-aborted page=told22.html class=light hops=1 exit=3 codes=navigation-failed stdout=did%20not%20load
+exec-told-emptied-full   mode=exec doc=told-emptied page=told23.html class=full hops=1 exit=0
+exec-told-emptied-light  mode=exec doc=told-emptied page=told23.html class=light hops=1 exit=3 codes=navigation-failed stdout=left%20the%20page
+exec-told-frame-late-full mode=exec doc=told-frame-late page=told24.html class=full hops=1 exit=0
+exec-told-attached-full   mode=exec doc=told-attached page=told25.html class=full hops=1 exit=0
+exec-told-attached-light  mode=exec doc=told-attached page=told25.html class=light hops=1 exit=3 codes=navigation-failed stdout=left%20the%20page
+exec-told-vendor-type-light mode=exec doc=told-vendor-type page=told25.html class=light hops=1 exit=3 codes=navigation-failed stdout=shows%20nothing
+exec-told-cell-name-full  mode=exec doc=told-cell-name page=told26.html class=full hops=1 exit=0
+exec-told-cell-name-light mode=exec doc=told-cell-name page=told26.html class=light hops=1 exit=0
+exec-told-goto-empty-full  mode=exec doc=told-goto-empty page=told23.html class=full hops=1 exit=0 codes=navigation-failed
+exec-told-goto-empty-light mode=exec doc=told-goto-empty page=told23.html class=light hops=1 exit=3 codes=navigation-failed
+exec-told-short-derived-light mode=exec doc=told-short-derived page=told27.html class=light hops=1 exit=0 stdout=2%20rows
+exec-told-tab-hidden-full  mode=exec doc=told-tab-hidden page=told28.html class=full hops=1 exit=0
+exec-told-tab-hidden-light mode=exec doc=told-tab-hidden page=told28.html class=light hops=1 exit=3 codes=action-no-effect
+exec-told-window-wrapped-full mode=exec doc=told-window-wrapped page=told29.html class=full hops=1 exit=1
+exec-told-window-stray-full mode=exec doc=told-window-stray page=told29.html class=full hops=1 exit=1
+exec-told-later-status-full mode=exec doc=told-later-status page=told30.html class=full hops=1 exit=3 codes=navigation-failed stdout=broken,%20where%20the%20page%20went%20on%20to
+exec-told-later-status-light mode=exec doc=told-later-status page=told30.html class=light hops=1 exit=3 codes=navigation-failed stdout=broken,%20where%20the%20page%20went%20on%20to
+exec-told-answer-status-light mode=exec doc=told-answer-status page=told31.html class=light hops=1 exit=1 stdout=200%20eq%20500
+exec-told-mask-abc-full mode=exec doc=told-mask-abc page=told32.html class=full hops=1 exit=0 stdout=cancels%20typing
+exec-told-mask-abc-light mode=exec doc=told-mask-abc page=told32.html class=light hops=1 exit=3 codes=action-no-effect stdout=cancels%20the%20input
+exec-told-mask-123-full mode=exec doc=told-mask-123 page=told32.html class=full hops=1 exit=0
+exec-told-mask-123-light mode=exec doc=told-mask-123 page=told32.html class=light hops=1 exit=0
+exec-told-blank-window-full mode=exec doc=told-blank-window page=told33.html class=full hops=1 exit=0

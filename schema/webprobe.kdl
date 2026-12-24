@@ -36,8 +36,8 @@ schema webprobe version="2" {
             min-length 1
         }
 
-        // What a field or an attribute is set to: a Template that may be
-        // empty, which clears it.
+        // What a field or an attribute is set to, or a wait compares with:
+        // a Template that may be empty.
         string Content {
             min-length 0
         }

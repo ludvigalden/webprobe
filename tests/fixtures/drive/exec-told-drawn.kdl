@@ -1,0 +1,15 @@
+// What the browser never draws is not shown, whatever its style says.
+probe "told-drawn" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq "1"
+        wait "css=#slotless" hidden timeout-ms=2000
+        wait "css=#inside" hidden timeout-ms=2000
+        wait "css=#open" visible timeout-ms=2000
+        wait "css=#fallback" hidden timeout-ms=2000
+        wait "css=#plain" visible timeout-ms=2000
+        wait "css=#deep" visible timeout-ms=2000
+    }
+}

@@ -1,0 +1,15 @@
+// An element a script moves without end is masked all its way.
+probe "told-moving" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  page {
+    viewport 700 300
+    goto "/#run"
+    repeat 4 {
+      screenshot as=shot scope=viewport { mask "css=#runs"; }
+      pixels "${shot}" luminance at="395,200,300,60" as=lit
+      // The page alone is 0.0722, and the element would add to it.
+      expect "${lit}" le "0.0722"
+    }
+  }
+}

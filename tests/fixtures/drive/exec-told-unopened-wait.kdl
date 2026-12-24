@@ -1,0 +1,9 @@
+// Nor is an element hidden on a page that has opened no address.
+probe "told-unopened-wait" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        wait "css=.spinner" hidden
+        expect 1 eq 1
+    }
+}

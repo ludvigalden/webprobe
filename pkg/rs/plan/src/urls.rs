@@ -8,6 +8,13 @@
 /// addresses the browser hands to another program too: `mailto:`, `tel:` or
 /// one an application made up.
 pub fn unmatchable(pattern: &str, handed: bool) -> Option<String> {
+    // A `#` that no `${…}` holds is the page's own part of an address.
+    if pattern.contains('#') {
+        return Some(format!(
+            "no address matches {pattern:?}: an address is matched as its server is asked for it, \
+             without the `#` part"
+        ));
+    }
     // What a `${…}` stands for is known when the step runs.
     let known = pattern.split("${").next().unwrap_or_default();
     let whole = known.len() == pattern.len();

@@ -1,0 +1,13 @@
+// A frame the page takes away is said to be gone.
+probe "told-frame-gone" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#order" {
+            click "css=#leave"
+            text "css=#state" as=state
+        }
+        expect "${state}" eq "open"
+    }
+}

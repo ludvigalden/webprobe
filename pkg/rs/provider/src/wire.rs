@@ -23,16 +23,10 @@ pub fn parse_hello(line: &str) -> Result<Hello, String> {
         .as_object()
         .ok_or_else(|| "the hello is no JSON object".to_owned())?;
     if object.get("v") != Some(&json!(VERSION)) {
-        return Err(format!(
-            "the hello names v {:?}, not {VERSION}",
-            object.get("v")
-        ));
+        return Err(format!("the hello names another `v` than {VERSION}"));
     }
     if object.get("type").and_then(Value::as_str) != Some("hello") {
-        return Err(format!(
-            "the first line's type is {:?}, not hello",
-            object.get("type")
-        ));
+        return Err("the first line's `type` is not hello".to_owned());
     }
     let provider = object
         .get("provider")

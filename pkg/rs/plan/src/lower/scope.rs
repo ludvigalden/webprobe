@@ -566,6 +566,33 @@ impl Walker<'_, '_, '_> {
         }
     }
 
+    /// A check whose first value is the bare name of one that is bound
+    /// compares the name's own letters, whatever was read.
+    fn bare_operand(&mut self, at: At) {
+        let node = self.lowering.forest.node(at);
+        if !matches!(node.name.as_str(), "expect" | "if" | "until") {
+            return;
+        }
+        let text = |index| node.arg(index).and_then(Scalar::text);
+        let Some(name) = text(0).map(str::to_owned) else {
+            return;
+        };
+        if text(2).is_some_and(|text| text.contains("${")) {
+            return;
+        }
+        let why = if self.lookup(&name).is_some() {
+            format!("{name:?} is plain text, no reference: write \"${{{name}}}\"")
+        } else if matches!(name.as_str(), "url" | "title") {
+            // A read's own name, written for what it binds.
+            format!(
+                "{name:?} is plain text, not the page's: read it with `{name} as=x` and write \"${{x}}\""
+            )
+        } else {
+            return;
+        };
+        self.lowering.refuse(Code::InterpolationMalformed, at, why);
+    }
+
     /// Resolve every reference the node's own scalars hold.
     fn uses(&mut self, at: At) {
         let node = self.lowering.forest.node(at);
@@ -573,6 +600,7 @@ impl Walker<'_, '_, '_> {
             return;
         }
         self.record_operands(at);
+        self.bare_operand(at);
         let texts: Vec<String> = node
             .args
             .iter()

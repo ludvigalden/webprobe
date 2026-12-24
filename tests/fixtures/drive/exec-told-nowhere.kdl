@@ -1,0 +1,8 @@
+probe "told-nowhere" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        http GET "{{BASE}}/nowhere" as=answer
+        expect "a" eq "a"
+    }
+}

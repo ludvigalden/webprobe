@@ -224,6 +224,12 @@ impl Step {
         &mut self.detail
     }
 
+    /// Name the session command `id` before the step's path, as the wire
+    /// spells it.
+    pub fn of_command(&mut self, id: &str) {
+        self.detail.path = format!("cmd:{id}/{}", self.detail.path);
+    }
+
     /// Withhold the capture file `rel`: its artifact leaves the record
     /// and the capture is marked, so the manifest nulls `rel`, `sha256`
     /// and `inline`. Returns whether this step held it.
@@ -262,16 +268,27 @@ impl Step {
         self.status
     }
 
-    /// What the encodings show of `observed`: a check's operand cut to
+    /// What the encodings show of `observed`: a check's operand, or the
+    /// words of a page a guard tells, cut to
     /// its head, everything else as it is.
     pub(crate) fn observed_shown(&self) -> Option<std::borrow::Cow<'_, str>> {
         let observed = self.detail.observed.as_deref()?;
-        Some(match self.check {
+        Some(match self.check.filter(|_| self.status != Status::Error) {
+            Some(Check::Expect)
+                if self
+                    .detail
+                    .expected
+                    .as_ref()
+                    .is_some_and(|expected| expected.op == "ends-with") =>
+            {
+                crate::record::operand_tail(observed)
+            }
             Some(
                 Check::Expect
                 | Check::ExpectFieldsRow
                 | Check::ExpectOrdered
-                | Check::ExpectSameSet,
+                | Check::ExpectSameSet
+                | Check::FailGuard,
             ) => crate::record::operand_head(observed),
             _ => observed.into(),
         })

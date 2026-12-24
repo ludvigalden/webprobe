@@ -1,0 +1,10 @@
+// Two values only a space tells apart are shown quoted.
+probe "told-space" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        let price "1\u{a0}200"
+        expect "${price}" eq "1 200"
+    }
+}

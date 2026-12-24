@@ -1,0 +1,11 @@
+// Light types into no field of a shadow root, and says so.
+probe "told-typed-shadow" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    press "a" on="label=Name"
+    expect "1" eq "1"
+  }
+}

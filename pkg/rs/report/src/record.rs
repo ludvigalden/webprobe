@@ -269,6 +269,18 @@ pub fn operand_head(text: &str) -> std::borrow::Cow<'_, str> {
     format!("{}… ({} bytes)", &text[..cut], text.len()).into()
 }
 
+/// The end of a check's operand, where the end is what was compared.
+pub(crate) fn operand_tail(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.len() <= OPERAND_MAX {
+        return text.into();
+    }
+    let mut cut = text.len() - CAPTURE_PREVIEW_BYTES;
+    while !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    format!("({} bytes) …{}", text.len(), &text[cut..]).into()
+}
+
 /// An `as=` step's capture.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

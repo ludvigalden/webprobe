@@ -1,0 +1,13 @@
+// A console line holds every value the page gave.
+probe "told-words" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=warn
+    page {
+        goto "/"
+        console as=lines
+        expect "${lines[0]}" eq "error: order failed 500 true null undefined NaN E1"
+        expect "${lines[1]}" eq "log: total: 5 items, 100% 7"
+        expect "${lines[2]}" eq "error: 404"
+    }
+}

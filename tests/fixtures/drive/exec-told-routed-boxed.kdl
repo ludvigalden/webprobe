@@ -1,0 +1,15 @@
+// A route answers a sandboxed frame's first request too.
+probe "told-routed-boxed" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=warn page-error=warn
+    context {
+        route "**/style.css?boxed" abort
+        page {
+            goto "/"
+            click "css=#boxed"
+            wait-network-idle quiet-ms=300
+            expect "1" eq "1"
+        }
+    }
+}

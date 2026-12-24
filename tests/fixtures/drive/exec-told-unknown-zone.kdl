@@ -1,0 +1,11 @@
+// A time zone no browser knows is the document's to mend.
+probe "told-unknown-zone" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    emulate timezone="Nowhere/X"
+    expect "1" eq "1"
+  }
+}

@@ -1,0 +1,12 @@
+// The address a page chose is told by its head.
+probe "told-unmatched-long" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq "1"
+        response "**/never" as=r timeout-ms=1500 {
+            click "css=#big"
+        }
+    }
+}

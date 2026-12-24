@@ -266,6 +266,8 @@ codes! {
         "a `check`, `uncheck` or `fill` left its element as it was: a disabled or read-only one, or one with no such state";
     OperandInvalid => "operand-invalid", Error, final,
         "an operand holds a value its check cannot compare: text where a number is needed, or no list or record where one is";
+    PageGone => "page-gone", Error, final,
+        "the page closed itself, or left for another, while a step worked on it";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

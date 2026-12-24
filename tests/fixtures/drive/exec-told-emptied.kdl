@@ -1,0 +1,11 @@
+probe "told-emptied" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#none"
+        wait-at-least 500 reason="the empty answer arrives"
+        count "css=.error" as=n
+        expect "${n}" eq 1
+    }
+}

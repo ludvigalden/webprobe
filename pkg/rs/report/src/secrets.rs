@@ -350,6 +350,29 @@ impl Secrets {
     }
 
     fn push_forms(&mut self, name: &str, value: &str) {
+        self.push_spellings(name, value);
+        for text in respelled(value) {
+            self.push_spellings(name, &text);
+        }
+        self.forms
+            .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
+        // A marker whose name holds a form is never written (the redaction
+        // refuses it), so it is no marker to skip.
+        let mut names: Vec<&str> = self.forms.iter().map(|form| form.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        self.markers = std::iter::once(SCRUBBED.to_owned())
+            .chain(
+                names
+                    .into_iter()
+                    .map(|name| format!("«secret:{name}»"))
+                    .filter(|marker| !self.forms.iter().any(|form| marker.contains(&form.text))),
+            )
+            .collect();
+    }
+
+    /// `value` as it is and in each encoding known.
+    fn push_spellings(&mut self, name: &str, value: &str) {
         // A message that quotes a value escapes it.
         let quoted = format!("{value:?}");
         let escaped = quoted[1..quoted.len() - 1].to_owned();
@@ -377,21 +400,6 @@ impl Secrets {
                 self.generation += 1;
             }
         }
-        self.forms
-            .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
-        // A marker whose name holds a form is never written (the redaction
-        // refuses it), so it is no marker to skip.
-        let mut names: Vec<&str> = self.forms.iter().map(|form| form.name.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        self.markers = std::iter::once(SCRUBBED.to_owned())
-            .chain(
-                names
-                    .into_iter()
-                    .map(|name| format!("«secret:{name}»"))
-                    .filter(|marker| !self.forms.iter().any(|form| marker.contains(&form.text))),
-            )
-            .collect();
     }
 
     /// The byte length a bound secret can take, however it is spelled;
@@ -949,4 +957,26 @@ fn redact_capture_entry(
         redact_value(inline, secrets, true)?;
     }
     Ok(())
+}
+
+/// How webprobe's own reads and a browser write a value that holds blanks
+/// or stands in a host name: a text read makes one space of every run of
+/// blanks, an address drops the line breaks, a host is written small.
+fn respelled(value: &str) -> Vec<String> {
+    /// What is left must still be long enough to be no chance match.
+    const FLOOR: usize = 6;
+    let one_space = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let no_breaks: String = value
+        .chars()
+        .filter(|c| !matches!(c, '\n' | '\r' | '\t'))
+        .collect();
+    let mut spelled = vec![one_space, no_breaks];
+    if value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+    {
+        spelled.push(value.to_ascii_lowercase());
+    }
+    spelled.retain(|text| text != value && text.len() >= FLOOR);
+    spelled
 }

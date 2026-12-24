@@ -1,0 +1,15 @@
+// A secret of several lines stays one where a field drops its breaks and
+// an address escapes it.
+probe "told-key-sent" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        env "WEBPROBE_TOLD_KEY" as=key secret=#true
+        fill "css=#k" "${key}"
+        press "Enter" on="css=#k"
+        wait-url contains "?k="
+        url as=there
+        expect "${there}" contains "?k="
+    }
+}

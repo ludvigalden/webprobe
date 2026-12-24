@@ -9,7 +9,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, HtmlOptions, OWN, PageError, SourceBody};
+use crate::page::{CdpPage, HtmlOptions, OWN, PageError, SourceBody, picked_list};
 use crate::transport::Event;
 
 /// The prefix of a source failure the browser connection caused: the
@@ -200,12 +200,9 @@ impl CdpPage {
             return Ok(parts);
         }
         let (_, selector, ordinal) = self.parts(locator)?;
-        let pick = match ordinal {
-            Some(at) => format!("const m=l[{}];const list=m?[m]:[];", at - 1),
-            None => "const list=Array.from(l);".to_owned(),
-        };
+        let list = picked_list("l", ordinal);
         let script = format!(
-            "(function(){{{OWN}{MARKUP}const D={doc};const l=D.querySelectorAll({selector});{pick}\
+            "(function(){{{OWN}{MARKUP}const D={doc};const l=D.querySelectorAll({selector});const list={list};\
              return JSON.stringify({{v:list.map((e)=>serialize(e,{inner},{shadow}))}});}})()",
             doc = self.doc_expr(),
         );

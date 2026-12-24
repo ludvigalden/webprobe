@@ -198,6 +198,8 @@ pub(super) struct Runner<'a> {
     /// The lines the wrapper adds before the segment's first, which a
     /// step's `line` counts and a host's segment does not.
     pub(super) wrap_lines: u32,
+    /// The name the running command's own document goes by.
+    pub(super) segment: String,
     pub(super) is_run: bool,
     /// The command in hand's own `deadline_ms`, when it set one.
     pub(super) deadline_ms: Option<u64>,
@@ -426,6 +428,7 @@ impl Runner<'_> {
             return;
         };
         let mut late = Vec::new();
+        let mut flood = crate::exec::Flood::default();
         for (kind, status, said) in crate::exec::host_refusals(page) {
             late.push((kind, status, said));
         }
@@ -443,20 +446,25 @@ impl Runner<'_> {
                 GuardMode::Off => continue,
             };
             let kind = raised.kind();
-            late.push((kind, status, format!("{kind}: {}", raised.message())));
+            if !flood.past(kind, status) {
+                late.push((kind, status, format!("{kind}: {}", raised.message())));
+            }
         }
         let asked = page.take_request_urls();
         if matches!(self.guards.external, ExternalMode::Block) {
             match asked {
                 Ok(urls) => late.extend(
                     urls.into_iter()
-                        .filter(|url| !self.scope.holds(url))
+                        .filter(|url| {
+                            !self.scope.holds(url) && !flood.past("external", Judged::Fail)
+                        })
                         .map(|url| ("external", Judged::Fail, format!("external: {url}"))),
                 ),
                 // Every command already failed on a watch that cannot be.
                 Err(error) => late.push(("external", Judged::Fail, format!("external: {error}"))),
             }
         }
+        late.extend(flood.rest());
         for (kind, status, mut said) in late {
             // A page can say what a secret holds.
             if vault.redact(&mut said).is_err() {
@@ -863,6 +871,7 @@ impl Runner<'_> {
         // session's root, shown as its persisted name, so its imports
         // resolve there and no read copy is written.
         let shown = format!("session/{name}");
+        self.segment.clone_from(&shown);
         let reading = crate::document::read_text(&wrapper, &shown, &self.root);
         let reading = match reading {
             Ok(reading) => reading,
@@ -1046,7 +1055,12 @@ impl Runner<'_> {
                             self.manifest = Some(manifest);
                         }
                         Err(why) => {
-                            return self.invalid(id, &[format!("the provider manifest: {why}")]);
+                            return self.invalid(
+                                id,
+                                &[format!(
+                                    "provider-manifest-invalid: the provider manifest: {why}"
+                                )],
+                            );
                         }
                     }
                 }
@@ -1109,6 +1123,7 @@ impl Runner<'_> {
             claims: &self.claims,
             subprocess: self.subprocess.as_mut(),
             seq: &mut self.provider_seq,
+            bounded: self.deadline_ms.is_some(),
         };
         // An external-tool audit step starts its children under the
         // session's held grant, the same launcher a run hands its
@@ -1219,7 +1234,10 @@ impl Runner<'_> {
         // walk as if it had passed: the command fails closed as
         // `command-timeout`, never `pass`.
         let walked = match walked {
-            Ok(_) if overran => Err(Failure::command_timeout(id)),
+            Ok(vetted) if overran => {
+                self.scope.walked = vetted.events;
+                Err(Failure::command_timeout(id))
+            }
             other => other,
         };
         // The command's headers end with it, on every page it leaves
@@ -1288,12 +1306,38 @@ impl Runner<'_> {
                     crate::SessionAbort::No => (Status::Infra, None),
                 };
                 let cancelled = abort == crate::SessionAbort::Cancelled;
-                let message = failure.message.clone();
+                // What it did until then is told all the same. A cancelled
+                // command weighs nothing, so the session does not count it.
+                let walked = std::mem::take(&mut self.scope.walked);
+                let mut done = webprobe_report::Run::new();
+                for event in &walked {
+                    self.tell(id, event, !cancelled);
+                    if let Event::Step(step) = event {
+                        done.push((**step).clone());
+                    }
+                }
+                let mut message = failure.message.clone();
+                if let Some(at) = self.scope.stopped.take() {
+                    // The lines put around the host's are none of its own.
+                    let line = at.line.checked_sub(self.wrap_lines);
+                    if at.of != self.segment {
+                        message = format!(
+                            "{message}, in `{}` at line {} of {}",
+                            at.node, at.line, at.of
+                        );
+                    } else if let Some(line) = line.filter(|line| *line > 0) {
+                        message = format!("{message}, in `{}` at line {line}", at.node);
+                    }
+                }
                 let mut extra = json!({
                     "precedence_reason": message,
                     "retryable": failure.retryable(failure.exit.retryable_default()),
                     "cancelled": cancelled,
                 });
+                if !cancelled {
+                    extra["counts"] = counts_of(done.counts());
+                    extra["elisions"] = elisions_of(done.elision_counts());
+                }
                 if let Some(code) = cause {
                     extra["cause"] = json!(code.spelling());
                 }
@@ -1336,6 +1380,49 @@ impl Runner<'_> {
         withheld
     }
 
+    /// Tell one event of a walked segment: on the wire where the level
+    /// takes it, in the run tree, and in the session's own records, whose
+    /// report a step enters where it `counts`. The wire number of a step
+    /// that was written.
+    fn tell(&mut self, id: &str, event: &Event, counts: bool) -> Option<u64> {
+        let admitted = self.level.admits(event.grade());
+        if admitted && matches!(event, Event::Note(_) | Event::Progress(_)) {
+            self.record(event);
+            return None;
+        }
+        let mut told = None;
+        if let Event::Step(step) = event
+            && admitted
+        {
+            let vault = self.vault();
+            told = self.wire.step(id, step, &vault);
+        }
+        // The files name the command, as the wire does.
+        let mut event = event.clone();
+        if let Event::Step(step) = &mut event {
+            step.of_command(id);
+        }
+        let event = &event;
+        // The run lock is released before `keep`, which takes it again to
+        // read the vault.
+        {
+            let mut run = interrupt::lock(self.shared);
+            if let Some(recorder) = run.recorder.as_mut() {
+                let _ = recorder.emit(event.clone());
+            }
+        }
+        self.keep(event);
+        // A step whose infrastructure failed ends the session by its
+        // command's own record; the outcome model takes no such step.
+        if let Event::Step(step) = event
+            && counts
+            && step.code().is_none_or(|code| code.class() != Exit::Infra)
+        {
+            self.report.push((**step).clone());
+        }
+        told
+    }
+
     /// Stream a walked segment's events, then decide its status from
     /// the exit function over its records: a segment that ran steps
     /// but no checks is a pass, not a vacuity.
@@ -1348,43 +1435,14 @@ impl Runner<'_> {
             entry.seq = None;
         }
         for event in &vetted.events {
-            match event {
-                Event::Step(step) => {
-                    if self.level.admits(event.grade()) {
-                        // The manifest element of a step on the wire
-                        // carries the number the event was written under,
-                        // and none when nothing was written.
-                        if let Some(wire_seq) = self.wire.step(id, step, &vault) {
-                            let path = format!("cmd:{id}/{}", step.detail().path);
-                            if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
-                                entry.seq = Some(wire_seq);
-                            }
-                        }
-                    }
-                    {
-                        let mut run = interrupt::lock(self.shared);
-                        if let Some(recorder) = run.recorder.as_mut() {
-                            let _ = recorder.emit(event.clone());
-                        }
-                    }
-                    self.keep(event);
-                    self.report.push((**step).clone());
-                }
-                other @ (Event::Note(_) | Event::Progress(_))
-                    if self.level.admits(other.grade()) =>
-                {
-                    self.record(other);
-                }
-                other => {
-                    // The run lock is released before `keep`, which
-                    // takes it again to read the vault.
-                    {
-                        let mut run = interrupt::lock(self.shared);
-                        if let Some(recorder) = run.recorder.as_mut() {
-                            let _ = recorder.emit(other.clone());
-                        }
-                    }
-                    self.keep(other);
+            let told = self.tell(id, event, true);
+            // The manifest element of a step on the wire carries the
+            // number the event was written under, and none when nothing
+            // was written.
+            if let (Event::Step(step), Some(wire_seq)) = (event, told) {
+                let path = format!("cmd:{id}/{}", step.detail().path);
+                if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
+                    entry.seq = Some(wire_seq);
                 }
             }
         }
@@ -1462,27 +1520,16 @@ impl Runner<'_> {
                 }
             }
         }
-        let checks = summary.counts.checks;
-        let elisions = summary.elisions;
         json!({
-            "counts": {
-                "checks": {
-                    "executed": checks.executed(),
-                    "ok": checks.ok(),
-                    "fail": checks.fail(),
-                    "warn": checks.warn(),
-                    "error": checks.error(),
-                    "not_run": checks.not_run(),
-                }
-            },
-            "elisions": {
-                "duration_waits": elisions.duration_waits,
-                "optional_misses": elisions.optional_misses,
-                "eval_uses": elisions.eval_uses,
-                "matrix_cells_skipped": elisions.cells_skipped,
-            },
+            "counts": counts_of(summary.counts.checks),
+            "elisions": elisions_of(summary.elisions),
             "bindings": self.scope.names(),
-            "precedence_reason": vetted.verdict.reason(),
+            // A segment that ran steps and no check passes: only the whole
+            // session is vacuous.
+            "precedence_reason": match vetted.verdict.exit() {
+                Exit::Vacuous if summary.counts.steps > 0 => "pass",
+                _ => vetted.verdict.reason(),
+            },
             "captures": captures,
             "retryable": vetted.verdict.retryable(),
         })
@@ -1800,6 +1847,30 @@ impl Runner<'_> {
     }
 }
 
+/// A result's `counts`.
+fn counts_of(checks: webprobe_report::Counts) -> Value {
+    json!({
+        "checks": {
+            "executed": checks.executed(),
+            "ok": checks.ok(),
+            "fail": checks.fail(),
+            "warn": checks.warn(),
+            "error": checks.error(),
+            "not_run": checks.not_run(),
+        }
+    })
+}
+
+/// A result's `elisions`.
+fn elisions_of(elisions: webprobe_report::ElisionCounts) -> Value {
+    json!({
+        "duration_waits": elisions.duration_waits,
+        "optional_misses": elisions.optional_misses,
+        "eval_uses": elisions.eval_uses,
+        "matrix_cells_skipped": elisions.cells_skipped,
+    })
+}
+
 /// How the session's command loop ended.
 #[derive(Clone, Debug)]
 pub(super) enum Abort {
@@ -1808,6 +1879,8 @@ pub(super) enum Abort {
     Protocol(String, u64),
     InputTooLarge(u64),
     SignalLike,
+    /// The client closed the end it reads, so nothing more reaches it.
+    BrokenPipe,
     Deadline,
     /// A wire line could not be redacted and was withheld.
     Redaction,
@@ -1825,6 +1898,8 @@ struct CallbackHost<'a, 'l> {
     claims: &'a [String],
     subprocess: Option<&'a mut webprobe_provider::subprocess::Subprocess<'l>>,
     seq: &'a mut u64,
+    /// The command in hand has a `deadline_ms` of its own.
+    bounded: bool,
 }
 
 impl webprobe_provider::Host for CallbackHost<'_, '_> {
@@ -1887,6 +1962,20 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
                 other => break other,
             }
             let run = interrupt::lock(self.shared);
+            if run.input_ended {
+                // An answer sent before the end may have come meanwhile.
+                match recv.try_recv() {
+                    Ok(answer) => break Ok(answer),
+                    // No flag ends the command: what it waited for never
+                    // came, whether or not a `close` was sent. A command
+                    // with a `deadline_ms` of its own ends there instead,
+                    // and the queued commands go on.
+                    Err(_) if !self.bounded => {
+                        ended = Some("the client's input ended");
+                    }
+                    Err(_) => {}
+                }
+            }
             let mine = |flag: &Option<String>| flag.is_some() && *flag == command;
             if run.session_deadline {
                 ended = Some("the session's timeout passed");
@@ -1903,7 +1992,13 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
                 break Err(std::sync::mpsc::RecvTimeoutError::Timeout);
             }
         };
-        interrupt::lock(self.shared).provider_answer = None;
+        {
+            let mut run = interrupt::lock(self.shared);
+            run.provider_answer = None;
+            if answered.is_err() {
+                run.provider_unanswered.insert(id.clone());
+            }
+        }
         match (answered, ended) {
             (Ok(answer), _) => webprobe_provider::callback::outcome_of(&id, answer),
             // The interpreter folds this into the abort the flag names.
@@ -1963,6 +2058,10 @@ pub(super) fn session_exit(
         Abort::SignalLike => raised.push((
             Exit::Sigint,
             "interrupted at the client's end of input".to_owned(),
+        )),
+        Abort::BrokenPipe => raised.push((
+            Exit::Sigint,
+            "interrupted: the client closed the session's output".to_owned(),
         )),
         Abort::Deadline => raised.push((
             Exit::Error,

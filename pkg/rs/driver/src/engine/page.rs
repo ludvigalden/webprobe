@@ -16,7 +16,7 @@ use crate::engine::wk::Wk;
 use crate::launch::Teardown;
 use crate::page::{
     AxeViolation, BrowserDriver, ContextPolicy, ListField, OWN, Overflow, PageError, Scroll,
-    StabilityJump, TEXT_NORM, locator_parts,
+    StabilityJump, TEXT_NORM, frame_expr, locator_parts, picked_list,
 };
 
 /// The wait poll's slice and the waits' own bound.
@@ -168,17 +168,6 @@ impl EnginePage {
         let read = self.act_eval(target, body)?;
         self.resolved(target, &read)?;
         Ok(read)
-    }
-
-    /// The element a locator matches as a script expression, for the
-    /// frame nesting.
-    fn element_expr(&self, target: &str) -> Result<String, PageError> {
-        let (_, selector, ordinal) = locator_parts(target)?;
-        let index = ordinal.unwrap_or(1) - 1;
-        Ok(format!(
-            "(function(){{return {doc}.querySelectorAll({selector})[{index}];}})()",
-            doc = self.doc_expr(),
-        ))
     }
 
     /// The one element's centre, viewport pixels, scrolled into view
@@ -562,10 +551,11 @@ impl BrowserDriver for EnginePage {
 
     fn count(&mut self, locator: &str) -> Result<u64, PageError> {
         self.gate(Capability::Dom)?;
-        let (_, selector, _) = locator_parts(locator)?;
+        let (_, selector, ordinal) = locator_parts(locator)?;
+        let list = format!("{}.querySelectorAll({selector})", self.doc_expr());
         let script = format!(
-            "(function(){{return JSON.stringify({{n:{doc}.querySelectorAll({selector}).length}});}})()",
-            doc = self.doc_expr(),
+            "(function(){{return JSON.stringify({{n:{list}.length}});}})()",
+            list = picked_list(&list, ordinal),
         );
         let read = self.evaluate_json(&script)?;
         Ok(read.get("n").and_then(Json::as_u64).unwrap_or_default())
@@ -694,7 +684,8 @@ impl BrowserDriver for EnginePage {
         if fields.iter().any(|field| field.kind == FieldKind::Style) {
             return Err(PageError::CapabilityRefused(Capability::Layout.spelling()));
         }
-        let (_, selector, _) = locator_parts(locator)?;
+        let (_, selector, ordinal) = locator_parts(locator)?;
+        let list = format!("{}.querySelectorAll({selector})", self.doc_expr());
         // One expression answers every row: each field's extractor as
         // a function of the element, `null` an absent field.
         let mut extractors = Vec::new();
@@ -717,18 +708,27 @@ impl BrowserDriver for EnginePage {
                 }
                 FieldKind::Style => unreachable!("the style gate answered above"),
             };
-            extractors.push(extractor);
+            let item = match &field.of {
+                Some(of) => {
+                    let (_, inner, ordinal) = locator_parts(of)?;
+                    format!("i.querySelectorAll({inner})[{}]", ordinal.unwrap_or(1) - 1)
+                }
+                None => "i".to_owned(),
+            };
+            extractors.push((item, extractor));
         }
         let bound = limit.unwrap_or(u64::MAX).min(10_000);
         let script = format!(
-            "(function(){{const l={doc}.querySelectorAll({selector});const out=[];\
+            "(function(){{const l={list};const out=[];\
              for(let i=0;i<l.length&&i<{bound};i++){{const e=l[i];const row=[];\
              {rows}\
              out.push(row);}}return JSON.stringify(out);}})()",
-            doc = self.doc_expr(),
+            list = picked_list(&list, ordinal),
             rows = extractors
                 .iter()
-                .map(|extractor| format!("row.push((function(e){{return {extractor};}})(e));"))
+                .map(|(item, extractor)| format!(
+                    "row.push((function(i){{const e={item};return e?{extractor}:null;}})(e));"
+                ))
                 .collect::<Vec<_>>()
                 .join(""),
         );
@@ -779,8 +779,14 @@ impl BrowserDriver for EnginePage {
         &mut self,
         _target: &str,
         _all: bool,
+        _from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn pixel_ratio(&mut self) -> f64 {
+        let read = self.evaluate_json("JSON.stringify(window.devicePixelRatio)");
+        read.ok().and_then(|ratio| ratio.as_f64()).unwrap_or(1.0)
     }
 
     fn read_overflow_x(&mut self, _within: Option<&str>) -> Result<Overflow, PageError> {
@@ -813,11 +819,11 @@ impl BrowserDriver for EnginePage {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
     }
 
-    fn screenshot(
-        &mut self,
-        _shot: &crate::geometry::Shot,
-        _freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError> {
+    fn screenshot(&mut self, _shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Paint.spelling()))
+    }
+
+    fn freeze(&mut self, _hold: bool) -> Result<(), PageError> {
         Err(PageError::CapabilityRefused(Capability::Paint.spelling()))
     }
 
@@ -1020,7 +1026,10 @@ impl BrowserDriver for EnginePage {
         self.gate(Capability::Dom)?;
         for target in targets {
             let body = match hide {
-                true => "e.style.display='none';return JSON.stringify({v:1});",
+                true => {
+                    "const s=e.style;for(const [k,v] of [['transition','none'],\
+                         ['visibility','hidden'],['opacity','0']])s.setProperty(k,v,'important');return JSON.stringify({v:1});"
+                }
                 false => "e.remove();return JSON.stringify({v:1});",
             };
             let read = self.act_eval(target, body)?;
@@ -1093,17 +1102,19 @@ impl BrowserDriver for EnginePage {
         Ok(if none { !held } else { held })
     }
 
-    fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
+    fn enter_frame(&mut self, target: &str, _timeout: Duration) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
         let read = self.act_checked(
             target,
             "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
         )?;
         if read.get("v").and_then(Json::as_bool) != Some(true) {
-            return Err(PageError::LocatorZero(format!("{target} as a frame")));
+            return Err(PageError::NotAFrame(target.to_owned()));
         }
-        let element = self.element_expr(target)?;
-        self.frames.push(format!("({element}).contentDocument"));
+        let (_, selector, ordinal) = locator_parts(target)?;
+        let entered = frame_expr(&self.doc_expr(), target, &selector, ordinal)?;
+        self.evaluate_json(&format!("JSON.stringify({{v:!!{entered}}})"))?;
+        self.frames.push(entered);
         Ok(())
     }
 
@@ -1157,11 +1168,11 @@ impl BrowserDriver for EnginePage {
                 }
             } else {
                 // Attached asks the count; detached inverts it.
-                let (_, selector, _) = locator_parts(target)?;
+                let (_, selector, ordinal) = locator_parts(target)?;
+                let list = format!("{}.querySelectorAll({selector})", self.doc_expr());
                 let script = format!(
-                    "(function(){{return \
-                     JSON.stringify({{n:{doc}.querySelectorAll({selector}).length}});}})()",
-                    doc = self.doc_expr(),
+                    "(function(){{return JSON.stringify({{n:{list}.length}});}})()",
+                    list = picked_list(&list, ordinal),
                 );
                 let read = self.evaluate_json(&script)?;
                 let n = read.get("n").and_then(Json::as_u64).unwrap_or_default();
@@ -1205,14 +1216,16 @@ impl BrowserDriver for EnginePage {
         self.gate(Capability::Dom)?;
         let started = Instant::now();
         loop {
-            let loaded = self
-                .evaluate_text(
-                    "(function(){try{return JSON.stringify(document.fonts.status==='loaded');\
-                     }catch(e){return JSON.stringify(true);}})()",
-                )?
-                .parse::<bool>()
-                .unwrap_or(true);
-            if loaded {
+            let read = self.evaluate_json(
+                "(function(){const F=document.fonts;if(!F)return JSON.stringify({s:1});\
+                 const bad=new Set();F.forEach(f=>{if(f.status==='error')bad.add(f.family);});\
+                 return JSON.stringify({s:F.status==='loaded'?1:0,b:[...bad].join(', ')});})()",
+            )?;
+            if read.get("s").and_then(Json::as_i64) == Some(1) {
+                let bad = read.get("b").and_then(Json::as_str).unwrap_or_default();
+                if !bad.is_empty() {
+                    return Err(PageError::FontFailed(bad.to_owned()));
+                }
                 return Ok(started.elapsed().as_millis() as u64);
             }
             if started.elapsed() >= timeout {

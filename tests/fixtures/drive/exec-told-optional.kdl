@@ -1,0 +1,11 @@
+// A miss `optional` lets pass says at agent width what it was.
+probe "told-optional" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#nowhere" optional=#true
+        count "css=#kept" as=n
+        expect "${n}" eq 1
+    }
+}

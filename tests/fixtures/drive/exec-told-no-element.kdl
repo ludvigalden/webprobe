@@ -1,0 +1,12 @@
+// An element that is not there is neither disabled nor without the focus.
+probe "told-no-element" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    expect "1" eq "1"
+    wait "css=#absent" disabled timeout-ms=300 optional=#true
+    wait "css=#absent" not-focused timeout-ms=300
+  }
+}

@@ -1,0 +1,13 @@
+// A locator that matches nothing on another page says where the page is.
+probe "told-moved" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard console=warn
+    page {
+        goto "/"
+        click "css=#leave"
+        wait-url contains "login"
+        text "css=#nowhere" as=far
+        expect "${far}" eq "x"
+    }
+}

@@ -1,0 +1,10 @@
+// The file a form is answered with is no request of its own.
+probe "told-sent-form" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    expect-no-request "**/paused.bin" method="GET" within-ms=1500 { click "css=#send"; }
+  }
+}

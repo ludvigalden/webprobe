@@ -1,0 +1,8 @@
+probe "told-address" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "chrome://version"
+        expect "a" eq "b"
+    }
+}

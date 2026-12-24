@@ -1,0 +1,43 @@
+<!doctype html>
+<title>told12</title>
+<style>
+  body {
+    margin: 0;
+    height: 2000px;
+    background: #00f;
+  }
+  div,
+  #held b {
+    position: absolute;
+    width: 60px;
+    height: 60px;
+    background: #f00;
+  }
+</style>
+<div id="hid" style="left: 100px; top: 100px"></div>
+<div id="hair" style="left: -0.4px; top: 900px; width: 100px"></div>
+<div id="half" style="left: -30px; top: 1000px; background: #0f0"></div>
+<div id="out" style="left: -90px; top: 1100px"></div>
+<span id="held" style="display: contents"><b style="left: 300px; top: 100px"></b></span>
+<div id="runs" style="left: 400px; top: 200px"></div>
+<script>
+  let at = 400;
+  if (location.hash === "#run")
+    setInterval(() => (runs.style.left = (at = at > 600 ? 400 : at + 9) + "px"), 15);
+</script>
+<style>
+  #slides {
+    left: 20px;
+    top: 220px;
+    animation: slides 3s infinite alternate;
+  }
+  @keyframes slides {
+    from {
+      transform: translateX(300px);
+    }
+    to {
+      transform: translateX(500px);
+    }
+  }
+</style>
+<div id="slides"></div>

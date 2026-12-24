@@ -1,0 +1,10 @@
+// A space of another kind is spelled out under every comparison.
+probe "told-odd-space" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        let price "Total: 1\u{a0}299 kr"
+        expect "${price}" contains "1 299"
+    }
+}

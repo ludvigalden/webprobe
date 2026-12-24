@@ -35,7 +35,7 @@ The packages ship TypeScript source (their `exports` map points at
 no build step.
 
 Each `es` release accepts the binary of the `webprobe` release beside
-it: `SUPPORTED_BINARY_RANGE` (`^0.3` today) is one minor line of the
+it: `SUPPORTED_BINARY_RANGE` (`^0.6` today) is one minor line of the
 binary, and the `webprobe.esrange` lint fails when it no longer covers
 the version in `Cargo.toml`.
 
@@ -115,6 +115,18 @@ host builds against are in `session_wire.md`.
    `level: "trace"` to stream every step, including what each action
    observed. The session's run directory records `trace` whatever the
    level.
+   The lines, with the fields each needs:
+
+   ```json
+   {"v":1,"id":"i1","type":"init","version":1,"class":"full","root":"."}
+   {"v":1,"id":"c1","type":"run","kdl":"goto \"http://localhost:8080/\"\ntext \"css=h1\" as=title"}
+   {"v":1,"id":"c2","type":"op","op":"click","args":{"target":"css=#save"},"deadline_ms":10000}
+   {"v":1,"id":"x1","type":"close"}
+   ```
+
+   `args` holds a node's fields by the names `webprobe schema` gives them.
+   Steps with no `page` around them go on in the page the last such command
+   left.
 5. On `close`, or when stdin reaches end of file, webprobe finishes the
    running command, writes a `summary`, releases the lease and exits.
    Commands read after `close` are not answered. End of file without
@@ -201,7 +213,10 @@ because the pipe closes; no JavaScript-side cleanup is required.
 In `@ludvigalden/webprobe-core`, `openSession(options)` returns a
 `Session` with `run`, `op`, `vars` and `close`; `providers` handlers in
 the options answer provider calls over the session callback (see
-`providers.md`). The options carry `ignoreHttpsErrors` (boolean) and
+`providers.md`); a handler's `signal` aborts when its call times out or
+its command ends, and what it answers after that goes nowhere. Once the
+session is over, a further `run` or `op` rejects at once with the reason.
+The options carry `ignoreHttpsErrors` (boolean) and
 `guard` (`console`, `pageError`, `cspViolation` each `fail`, `warn` or
 `off`; `external` `block`, `record` or `allow`) with the same spellings
 and defaults as the wire's `ignore_https_errors` and `guard`, sent only
@@ -309,7 +324,8 @@ command the session has read:
 The cancel then gets its own result, a `pass` naming the `target` and
 whether it `applied`. A cancel naming an id the session never read is
 a protocol violation (exit 6). A cancelled command weighs nothing in
-the session's exit. `cancelled` is `true` only on a result that is
+the session's exit: the steps it finished, a FAIL included, are told on
+the wire and in the run directory, and the `summary` does not count them. `cancelled` is `true` only on a result that is
 still `interrupted`: a cancelled command whose result the transcript
 turned into a failure says `false`.
 
@@ -336,7 +352,7 @@ order, `path` is the address its `step` event carries (`cmd:<id>/…`),
 wraps around a segment; `null` for a step with no line), `label` its `label=`, `status` its
 step status (`FAIL` or `error`) and `code` the code naming the cause
 (`null` when it names none). A command that ended on a deadline, a
-cancel or infrastructure carries none: read its `reason`.
+cancel or infrastructure carries none: read its `precedence_reason`.
 
 ### Headers and clean state on one command
 

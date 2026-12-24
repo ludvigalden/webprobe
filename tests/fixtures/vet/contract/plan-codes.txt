@@ -103,3 +103,4 @@ pattern-invalid
 allow-hosts-pattern
 operand-locator
 field-argument
+locator-scope

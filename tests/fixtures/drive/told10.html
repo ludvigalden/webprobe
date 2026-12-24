@@ -1,0 +1,25 @@
+<!doctype html>
+<title>told10</title>
+<a id="empty" href="http://">Empty</a>
+<input id="file" type="file" />
+<input id="day" type="date" />
+<told-name></told-name>
+<div id="app"></div>
+<p id="told">0</p>
+<script>
+  customElements.define(
+    "told-name",
+    class extends HTMLElement {
+      connectedCallback() {
+        this.attachShadow({ mode: "open" }).innerHTML = "<label>Name <input></label>";
+      }
+    },
+  );
+  let clicks = 0;
+  const draw = () => {
+    app.innerHTML = "<p>row</p><button>Go</button>";
+    app.lastChild.onclick = () => (told.textContent = ++clicks);
+  };
+  draw();
+  setInterval(draw, 60);
+</script>

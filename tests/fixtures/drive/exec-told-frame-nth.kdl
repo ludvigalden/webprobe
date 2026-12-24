@@ -1,0 +1,13 @@
+// A frame named by its number is gone with it, not the next in line.
+probe "told-frame-nth" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=.more~2" {
+            click "css=#drop"
+            text "css=#n" as=n
+        }
+        expect "${n}" eq "two"
+    }
+}

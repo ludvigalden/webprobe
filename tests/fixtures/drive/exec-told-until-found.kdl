@@ -1,0 +1,12 @@
+// Content the browser leaves undrawn is hidden.
+probe "told-until-found" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    wait "css=#found" hidden timeout-ms=500
+    wait "css=#undrawn" hidden timeout-ms=500
+    expect "1" eq "1"
+  }
+}

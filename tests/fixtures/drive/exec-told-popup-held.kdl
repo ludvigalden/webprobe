@@ -1,0 +1,14 @@
+probe "told-popup-held" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        popup "held" timeout-ms=2000 {
+            click "css=#held"
+            page "held" {
+                url as=at
+            }
+        }
+        expect 1 eq 1
+    }
+}

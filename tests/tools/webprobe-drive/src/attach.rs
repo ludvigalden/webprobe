@@ -3,6 +3,7 @@
 //! cookie, all of which must stand unchanged after every run, with the
 //! browser alive.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -11,11 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use serde_json::{Value, json};
-use webprobe_driver::Transport;
+use webprobe_driver::{Event, Transport};
 
 use crate::{Browser, browsers_home, live_of, run_record, spawn_live};
 
@@ -163,7 +165,9 @@ fn answer(mut stream: TcpStream) {
          <button id=\"hash\" onclick=\"history.pushState(1,'','#a');history.back()\">hash</button>\
          <a id=\"slow\" download href=\"/file/slow.bin/32/1\">slow</a>\
          <a id=\"kept\" download href=\"/file/never.bin/0/1\" \
-            onclick=\"event.preventDefault()\">kept</a>"
+            onclick=\"event.preventDefault()\">kept</a>\
+         <input id=\"draft\"><script>if(location.pathname==='/ask')onbeforeunload=e=>{{e.preventDefault();\
+         localStorage.left='1';return 'stay?'}}</script>"
     );
     let _ = stream.write_all(
         format!(
@@ -182,6 +186,9 @@ struct Person {
     transport: Transport,
     /// The signed-in tab.
     tab: String,
+    /// The browser's word of each new page.
+    created: Receiver<Event>,
+    popups: Cell<usize>,
 }
 
 impl Person {
@@ -220,12 +227,16 @@ impl Person {
                 return Err(why);
             }
         };
+        let created = transport.subscribe("Target.targetCreated");
         let mut person = Self {
             child,
             endpoint,
             transport,
             tab: String::new(),
+            created,
+            popups: Cell::new(0),
         };
+        person.call("Target.setDiscoverTargets", json!({ "discover": true }))?;
         let opened = person.call(
             "Target.createTarget",
             json!({ "url": format!("{}/login", site.url) }),
@@ -262,6 +273,19 @@ impl Person {
             .map_err(|e| format!("the person's popup: {e}"))?;
         self.call("Target.detachFromTarget", json!({ "sessionId": session }))?;
         self.until(|person| Ok(person.pages()?.iter().any(|(_, url)| url.ends_with(path))))
+    }
+
+    /// What `expression` is in the tab `target`.
+    fn asks(&self, target: &str, expression: &str) -> Result<Value, String> {
+        let attach = json!({ "targetId": target, "flatten": true });
+        let session = text(&self.call("Target.attachToTarget", attach)?, "/sessionId")?;
+        let asked = json!({ "expression": expression, "returnByValue": true });
+        let answer = self
+            .transport
+            .call("Runtime.evaluate", asked, Some(&session), CALL)
+            .map_err(|e| format!("the person's tab: {e}"))?;
+        self.call("Target.detachFromTarget", json!({ "sessionId": session }))?;
+        Ok(answer.pointer("/result/value").cloned().unwrap_or_default())
     }
 
     /// The person clicks the first `selector` of the signed-in tab.
@@ -310,6 +334,18 @@ impl Person {
         Ok(self.call("Storage.getCookies", json!({}))?.to_string())
     }
 
+    /// How many pages the pages of runs have opened since the last
+    /// [`Self::state`]: one may be closed before a look finds it.
+    fn popups(&self) -> usize {
+        let theirs = self.created.try_iter().filter(|event| {
+            let info = |key: &str| event.params.pointer(&format!("/targetInfo/{key}"));
+            info("type") == Some(&json!("page"))
+                && info("openerId").is_some_and(|opener| *opener != json!(self.tab))
+        });
+        self.popups.set(self.popups.get() + theirs.count());
+        self.popups.get()
+    }
+
     fn until(&self, holds: impl Fn(&Self) -> Result<bool, String>) -> Result<(), String> {
         let started = Instant::now();
         while !holds(self)? {
@@ -323,6 +359,8 @@ impl Person {
 
     /// What must stand after a run: the pages and the cookies.
     fn state(&self) -> Result<(BTreeSet<(String, String)>, String), String> {
+        self.popups();
+        self.popups.set(0);
         Ok((self.pages()?, self.cookies()?))
     }
 
@@ -465,6 +503,15 @@ fn page(site: &Site, steps: &str) -> String {
 
 const SIGNED_IN: &str = "text \"css=h1\" as=who\n expect \"${who}\" eq \"signed in\"";
 
+/// What the browser would ask on a tab nobody sees is answered at once, by
+/// webprobe: a headless browser refuses by itself.
+const ASKED: &str = "eval \"Promise.race([new Promise(r => navigator.geolocation.getCurrentPosition(\
+                     () => r('place'), e => r('refused ' + e.code + /native/.test(navigator.geolocation.getCurrentPosition)))), \
+                     new Promise(r => setTimeout(() => r('open'), 3000))]).then(place => new Promise(r => \
+                     navigator.webkitGetUserMedia({audio: true}, () => r('heard'), e => r(place + e.name))))\" \
+                     as=place reason=\"the page asks where it is\"\n \
+                     expect \"${place}\" eq \"refused 1falseNotAllowedError\"";
+
 /// A run in the person's browser: signed in as they are, its named
 /// context apart from them, its own popups closed, theirs left, and a
 /// popup the person opens while it runs left too.
@@ -476,7 +523,7 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
         state: dir.join("state"),
     };
     let steps = format!(
-        "{SIGNED_IN}\n eval \"document.visibilityState + document.hasFocus()\" as=awake \
+        "{SIGNED_IN}\n {ASKED}\n eval \"document.visibilityState + document.hasFocus()\" as=awake \
          reason=\"behind the person's tab\"\n expect \"${{awake}}\" eq \"visibletrue\"\n \
          click \"css=#open\"\n \
          eval \"new Promise(r => setTimeout(() => r(1), 1500))\" as=first reason=\"it opens\"\n \
@@ -496,14 +543,9 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
         tool.command("run", &["--attach", &endpoint, "--format", "text"])?,
         &doc,
     )?;
-    // The run closes its page's first popup at its next step and holds
-    // with the second open: now the person opens one.
-    person.until(|person| {
-        Ok(person
-            .pages()?
-            .iter()
-            .any(|(_, url)| url.ends_with("/bare")))
-    })?;
+    // The run closes each popup of its page as it opens: now the person
+    // opens one.
+    person.until(|person| Ok(person.popups() == 2))?;
     person.open("/meanwhile")?;
     before.0.extend(
         person
@@ -863,12 +905,7 @@ pub(super) fn interrupted(binary: &str, browser: &Browser, dir: &Path) -> Result
     ] {
         let before = person.state()?;
         let live = spawn_live(tool.command("run", &["--attach", &endpoint])?, &doc)?;
-        person.until(|person| {
-            Ok(person
-                .pages()?
-                .iter()
-                .any(|(_, url)| url.ends_with("/opened")))
-        })?;
+        person.until(|person| Ok(person.popups() == 1))?;
         crate::signal(live.child.id(), signal)?;
         let (exit, stdout, stderr) = live.finish()?;
         if exit != Some(want) {
@@ -898,12 +935,7 @@ pub(super) fn gone(binary: &str, browser: &Browser, dir: &Path) -> Result<(), St
     );
     let endpoint = person.endpoint.clone();
     let live = spawn_live(tool.command("run", &["--attach", &endpoint])?, &doc)?;
-    person.until(|person| {
-        Ok(person
-            .pages()?
-            .iter()
-            .any(|(_, url)| url.ends_with("/opened")))
-    })?;
+    person.until(|person| Ok(person.popups() == 1))?;
     end(&mut person.child);
     let (exit, stdout, stderr) = live.finish()?;
     let said = format!("{stdout}{stderr}");
@@ -998,6 +1030,54 @@ pub(super) fn session(binary: &str, browser: &Browser, dir: &Path) -> Result<(),
     Ok(())
 }
 
+/// A page left with work unsaved, about which Chrome asks in front of
+/// everyone, never comes before the person, and still does what it does as
+/// it is left.
+pub(super) fn front(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let before = person.state()?;
+    let mine = before.0.iter().find(|(_, url)| url.ends_with("/mine"));
+    let mine = mine.ok_or("the person has no tab in front")?.0.clone();
+    let turn = "wait-at-least 900 reason=\"the person's turn\"";
+    let doc = page(
+        &site,
+        &format!(
+            "goto \"{0}/ask\"\n press \"a\" on=\"css=#draft\"\n goto \"{0}/run\"\n \
+             eval \"localStorage.left\" as=left reason=\"it was told\"\n \
+             expect \"${{left}}\" eq \"1\"\n {turn}\n {turn}",
+            site.url
+        ),
+    );
+    let live = spawn_live(
+        tool.command("run", &["--attach", &person.endpoint, "--format", "text"])?,
+        &document("", &doc),
+    )?;
+    live.until_granted()?;
+    let at = |path: &str| {
+        let at = |url: &str| url == format!("{}{path}", site.url);
+        person.until(|person| Ok(person.pages()?.iter().any(|(_, url)| at(url))))
+    };
+    at("/ask")?;
+    at("/run")?;
+    thread::sleep(Duration::from_millis(300));
+    let seen = person.asks(&mine, "document.visibilityState")?;
+    let (exit, stdout, stderr) = live.finish()?;
+    if exit != Some(0) {
+        return Err(format!("exit {exit:?}: {stdout}{stderr}"));
+    }
+    if seen != json!("visible") {
+        return Err(format!(
+            "the person's tab is {seen} as the run leaves a page"
+        ));
+    }
+    person.stands(&before, "the run")
+}
+
 /// Whatever a page of the run does, it is gone after the run, and no
 /// address sends a page where a tab of the person's could be closed.
 pub(super) fn left(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
@@ -1073,8 +1153,7 @@ pub(super) fn left(binary: &str, browser: &Browser, dir: &Path) -> Result<(), St
         return Err(format!("chrome://settings: exit {exit:?}: {said}"));
     }
     person.stands(&before, "chrome://settings")?;
-    // A popup that opens after the last command of a session: its opener
-    // is closed first, and it goes too.
+    // A popup that opens after the last command of a session.
     let mut child = tool
         .command("session", &["--attach", &endpoint])?
         .spawn()
@@ -1091,9 +1170,12 @@ pub(super) fn left(binary: &str, browser: &Browser, dir: &Path) -> Result<(), St
     ] {
         writeln!(stdin, "{line}").map_err(|e| e.to_string())?;
     }
+    person.until(|person| Ok(person.popups() == 1))?;
+    // No further command comes, and it closes all the same: until then
+    // what the person types goes to it.
     person.until(|person| {
-        let pages = person.pages()?;
-        Ok(pages.iter().any(|(_, url)| url.ends_with("/opened")))
+        // Theirs, and the one the session works in.
+        Ok(person.pages()?.len() == before.0.len() + 1)
     })?;
     writeln!(stdin, "{}", json!({ "v": 1, "id": "c3", "type": "close" }))
         .map_err(|e| e.to_string())?;

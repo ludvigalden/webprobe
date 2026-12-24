@@ -8,7 +8,7 @@ use webprobe_plan::{Locator, Match};
 
 use crate::Error;
 use crate::ax::{kind_of, name_matches};
-use crate::page::{CdpPage, PageError, TEXT_NORM};
+use crate::page::{CdpPage, PageError, picked_of};
 
 /// A parsed `text=` or `focused` target. A `focused within` keeps its
 /// inner locator's own spelling; the recursion resolves it.
@@ -48,16 +48,28 @@ impl CdpPage {
     /// The document's every element's normalised text, in document
     /// order — the one list every `text=` match is an index of. Script
     /// and style bodies never answer: the read definition's own
-    /// exclusion, so a locator cannot land on code.
+    /// exclusion, so a locator cannot land on code. Nor does the head:
+    /// a title spelled as the heading is no second place on the page.
     fn text_inventory(&mut self) -> Result<Vec<Option<String>>, PageError> {
+        // One walk of the document, each element's text a stretch of the
+        // whole: a deep page is read once, not once an element.
         let script = format!(
-            "(function(){{const D={doc};const out=[];\
-             for(const e of D.querySelectorAll('*')){{\
-             const g=Reflect.get(Element.prototype,'tagName',e),code=g==='SCRIPT'||g==='STYLE';\
-             out.push(code?null:({norm})(e));}}\
-             return JSON.stringify(out);}})()",
+            "(function(){{const D={doc},N=Node.prototype,E=Element.prototype,V=Document.prototype,G=Reflect.get;\
+             const root=G(V,'documentElement',D),head=G(V,'head',D),out=[],open=[];\
+             let t='',mute=false,skip=false,n=root;\
+             const shut=()=>{{const [i,from,m,k]=open.pop();\
+             if(!skip)out[i]=[from,t.length];mute=m;skip=k;}};\
+             while(n){{const y=G(N,'nodeType',n);let d=null;\
+             if(y===3){{if(!mute)t+=n.data;}}\
+             else if(y===1){{const g=G(E,'tagName',n).toUpperCase(),code=g==='SCRIPT'||g==='STYLE';\
+             open.push([out.length,t.length,mute,skip]);out.push(null);\
+             if(code)mute=true;if(code||n===head)skip=true;\
+             d=G(N,'firstChild',n);if(!d)shut();}}\
+             while(!d&&n){{if(n===root){{n=null;break;}}\
+             d=G(N,'nextSibling',n);if(!d){{n=G(N,'parentNode',n);shut();}}}}\
+             n=d;}}\
+             return JSON.stringify(out.map(x=>x&&t.slice(x[0],x[1]).replace(/\\s+/g,\" \").trim()));}})()",
             doc = self.doc_expr(),
-            norm = TEXT_NORM,
         );
         let texts = self.read_json(&script)?;
         texts
@@ -104,7 +116,8 @@ impl CdpPage {
     /// window, so an `in-frame` block answers its own frame's focus.
     fn active_expr(&self) -> String {
         format!(
-            "(function(){{const D={doc};const a=D.activeElement;\
+            "(function(){{const D={doc};let a=D.activeElement;\
+             while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;\
              return (a&&a!==D.body)?a:null;}})()",
             doc = self.doc_expr()
         )
@@ -113,11 +126,11 @@ impl CdpPage {
     /// The objectId one element expression names, or none when it
     /// answered null — no element there.
     pub(crate) fn object_of(&mut self, expression: &str) -> Result<Option<String>, PageError> {
-        let out = self
-            .session()?
+        let page = self.session()?;
+        let out = page
             .evaluate_in_world(
                 json!({ "expression": expression, "returnByValue": false }),
-                crate::session::CALL_TIMEOUT,
+                page.patience(),
             )
             .map_err(PageError::Backend)?;
         thrown(&out, "the element expression")?;
@@ -138,8 +151,10 @@ impl CdpPage {
                 "Runtime.callFunctionOn",
                 json!({
                     "functionDeclaration": format!(
-                        "function(){{const a={doc}.activeElement;\
-                         return (a&&Node.prototype.contains.call(this,a))?a:null;}}"
+                        "function(){{let a={doc}.activeElement,held=false;\
+                         while(a){{held=held||Node.prototype.contains.call(this,a);\
+                         const r=a.shadowRoot;if(!r||!r.activeElement)break;a=r.activeElement;}}\
+                         return held?a:null;}}"
                     ),
                     "objectId": container,
                     "arguments": [],
@@ -206,9 +221,9 @@ impl CdpPage {
     /// all-matching reads see every match.
     pub(crate) fn dom_soft_objects(&mut self, target: &str) -> Result<Vec<String>, PageError> {
         match self.dom_of(target)? {
-            DomLocator::Text { text, .. } => {
+            DomLocator::Text { text, ordinal } => {
                 let mut objects = Vec::new();
-                for index in self.text_indices(&text)? {
+                for index in picked_of(self.text_indices(&text)?, ordinal) {
                     objects.push(self.picked(index)?);
                 }
                 Ok(objects)
@@ -224,7 +239,9 @@ impl CdpPage {
     /// The count of a dom-kinded target: zero is a value.
     pub(crate) fn dom_count(&mut self, target: &str) -> Result<u64, PageError> {
         match self.dom_of(target)? {
-            DomLocator::Text { text, .. } => Ok(self.text_indices(&text)?.len() as u64),
+            DomLocator::Text { text, ordinal } => {
+                Ok(picked_of(self.text_indices(&text)?, ordinal).len() as u64)
+            }
             DomLocator::Focused => Ok(u64::from(self.object_of(&self.active_expr())?.is_some())),
             DomLocator::FocusedWithin { inner } => Ok(match self.soft_container(&inner, true)? {
                 Some(container) => u64::from(self.contained_active(&container)?.is_some()),

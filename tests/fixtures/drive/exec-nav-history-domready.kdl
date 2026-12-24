@@ -1,5 +1,4 @@
-// A history step's other early wait form still has no verified event:
-// the run names driver-unavailable and exits 4, as `goto` does.
+// `back` with wait-until=domcontentloaded: the entry's document is read.
 probe "nav-history-domready" {
     class {{CLASS}}
     serve "tests/fixtures/drive/site" as=site

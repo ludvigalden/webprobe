@@ -1,9 +1,8 @@
 // Pattern document; accepts at `webprobe vet` against the built
 // binary, and runs unchanged against any origin the caller binds with
 // `--set site=`. Layout reads need the full class, which is also the
-// default when `class` is omitted. A matrix over the `emulate` media
-// forms (color-scheme and friends) is not possible yet: the document
-// reader refuses those properties until the upstream fix is pinned.
+// default when `class` is omitted. An axis over `emulate color-scheme=`
+// works the same way.
 probe "nav-pill" {
     class full
     param site "https://app.example.test"

@@ -1,0 +1,38 @@
+<!doctype html>
+<title>told7</title>
+<style>
+  body { margin: 0 }
+  @media (prefers-color-scheme: dark) { #scheme { color: rgb(1, 2, 3) } }
+  @media (prefers-reduced-motion: reduce) { #scheme { background-color: rgb(4, 5, 6) } }
+  @font-face { font-family: Absent; src: url(/turn=error/absent.woff2) }
+  #scroller { height: 40px; width: 200px; overflow: auto }
+  #inside { height: 40px; width: 180px; background: rgb(0, 200, 0) }
+  #covering { height: 60px; width: 200px; background: rgb(200, 0, 0) }
+</style>
+<p id="scheme">scheme</p>
+<div id="scroller"><div style="height: 300px"></div><div id="inside"></div></div>
+<div id="covering"></div>
+<div id="banner" style="height: 30px"><b id="loud" style="visibility: visible">Banner</b></div>
+<div id="after">after</div>
+<img alt="A picture" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" width="9" height="9">
+<div id="host"></div>
+<div id="found" hidden="until-found">Found</div>
+<div id="undrawn" style="content-visibility: hidden">Undrawn</div>
+<button id="socket">Socket</button>
+<button id="own">Own</button>
+<button id="drop">Drop</button>
+<p id="told"></p>
+<script>
+  host.attachShadow({ mode: "open" }).innerHTML = "<label>Inner <input></label><button>Beside</button>";
+  socket.onclick = () => new WebSocket("ws://localhost:9/live");
+  own.onclick = async () => {
+    const text = async (url) => (await fetch(url)).text();
+    told.textContent = (await text("data:text/plain,given")) + (await text(URL.createObjectURL(new Blob([" made"]))));
+  };
+  drop.onclick = async () => {
+    const stop = new AbortController();
+    await fetch("/cut.bin", { signal: stop.signal });
+    stop.abort();
+    told.textContent = "dropped";
+  };
+</script>

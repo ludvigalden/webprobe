@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"cancel-http"}
+{"v":1,"id":"w1","type":"run","kdl":"http GET \"{{BASE}}/pause/8000\" as=late"}
+{"v":1,"id":"w2","type":"run","deadline_ms":600,"kdl":"fetch \"{{BASE}}/pause/8000\" as=late"}
+{"v":1,"id":"w3","type":"run","kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"close"}

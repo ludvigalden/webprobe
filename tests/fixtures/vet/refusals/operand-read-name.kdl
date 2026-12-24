@@ -1,0 +1,9 @@
+// A read's own name written for what it binds compares the word.
+probe "operand-read-name" {
+    base "https://site.example.test"
+    page {
+        goto "/"
+        url as=u
+        expect url not-contains "/login"
+    }
+}

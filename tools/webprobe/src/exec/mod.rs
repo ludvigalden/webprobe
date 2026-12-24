@@ -50,6 +50,9 @@ struct HttpAnswer {
     set_cookies: Vec<String>,
 }
 
+/// The most of a body an `http` step takes, as much as a `fetch`.
+const HTTP_BODY_MAX_BYTES: u64 = 128 << 20;
+
 /// Why an `http` request has no answer. Only an answer outside 2xx is
 /// the verb's own miss an `optional` may absorb; every other cause is
 /// a transport or request defect and always errors.
@@ -94,6 +97,10 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
                     || message.contains("ERR_TOO_MANY_REDIRECTS")
                     || message.contains("TooManyRedirects")
                     || message.contains("ERR_UNSAFE_PORT")
+                    // Light loses the page to such an answer every time.
+                    || message.contains("the light browser left the page")
+                    // A form's answer is not asked for again unasked.
+                    || message.contains("ERR_CACHE_MISS")
                     || message.contains("ERR_UNKNOWN_URL_SCHEME")),
             )
         }
@@ -121,7 +128,7 @@ const OPENED_LATE: &str = "; the page it opens has not come within the step's ti
 /// How one webprobe-side request is bounded, and how far its transport
 /// follows redirects by itself.
 #[derive(Clone, Copy)]
-struct Bound {
+struct Bound<'a> {
     /// The step's own bound: one budget for the whole exchange, from
     /// the lookup to the last byte of the body, so a silent origin ends
     /// the step at the bound instead of holding it.
@@ -132,9 +139,11 @@ struct Bound {
     /// Redirects the transport follows itself: none for a `fetch`, which
     /// walks its own hops so that it decides per hop what may leave.
     redirects: u32,
+    /// What ends the exchange before its bound: a cancel, a deadline.
+    cancel: &'a webprobe_driver::Cancel,
 }
 
-impl Bound {
+impl Bound<'_> {
     /// The shorter of the step's own bound and what is left of the run's.
     fn left(&self) -> Duration {
         match self.run {
@@ -153,7 +162,7 @@ fn open_http(
     url: &str,
     headers: &[(String, String)],
     body: Option<&[u8]>,
-    bound: Bound,
+    bound: Bound<'_>,
     any_status: bool,
     routes: Routes<'_>,
 ) -> Result<HttpHead, HttpFailure> {
@@ -234,7 +243,17 @@ fn open_http(
                 .sum::<usize>()
             + body.map_or(0, <[u8]>::len)) as u64,
     );
-    let response = agent.run(request).map_err(|error| {
+    let answered = apart("webprobe-http", bound.cancel, move |send| {
+        let _ = send.send(agent.run(request));
+    })
+    .recv();
+    let Some(answered) = answered else {
+        return Err(HttpFailure::Other(
+            format!("{method} {url}: the request was ended"),
+            true,
+        ));
+    };
+    let response = answered.map_err(|error| {
         // A bound that passed is named as one: the caller reads that the
         // origin did not answer within it, not that the answer failed.
         if let ureq::Error::Timeout(reason) = &error {
@@ -254,6 +273,91 @@ fn open_http(
     Ok(HttpHead::of(response))
 }
 
+/// What a thread of its own sends, taken as long as nothing ends the
+/// step: the transport blocks where no cancel reaches, so it is left to
+/// its own bound instead.
+struct Apart<T> {
+    recv: std::sync::mpsc::Receiver<T>,
+    cancel: webprobe_driver::Cancel,
+}
+
+/// Run `work` on a thread of its own, at most one item ahead of its
+/// reader. A thread that cannot be made sends nothing.
+fn apart<T: Send + 'static>(
+    name: &str,
+    cancel: &webprobe_driver::Cancel,
+    work: impl FnOnce(std::sync::mpsc::SyncSender<T>) + Send + 'static,
+) -> Apart<T> {
+    let (send, recv) = std::sync::mpsc::sync_channel(1);
+    let _ = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || work(send));
+    Apart {
+        recv,
+        cancel: cancel.clone(),
+    }
+}
+
+impl<T> Apart<T> {
+    /// The next item; `None` once the step is to end, or the thread did.
+    fn recv(&self) -> Option<T> {
+        loop {
+            if self.cancel.tripped() {
+                return None;
+            }
+            match self.recv.recv_timeout(Duration::from_millis(50)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                other => return other.ok(),
+            }
+        }
+    }
+}
+
+/// A body read on a thread of its own, chunk by chunk.
+struct BodyReader {
+    chunks: Apart<std::io::Result<Vec<u8>>>,
+    chunk: std::io::Cursor<Vec<u8>>,
+}
+
+fn body_reader(body: ureq::Body, cancel: &webprobe_driver::Cancel) -> BodyReader {
+    let chunks = apart("webprobe-body", cancel, move |send| {
+        use std::io::Read as _;
+        let mut reader = body.into_with_config().reader();
+        loop {
+            let mut chunk = vec![0u8; FETCH_CHUNK_BYTES];
+            let read = match reader.read(&mut chunk) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                read => read,
+            };
+            let last = !matches!(read, Ok(1..));
+            let sent = send.send(read.map(|read| {
+                chunk.truncate(read);
+                chunk
+            }));
+            if last || sent.is_err() {
+                return;
+            }
+        }
+    });
+    BodyReader {
+        chunks,
+        chunk: std::io::Cursor::default(),
+    }
+}
+
+impl std::io::Read for BodyReader {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        if self.chunk.position() >= self.chunk.get_ref().len() as u64 {
+            self.chunk = std::io::Cursor::new(
+                self.chunks
+                    .recv()
+                    .unwrap_or_else(|| Err(std::io::Error::other("the read was ended")))?,
+            );
+        }
+        self.chunk.read(into)
+    }
+}
+
 /// One webprobe-side request read whole: the answer's head and its body.
 /// A body that is not UTF-8 is kept as bytes, with no text: a binary
 /// resource answers without failing the step, and its text is never
@@ -263,19 +367,27 @@ fn send_http(
     url: &str,
     headers: &[(String, String)],
     body: Option<&[u8]>,
-    bound: Bound,
+    bound: Bound<'_>,
     any_status: bool,
     routes: Routes<'_>,
 ) -> Result<HttpAnswer, HttpFailure> {
-    let head = open_http(method, url, headers, body, bound, any_status, routes)?;
+    let head = followed(method, url, headers, body, bound, any_status, routes)?;
     let url = head.url.clone();
     let mut raw = Vec::new();
     {
         use std::io::Read as _;
-        let mut reader = head.body.into_with_config().reader();
+        let mut reader = body_reader(head.body, bound.cancel);
+        let mut reader = (&mut reader).take(HTTP_BODY_MAX_BYTES + 1);
         reader.read_to_end(&mut raw).map_err(|error| {
             HttpFailure::Other(format!("{method} {url}: the body: {error}"), true)
         })?;
+        if raw.len() as u64 > HTTP_BODY_MAX_BYTES {
+            let most = HTTP_BODY_MAX_BYTES >> 20;
+            return Err(HttpFailure::Other(
+                format!("{method} {url}: the body is over {most} MiB"),
+                false,
+            ));
+        }
     }
     crate::meters::http_received((head.head_bytes + raw.len()) as u64);
     let head_hex = hex_head(&raw);
@@ -289,6 +401,75 @@ fn send_http(
         headers: head.headers,
         set_cookies: head.set_cookies,
     })
+}
+
+/// One exchange and the redirects it is sent on by, at most
+/// `bound.redirects` of them, judged hop by hop as a `fetch`'s are:
+/// `Authorization` and `Cookie` follow within the site, any other declared
+/// header to the same origin alone. A 303, and a 301 or 302 to a `POST`,
+/// ask again with `GET` and no body.
+fn followed(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    bound: Bound<'_>,
+    any_status: bool,
+    routes: Routes<'_>,
+) -> Result<HttpHead, HttpFailure> {
+    let until = Instant::now() + bound.left();
+    let most = bound.redirects;
+    let (mut current, mut method, mut body) = (url.to_owned(), method, body);
+    let mut sent = headers.to_vec();
+    for hops in 0.. {
+        let head = open_http(
+            method,
+            &current,
+            &sent,
+            body,
+            Bound {
+                step: until.saturating_duration_since(Instant::now()),
+                run: None,
+                redirects: 0,
+                cancel: bound.cancel,
+            },
+            any_status,
+            routes,
+        )?;
+        let location = head
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+            .map(|(_, value)| value.clone());
+        let status = head.status;
+        let Some(location) =
+            location.filter(|_| most > 0 && matches!(status, 301 | 302 | 303 | 307 | 308))
+        else {
+            return Ok(head);
+        };
+        if hops == most {
+            let why = format!("{method} {url}: redirected more than {most} times");
+            return Err(HttpFailure::Other(why, false));
+        }
+        current = resolve_location(&current, &location).map_err(|why| {
+            let why = format!("{method} {current}: the redirect's Location {location:?} {why}");
+            HttpFailure::Other(why, false)
+        })?;
+        if (status == 303 && method != "HEAD") || (matches!(status, 301 | 302) && method == "POST")
+        {
+            method = "GET";
+            body = None;
+            sent.retain(|(name, _)| !name.to_ascii_lowercase().starts_with("content-"));
+        }
+        let (same_origin, same_site) = hop_relation(url, &current);
+        sent.retain(|(name, _)| {
+            let signs_in = ["authorization", "cookie"]
+                .iter()
+                .any(|held| name.eq_ignore_ascii_case(held));
+            if signs_in { same_site } else { same_origin }
+        });
+    }
+    unreachable!("the loop returns by the last hop")
 }
 
 /// An answer whose head is read and whose body is not: what an `http`
@@ -529,8 +710,44 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
     write
 }
 
+/// Whether a step reads what the current page holds; its address alone
+/// stays true of an error page.
+fn reads_the_page(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::PageRead { title: true, .. }
+            | Step::ElementRead { .. }
+            | Step::HtmlRead { .. }
+            | Step::AttrRead { .. }
+            | Step::Count { .. }
+            | Step::ListRead { .. }
+            | Step::StyleRead { .. }
+            | Step::BoxRead { .. }
+            | Step::OverflowRead { .. }
+            | Step::HitTest { .. }
+            | Step::Eval { .. }
+            | Step::Wait { .. }
+            | Step::WaitText { .. }
+            | Step::ExpectFocused { .. }
+    )
+}
+
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+/// What a check over each item of a list saw where there is none: a page
+/// that lost its list must not read as a pass.
+const NO_ITEMS: &str = "an empty list, so nothing to judge";
+
+/// The widest picture made, in pixels: past what a browser draws.
+const WIDEST_SHOT: u64 = 1 << 16;
+
+/// An element's place: left, top, width and height.
+type PageBox = (f64, f64, f64, f64);
+
+/// What a miss on a page that never went anywhere says of it.
+const UNOPENED: &str = "the page has opened no address, so it is blank (a `page` without a name \
+                        closes at its block's end)";
 
 /// An `eval` answer is bounded: at most 64 KiB of JSON, at most 5 s.
 const EVAL_RETURN_MAX_BYTES: usize = 64 * 1024;
@@ -784,12 +1001,32 @@ pub(crate) struct SessionScope {
     capture_seq: u64,
     /// The capture files the latest segment's read-back withheld.
     pub(crate) withheld: Vec<String>,
+    /// The last numbers of the shots, audits and bodies, whose files the
+    /// commands write into one directory each.
+    file_seqs: (u64, u64, u64),
+    /// Which shots hold several pixels to a CSS pixel, and how many.
+    shot_scales: BTreeMap<PathBuf, f64>,
+    /// Whether a document went to the blank page on purpose.
+    blank_meant: bool,
+    /// The events of a segment that ended without a verdict of its own.
+    pub(crate) walked: Vec<Event>,
+    /// The step such a segment ended in, by its name and line.
+    pub(crate) stopped: Option<Stopped>,
+}
+
+/// The step a segment ended in: its node, its line, and the document the
+/// line counts in.
+#[derive(Clone)]
+pub(crate) struct Stopped {
+    pub(crate) node: String,
+    pub(crate) line: u32,
+    pub(crate) of: String,
 }
 
 impl SessionScope {
     /// Whether the external guard holds `url` internal.
     pub(crate) fn holds(&self, url: &str) -> bool {
-        origin_of(url).is_some_and(|origin| self.allowed.contains(&origin))
+        asked_of(url).is_none_or(|origin| self.allowed.contains(&origin))
     }
 
     pub(crate) fn new() -> Self {
@@ -808,6 +1045,8 @@ impl SessionScope {
         self.bindings.clear();
         self.allowed.clear();
         self.withheld.clear();
+        self.walked.clear();
+        self.stopped = None;
     }
 
     /// Bind one string value; the caller has already refused a rebind.
@@ -880,8 +1119,12 @@ pub(crate) fn execute(
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
         pieces: BTreeSet::new(),
+        answers: BTreeMap::new(),
+        landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
+        stopped: None,
+        blank_meant: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -892,6 +1135,7 @@ pub(crate) fn execute(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        shot_scales: BTreeMap::new(),
         audits: audits.clone(),
         audit_seq: 0,
         body_seq: 0,
@@ -1070,8 +1314,12 @@ pub(crate) fn execute_segment(
         scopes: vec![seeded],
         secret_names,
         pieces: BTreeSet::new(),
+        answers: BTreeMap::new(),
+        landed: None,
         unset_params: BTreeMap::new(),
         placed: false,
+        stopped: None,
+        blank_meant: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1082,6 +1330,7 @@ pub(crate) fn execute_segment(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        shot_scales: BTreeMap::new(),
         audits: audits.clone(),
         audit_seq: 0,
         body_seq: 0,
@@ -1115,6 +1364,9 @@ pub(crate) fn execute_segment(
         capture_next: scope.capture_seq,
         resolved: BTreeMap::new(),
     };
+    (interp.shot_seq, interp.audit_seq, interp.body_seq) = scope.file_seqs;
+    interp.shot_scales.clone_from(&scope.shot_scales);
+    interp.blank_meant = scope.blank_meant;
     interp.report.set_purpose(*purpose);
     // The session's browser keeps the solver its first command armed.
     interp.arm_solver(program)?;
@@ -1161,10 +1413,15 @@ pub(crate) fn execute_segment(
     let walked = walked.and_then(|flow| saved.map(|()| flow));
     interp.harvest(scope);
     scope.capture_seq = interp.capture_next;
+    scope.file_seqs = (interp.shot_seq, interp.audit_seq, interp.body_seq);
+    scope.shot_scales = std::mem::take(&mut interp.shot_scales);
+    scope.blank_meant = interp.blank_meant;
     if walked.is_err() {
         // The withheld files are the session's to apply, whichever way
         // the command ended; a read-back that fails is the failure.
         scope.withheld = interp.scan_capture_files()?;
+        scope.walked = std::mem::take(&mut interp.events);
+        scope.stopped = interp.stopped.take();
     }
     walked?;
     let mut withheld = Vec::new();
@@ -1204,6 +1461,15 @@ struct Interp<'a, 'p> {
     /// a step shows of one is withheld. A piece is no form of its own:
     /// `admin` out of a secret record is an ordinary word elsewhere.
     pieces: BTreeSet<String>,
+    /// The names bound to an HTTP answer: its `.status` is the server's
+    /// number, no secret's bytes.
+    answers: BTreeMap<String, String>,
+    /// Where the last navigation step left its page.
+    landed: Option<String>,
+    /// The step a session's segment ended in without a verdict.
+    stopped: Option<Stopped>,
+    /// Whether a step went to the blank page on purpose.
+    blank_meant: bool,
     /// The params the caller gave no value and the header no default,
     /// and whether each is secret.
     unset_params: BTreeMap<String, bool>,
@@ -1226,6 +1492,8 @@ struct Interp<'a, 'p> {
     /// last shot written.
     shots: PathBuf,
     shot_seq: u64,
+    /// How many pixels of each shot make a CSS pixel, where not one.
+    shot_scales: BTreeMap<PathBuf, f64>,
     /// The run tree's audits directory, and the sequence number of the
     /// last `axe` record file written.
     audits: PathBuf,
@@ -1503,6 +1771,7 @@ impl Interp<'_, '_> {
                 self.failed(error, &info, detail, started)
             }
             Ok(_) => {
+                self.landed = None;
                 // What the last step brought about is judged before the page
                 // and its observations go.
                 let flow = self
@@ -2212,11 +2481,15 @@ impl Interp<'_, '_> {
     /// something, and a run that only declared `purpose extract` is
     /// judged by that count.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
-        let written = info(step).timeout_ms.or(self.step_timeout_ms).is_some();
-        self.driver.limit_written(written);
-        let flow = self
-            .one_counted(step)
-            .map_err(|failure| self.placed(failure, step))?;
+        let written = info(step).timeout_ms.or(self.step_timeout_ms);
+        // A block's limit is its own wait's, not the steps' in it.
+        let single = step.children().is_none();
+        let bound = Duration::from_millis(written.unwrap_or(DEFAULT_TIMEOUT_MS));
+        self.driver
+            .limit_step(single.then_some(bound), single && written.is_some());
+        let flow = self.one_counted(step);
+        self.driver.limit_step(None, false);
+        let flow = flow.map_err(|failure| self.placed(failure, step))?;
         if std::mem::take(&mut self.forced_abort) && matches!(flow, Flow::Next) {
             return Ok(Flow::Abort(Abort::Error));
         }
@@ -2224,9 +2497,17 @@ impl Interp<'_, '_> {
     }
 
     /// A failure that ends the whole run has no step record, so its words
-    /// name the step it met: the innermost one, once. A session's command
-    /// is lines the host did not write, so it names none there.
+    /// name the step it met: the innermost one, once. A session, which
+    /// writes lines of its own around a command, says it itself.
     fn placed(&mut self, mut failure: Failure, step: &Step) -> Failure {
+        if self.session.is_some() && self.stopped.is_none() {
+            let site = site_of(step);
+            self.stopped = Some(Stopped {
+                node: name_of(step).to_owned(),
+                line: site.line,
+                of: site.path.clone(),
+            });
+        }
         if failure.exit == Exit::Infra
             && self.session.is_none()
             && !std::mem::replace(&mut self.placed, true)
@@ -2268,6 +2549,23 @@ impl Interp<'_, '_> {
     /// One step. Infrastructure failures end the run; step errors are
     /// recorded and abort their sequence; refusals end the run by name.
     fn step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        // A read of the browser's own error page would answer as the
+        // site's: nothing is there, and no `.error` element either.
+        if reads_the_page(step)
+            && let Err(why) = self.driver.await_arrival(self.step_bound(&info(step)))
+        {
+            let info = info(step);
+            let detail = self.detail(&info);
+            return self.failed(why, &info, detail, Instant::now());
+        }
+        if reads_the_page(step)
+            && let Ok(Some(at)) = self.driver.error_page()
+        {
+            let info = info(step);
+            let detail = self.detail(&info);
+            let why = PageError::NavigationFailed(at);
+            return self.failed(why, &info, detail, Instant::now());
+        }
         match step {
             Step::Unimplemented { name, site, detail } => {
                 let form = detail
@@ -2498,18 +2796,22 @@ impl Interp<'_, '_> {
         let info = info(step);
         let mut detail = self.detail(&info);
         let timeout = self.step_bound(&info);
+        // What a `goto` asked for: as the document spells it, resolved.
+        let mut asked = None;
         let attempted = match step {
             Step::Goto {
                 url, wait_until, ..
             } => match self.resolve_url(url) {
-                Ok(url) => {
+                Ok(address) => {
                     // The navigation's own target is internal to the
                     // external guard from here on.
-                    self.allow_origin(&url);
-                    self.driver.goto(&url, *wait_until, timeout)
+                    self.allow_origin(&address);
+                    let went = self.driver.goto(&address, *wait_until, timeout);
+                    asked = Some((KdlValue::String(url.clone()), address));
+                    went
                 }
-                Err(why) => {
-                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                Err((code, why)) => {
+                    return self.error_flow(detail, &info, code, why);
                 }
             },
             Step::History {
@@ -2521,8 +2823,17 @@ impl Interp<'_, '_> {
         // The solver's lines, each a solve attempt with its outcome or
         // a stop, reach the run's log as soon as the navigation ends.
         crate::solver::log(self.driver.take_solver_log(), &self.vault);
+        // The page sent itself on to an address that did not load.
+        // A check that cannot be answered says nothing: what the step
+        // itself met stands.
+        let attempted = attempted.and_then(|()| match self.driver.error_page().unwrap_or(None) {
+            Some(why) => Err(PageError::NavigationFailed(why)),
+            None => Ok(()),
+        });
         match attempted {
             Ok(()) => {
+                self.landed = self.driver.page_url().ok();
+                self.blank_meant |= self.landed.as_deref() == Some("about:blank");
                 if let Step::Goto {
                     capture: Some(into),
                     ..
@@ -2535,9 +2846,33 @@ impl Interp<'_, '_> {
                         self.bind(into, Val::Scalar(Scalar::Str(url)), source);
                     }
                 }
+                // A document that was sent elsewhere, as to a sign-in,
+                // explains what the steps after it miss.
+                let mut elsewhere = false;
+                if detail.capture.is_none()
+                    && let Some((spelled, address)) = &asked
+                    && let Ok(url) = self.driver.page_url()
+                    && other_document(address, &url)
+                {
+                    detail.observed = Some(format!("ended at {}", self.shown(&[spelled], url)));
+                    elsewhere = true;
+                }
                 detail.duration_ms = Some(elapsed_ms(started));
-                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if elsewhere {
+                    record = record.reporting();
+                }
+                self.record(record);
                 Ok(Flow::Next)
+            }
+            Err(PageError::NavigationFailed(why)) => {
+                let why = match asked {
+                    Some((spelled, address)) if !why.contains(&address) => {
+                        format!("{why} ({})", self.shown(&[&spelled], address))
+                    }
+                    _ => why,
+                };
+                self.failed(PageError::NavigationFailed(why), &info, detail, started)
             }
             Err(error) => self.failed(error, &info, detail, started),
         }
@@ -2556,7 +2891,12 @@ impl Interp<'_, '_> {
                 Ok(target) => self
                     .driver
                     .wait_for(&target, *state, timeout)
-                    .map(|ms| format!("{} after {ms} ms", state_word(*state))),
+                    .and_then(|ms| match state {
+                        ElementState::Hidden | ElementState::Detached if self.unopened() => {
+                            Err(PageError::LocatorZero(target))
+                        }
+                        _ => Ok(format!("{} after {ms} ms", state_word(*state))),
+                    }),
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             },
             Step::WaitNetworkIdle {
@@ -2601,6 +2941,9 @@ impl Interp<'_, '_> {
                         return self.error_flow(detail, &info, Code::UnsetVariable, why);
                     }
                 };
+                if let Some(why) = broken_pattern(*op, &expected) {
+                    return self.error_flow(detail, &info, Code::PatternInvalid, why);
+                }
                 let mut last = None;
                 loop {
                     self.interrupted()?;
@@ -2619,6 +2962,13 @@ impl Interp<'_, '_> {
                         // An element that is not there yet, or has no
                         // text yet, is what the wait is for.
                         Err(PageError::LocatorZero(_) | PageError::ValueAbsent(_)) => Ok(false),
+                        // The page left under the read: the next is read.
+                        Err(error)
+                            if webprobe_driver::left_behind(&error)
+                                && started.elapsed() < timeout =>
+                        {
+                            Ok(false)
+                        }
                         Err(error) => Err(error),
                     };
                     match held {
@@ -2660,6 +3010,9 @@ impl Interp<'_, '_> {
                     Ok(expected) => expected,
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
+                if let Some(why) = broken_pattern(*op, &expected) {
+                    return self.error_flow(detail, &info, Code::PatternInvalid, why);
+                }
                 let mut seen = String::new();
                 loop {
                     let held = match self.driver.page_url() {
@@ -2752,6 +3105,7 @@ impl Interp<'_, '_> {
         let mut flow = Flow::Next;
         let mut held = false;
         let mut missed = None;
+        let mut last = String::new();
         self.scopes.push(BTreeMap::new());
         for attempt in 1..=*max {
             // Each poll binds afresh, so the frame a held poll leaves
@@ -2795,6 +3149,9 @@ impl Interp<'_, '_> {
                     break;
                 }
                 Ok(false) => {
+                    if missed.is_none() {
+                        last = self.last_judged(check);
+                    }
                     let every = Duration::from_millis(*every_ms);
                     let started = Instant::now();
                     while started.elapsed() < every {
@@ -2821,7 +3178,7 @@ impl Interp<'_, '_> {
         } else if matches!(flow, Flow::Next) {
             let row_info = self.cond_info(&check.site, check, "until");
             let detail = self.detail(&row_info);
-            let mut why = format!("`until` never held within the retry bound of {max}");
+            let mut why = format!("`until` never held within the retry bound of {max}{last}");
             if let Some(miss) = missed {
                 why.push_str(&format!("; the last poll's read missed: {miss}"));
             }
@@ -2836,6 +3193,7 @@ impl Interp<'_, '_> {
     /// the allowed origins fails the run.
     fn fire_guards(&mut self) -> Result<(), Failure> {
         self.fire_host_guard();
+        let mut flood = Flood::default();
         for observed in self.driver.drain_guard_events() {
             let mode = match &observed {
                 webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
@@ -2851,6 +3209,9 @@ impl Interp<'_, '_> {
                 GuardMode::Warn => Status::Warn,
                 GuardMode::Off => continue,
             };
+            if flood.past(observed.kind(), status) {
+                continue;
+            }
             let mut detail = Detail::default();
             detail.path = format!("guard/{}", observed.kind());
             detail.node = "guard".to_owned();
@@ -2885,8 +3246,10 @@ impl Interp<'_, '_> {
         };
         if matches!(self.guards.external, ExternalMode::Block) {
             for url in urls {
-                let origin = origin_of(&url).unwrap_or_else(|| url.clone());
-                if self.external_allow.contains(&origin) {
+                let Some(origin) = asked_of(&url) else {
+                    continue;
+                };
+                if self.external_allow.contains(&origin) || flood.past("external", Status::Fail) {
                     continue;
                 }
                 let mut detail = Detail::default();
@@ -2902,6 +3265,21 @@ impl Interp<'_, '_> {
                     .reporting();
                 self.record(record);
             }
+        }
+        for (kind, status, said) in flood.rest() {
+            let mut detail = Detail::default();
+            detail.path = format!("guard/{kind}");
+            detail.node = "guard".to_owned();
+            detail.label = Some(kind.to_owned());
+            detail.observed = Some(said);
+            detail.class = Some(self.class.clone());
+            detail.started_ms = started_ms();
+            detail.duration_ms = Some(1);
+            let mut record = Record::new(status, Some(Check::FailGuard)).with_detail(detail);
+            if status == Status::Fail {
+                record = record.reporting();
+            }
+            self.record(record);
         }
         Ok(())
     }
@@ -3131,10 +3509,10 @@ impl Interp<'_, '_> {
                 }
             }
             Step::Count { target, .. } => match self.interp(target) {
-                Ok(target) => self
-                    .driver
-                    .count(&target)
-                    .map(|count| Val::Scalar(Scalar::Str(count.to_string()))),
+                Ok(target) => self.driver.count(&target).and_then(|count| match count {
+                    0 if self.unopened() => Err(PageError::LocatorZero(target)),
+                    _ => Ok(Val::Scalar(Scalar::Str(count.to_string()))),
+                }),
                 Err(why) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
@@ -3145,19 +3523,34 @@ impl Interp<'_, '_> {
                 limit,
                 ..
             } => {
-                let wanted: Vec<webprobe_driver::ListField> = fields
+                let filled =
+                    |text: &Option<String>| text.as_ref().map(|text| self.interp(text)).transpose();
+                let wanted = fields
                     .iter()
-                    .map(|field| webprobe_driver::ListField {
-                        name: field.name.clone(),
-                        kind: field.kind,
-                        of: field.of.clone(),
-                        attr_name: field.attr_name.clone(),
+                    .map(|field| {
+                        Ok(webprobe_driver::ListField {
+                            name: field.name.clone(),
+                            kind: field.kind,
+                            of: filled(&field.of)?,
+                            attr_name: filled(&field.attr_name)?,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, _>>();
+                let wanted = match wanted {
+                    Ok(wanted) => wanted,
+                    Err(why) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                };
                 match self.interp(target) {
-                    Ok(target) => self.driver.read_list(&target, &wanted, *limit).map(|rows| {
-                        Val::List(rows.into_iter().map(|row| list_row(&wanted, row)).collect())
-                    }),
+                    Ok(target) => match self.driver.read_list(&target, &wanted, *limit) {
+                        Ok(rows) if rows.is_empty() && self.unopened() => {
+                            Err(PageError::LocatorZero(target))
+                        }
+                        read => read.map(|rows| {
+                            Val::List(rows.into_iter().map(|row| list_row(&wanted, row)).collect())
+                        }),
+                    },
                     Err(why) => {
                         return self.error_flow(detail, &info, Code::UnsetVariable, why);
                     }
@@ -3563,16 +3956,20 @@ impl Interp<'_, '_> {
                 name,
                 value,
                 ..
-            } => match (self.interp(target), self.interp(value)) {
-                (Ok(target), Ok(value)) => self.driver.set_attr(&target, name, &value),
-                (Err(why), _) | (_, Err(why)) => {
+            } => match (self.interp(target), self.interp(name), self.interp(value)) {
+                (Ok(target), Ok(name), Ok(value)) => self.driver.set_attr(&target, &name, &value),
+                (Err(why), _, _) | (_, Err(why), _) | (_, _, Err(why)) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
             },
-            Step::RemoveAttr { target, name, .. } => match self.interp(target) {
-                Ok(target) => self.driver.remove_attr(&target, name),
-                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
-            },
+            Step::RemoveAttr { target, name, .. } => {
+                match (self.interp(target), self.interp(name)) {
+                    (Ok(target), Ok(name)) => self.driver.remove_attr(&target, &name),
+                    (Err(why), _) | (_, Err(why)) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                }
+            }
             _ => return Ok(Flow::Next),
         };
         let attempted = attempted.and_then(|observed| {
@@ -3752,7 +4149,7 @@ impl Interp<'_, '_> {
         let mut detail = self.detail(&info);
         let url = match self.resolve_url(url) {
             Ok(url) => url,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let mut sent: Vec<(String, String)> = Vec::new();
         for (name, value) in headers {
@@ -3788,6 +4185,7 @@ impl Interp<'_, '_> {
             sent.insert(0, ("Cookie".to_owned(), jar));
         }
         let timeout = self.step_bound(&info);
+        let cancel = crate::interrupt::lock(self.shared).cancel.clone();
         let answer = match send_http(
             method,
             &url,
@@ -3797,6 +4195,7 @@ impl Interp<'_, '_> {
                 step: timeout,
                 run: None,
                 redirects: if *manual_redirect { 0 } else { FETCH_REDIRECTS },
+                cancel: &cancel,
             },
             // Manual, a 3xx is the answer itself, never a failure.
             *any_status,
@@ -3805,7 +4204,19 @@ impl Interp<'_, '_> {
                 front: self.front,
             },
         ) {
+            // A redirect that names nowhere is no answer asked for: the
+            // transport fails the 4xx and 5xx alone.
+            Ok(answer)
+                if !*any_status && !*manual_redirect && (300..400).contains(&answer.status) =>
+            {
+                let why = format!("{method} {url}: HTTP status {}", answer.status);
+                if info.optional {
+                    return Ok(self.optional_miss(detail, Code::HttpFailed, why, started));
+                }
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(false));
+            }
             Ok(answer) => answer,
+            Err(_) if cancel.tripped() => return Err(self.cancelled()),
             Err(HttpFailure::Status(why, _)) if info.optional => {
                 return Ok(self.optional_miss(detail, Code::HttpFailed, why, started));
             }
@@ -3855,7 +4266,7 @@ impl Interp<'_, '_> {
         let json = answer
             .body
             .as_deref()
-            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
+            .and_then(json_body)
             .map(|parsed| ("json".to_owned(), json_value(&parsed)));
         let text = answer
             .body
@@ -3906,6 +4317,7 @@ impl Interp<'_, '_> {
                 return self.short_secret(detail, &info, started, why);
             }
             self.bind(into, value, source);
+            self.note_answer(into);
         }
         detail.duration_ms = Some(elapsed_ms(started));
         let reporting = info.show != SchemaShow::None;
@@ -3950,7 +4362,7 @@ impl Interp<'_, '_> {
         let mut detail = self.detail(&info);
         let url = match self.resolve_url(url) {
             Ok(url) => url,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let mut declared: Vec<(String, String)> = Vec::new();
         for (name, value) in headers {
@@ -3976,6 +4388,7 @@ impl Interp<'_, '_> {
             host_map: self.host_map,
             front: self.front,
         };
+        let cancel = crate::interrupt::lock(self.shared).cancel.clone();
         let mut current = url.clone();
         let mut hops = 0u32;
         let mut exhausted = false;
@@ -4036,11 +4449,18 @@ impl Interp<'_, '_> {
                     step: left(),
                     run: None,
                     redirects: 0,
+                    cancel: &cancel,
                 },
                 true,
                 routes,
             ) {
                 Ok(head) => head,
+                // The transport's own bound and the run's end together:
+                // the run's says why.
+                Err(_) if run_deadline.is_some_and(|at| Instant::now() >= at) => {
+                    return Err(Failure::run_timeout());
+                }
+                Err(_) if cancel.tripped() => return Err(self.cancelled()),
                 Err(HttpFailure::Status(why, status)) => {
                     let retry = status_retryable(u64::from(status));
                     return self.error_flow_retry(
@@ -4150,8 +4570,9 @@ impl Interp<'_, '_> {
             // so a signal ends the run without it, whichever way this
             // scope is left.
             let _partial = Partial::arm(self.shared, &body.partial);
+            let reader = body_reader(head.body, &cancel);
             let (outcome, received) =
-                stream_body(head.body, declared_length, &body.partial, *max_bytes);
+                stream_body(reader, declared_length, &body.partial, *max_bytes);
             crate::meters::http_received(head_bytes as u64 + received);
             match outcome {
                 Streamed::Whole { bytes, sha256 } => {
@@ -4308,12 +4729,19 @@ impl Interp<'_, '_> {
         match read {
             Ok(answer) => {
                 let mut detail = detail;
-                detail.observed = Some(answered(&info, answer.status, &answer.url));
+                let mut said = answered(&info, answer.status, &answer.url);
+                if let Err(why) = &answer.body {
+                    said.push_str(&format!(" (its body could not be read: {why})"));
+                }
+                detail.observed = Some(said);
+                let body = answer.body.as_ref().ok();
                 // As on `http`: the headers by lower-case name, and a
                 // body that parses as JSON field-addressable as `json`.
-                let json = serde_json::from_str::<serde_json::Value>(&answer.body)
-                    .ok()
+                let json = body
+                    .and_then(|body| json_body(body))
                     .map(|parsed| ("json".to_owned(), json_value(&parsed)));
+                let body =
+                    body.map(|body| ("body".to_owned(), Val::Scalar(Scalar::Str(body.clone()))));
                 let headers = answer
                     .headers
                     .iter()
@@ -4321,6 +4749,7 @@ impl Interp<'_, '_> {
                     .collect();
                 let value = Val::Namespace(
                     json.into_iter()
+                        .chain(body)
                         .chain(vec![
                             (
                                 "status".to_owned(),
@@ -4329,10 +4758,6 @@ impl Interp<'_, '_> {
                             (
                                 "url".to_owned(),
                                 Val::Scalar(Scalar::Str(answer.url.clone())),
-                            ),
-                            (
-                                "body".to_owned(),
-                                Val::Scalar(Scalar::Str(answer.body.clone())),
                             ),
                             ("headers".to_owned(), Val::Namespace(headers)),
                         ])
@@ -4347,6 +4772,7 @@ impl Interp<'_, '_> {
                         return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
+                    self.note_answer(into);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
                 let reporting = info.show != SchemaShow::None;
@@ -4362,7 +4788,10 @@ impl Interp<'_, '_> {
             }
             // No matching response within the bound is the verb's own
             // miss; a body that never finished loading is not.
-            Err(error @ PageError::ResponseUnmatched(_)) => {
+            Err(PageError::ResponseUnmatched(pattern, note)) => {
+                // The page chose the address, and its length.
+                let note = webprobe_report::operand_head(&self.shown(&[], note)).into_owned();
+                let error = PageError::ResponseUnmatched(pattern, note);
                 self.failed(error, &info, detail, started)
             }
             Err(error) => self.failed(error, &strict, detail, started),
@@ -4510,7 +4939,7 @@ impl Interp<'_, '_> {
         } else {
             format!("no {filter} request to {pattern} within {within_ms} ms")
         };
-        detail.expected = Some(Expected::new("none", wanted, None));
+        detail.expected = Some(Expected::new("expected", wanted, None));
         // Light loads no frame's document, nor what one would ask for.
         let frames = if seen.is_none() && self.class == "light" {
             self.driver.count("css=iframe[src]").unwrap_or(0)
@@ -4521,16 +4950,16 @@ impl Interp<'_, '_> {
         detail.observed = Some(match &seen {
             Some(request) => format!("{} {}", request.method, request.url),
             None if tabs > 0 => format!(
-                "none; {tabs} tab(s) the page opened came to no address, and an attached \
-                 browser does not tell which they went to"
+                "none ({tabs} tab(s) the page opened came to no address, and an attached \
+                 browser does not tell which they went to)"
             ),
             None if frames > 0 => {
-                format!("none; light loads no frame, and the page has {frames}: run it on full")
+                format!("none (light loads no frame, and the page has {frames}: run it on full)")
             }
             // No light page asks for these, so none is no news.
             None if self.class == "light" && unasked_on_light(kind.as_deref()) => {
-                "none; light asks for no image, stylesheet or font and sends no beacon: run it on \
-                 full if one is meant"
+                "none (light asks for no image or font and sends no beacon: run it on \
+                 full if one is meant)"
                     .to_owned()
             }
             None => "none".to_owned(),
@@ -4576,6 +5005,7 @@ impl Interp<'_, '_> {
         let timeout = self.step_bound(&info);
         match self.driver.take_download(timeout, firm) {
             Ok(path) => {
+                let path = self.unnamed(path);
                 let mut detail = detail;
                 let shown = path.display().to_string();
                 detail.observed = Some(shown.clone());
@@ -4627,7 +5057,17 @@ impl Interp<'_, '_> {
     /// `download` step to take them: each one a record of its own.
     fn saved_files(&mut self) -> Result<(), Failure> {
         let (files, gone) = self.driver.settle_files();
-        for file in files {
+        // A browser of the run's own keeps what no `download` awaited there
+        // too.
+        if files.is_empty()
+            && let Ok(kept) = std::fs::read_dir(&self.downloads)
+        {
+            for file in kept.flatten() {
+                self.unnamed(file.path());
+            }
+        }
+        for mut file in files {
+            file.kept = file.kept.map(|path| self.unnamed(path));
             let mut detail = Detail::default();
             detail.node = "download".to_owned();
             detail.path = "page/saved-file".to_owned();
@@ -4654,6 +5094,32 @@ impl Interp<'_, '_> {
             self.record(record.with_detail(detail).reporting());
         }
         gone.map_or(Ok(()), |error| Err(backend_failure(error)))
+    }
+
+    /// The file under a name that gives no secret away, where its own does:
+    /// the page chose it.
+    fn unnamed(&self, path: PathBuf) -> PathBuf {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if !self.vault.found_in_text(&name) {
+            return path;
+        }
+        // A kind of file stays told where it gives nothing away.
+        let kind = path
+            .extension()
+            .map(|kind| format!(".{}", kind.to_string_lossy()))
+            .filter(|kind| {
+                kind.len() <= 9
+                    && kind[1..].chars().all(|c| c.is_ascii_alphanumeric())
+                    && !self.vault.found_in_text(kind)
+            })
+            .unwrap_or_default();
+        let named = |n: usize| path.with_file_name(format!("redacted-{n}{kind}"));
+        let free = (1..).find(|n| !named(*n).exists()).unwrap_or_default();
+        let plain = named(free);
+        match std::fs::rename(&path, &plain) {
+            Ok(()) => plain,
+            Err(_) => path,
+        }
     }
 
     /// A file kept in the run's `downloads`, as an artifact.
@@ -4693,8 +5159,10 @@ impl Interp<'_, '_> {
         if let Err(error) = self.driver.arm_popup() {
             return self.failed(error, &info, detail, started);
         }
+        let opener = self.landed.clone();
         let walked = self.popup_body(name, children, &info, detail, started);
         let closed = self.driver.close_popup();
+        self.landed = opener;
         match (walked, closed) {
             (Ok(flow), Ok(())) => Ok(flow),
             (Ok(_), Err(error)) => Err(backend_failure(error)),
@@ -4727,7 +5195,7 @@ impl Interp<'_, '_> {
         let timeout = self.step_bound(info);
         match self.driver.bind_popup(name, timeout) {
             Ok(url) => {
-                self.allow_origin(&url);
+                self.landed = Some(url.clone());
                 let mut detail = detail;
                 detail.observed = Some(format!("popup {name} at {url}"));
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -4787,18 +5255,83 @@ impl Interp<'_, '_> {
     /// `shots/`. A gate or write failure is a persistence failure: the
     /// run never claims a shot it cannot show.
     fn screenshot_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let freeze =
+            matches!(step, Step::Screenshot { animations, .. } if animations == "disabled");
+        if freeze && let Err(error) = self.driver.freeze(true) {
+            let info = info(step);
+            let detail = self.detail(&info);
+            return self.failed(error, &info, detail, Instant::now());
+        }
+        let flow = self.take_screenshot(step);
+        // Withdrawn on every way out, so that no failed capture leaves the
+        // page frozen. A page that is gone has nothing to let go, nor a
+        // layout to give back.
+        let released = if freeze {
+            self.driver.freeze(false)
+        } else {
+            Ok(())
+        };
+        let _ = self.driver.settle_window();
+        match released {
+            Err(error) if flow.is_ok() && step_error(&error).is_none() => {
+                Err(backend_failure(error))
+            }
+            _ => flow,
+        }
+    }
+
+    /// Where what a shot masks stands now, by locator.
+    fn mask_boxes(
+        &mut self,
+        hidden: &[String],
+        viewport_space: bool,
+    ) -> Result<Vec<Vec<PageBox>>, PageError> {
+        hidden
+            .iter()
+            .map(|locator| self.driver.read_page_box(locator, true, viewport_space))
+            .collect()
+    }
+
+    /// Take the picture, and say what in it the masks cover. What has moved
+    /// since it was asked for, once, as the browser laid the page out for
+    /// the picture, or by a script, is not where either look found it: the
+    /// picture is taken again. What never stands still is covered on all
+    /// its way.
+    fn masked_shot(
+        &mut self,
+        shot: &Shot,
+        hidden: &[String],
+        viewport_space: bool,
+    ) -> Result<(Vec<u8>, Vec<PageBox>), PageError> {
+        const LOOKS: usize = 4;
+        let mut seen = vec![self.mask_boxes(hidden, viewport_space).unwrap_or_default()];
+        loop {
+            let captured = self.driver.screenshot(shot)?;
+            if hidden.is_empty() {
+                return Ok((captured, Vec::new()));
+            }
+            let now = self.mask_boxes(hidden, viewport_space)?;
+            if seen.last() == Some(&now) {
+                return Ok((captured, now.into_iter().flatten().collect()));
+            }
+            seen.push(now);
+            if seen.len() > LOOKS {
+                return Ok((captured, ways(&seen)));
+            }
+        }
+    }
+
+    fn take_screenshot(&mut self, step: &Step) -> Result<Flow, Failure> {
         let Step::Screenshot {
             scope,
             target,
             rect,
             mask,
-            animations,
             ..
         } = step
         else {
             return Ok(Flow::Next);
         };
-        let freeze_animations = animations == "disabled";
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
@@ -4810,48 +5343,76 @@ impl Interp<'_, '_> {
                 ResolvedShot::Shot(shot, origin, viewport_space) => (shot, origin, viewport_space),
                 ResolvedShot::Done(flow) => return Ok(flow),
             };
-        let captured = match self.driver.screenshot(&shot, freeze_animations) {
-            Ok(bytes) => bytes,
+        let mut origin = origin;
+        let mut hidden = Vec::new();
+        for locator in mask {
+            match self.interp(locator) {
+                Ok(resolved) => hidden.push(resolved),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            }
+        }
+        if let Shot::Rect(x, _, width, _) = shot
+            && x < 0.0
+            && (x + width <= 0.0 || self.driver.runs_left())
+        {
+            let why = "the area lies left of where the page starts, and the browser pictures \
+                       nothing there; `scope=viewport` shows what the window does";
+            return self.error_flow(detail, &info, Code::ScreenshotFailed, why.to_owned());
+        }
+        let (shot, mut left) = within_page(shot);
+        let taken = self.masked_shot(&shot, &hidden, viewport_space);
+        let (mut captured, mut rects) = match taken {
+            Ok(taken) => taken,
             Err(error) => return self.failed(error, &info, detail, started),
         };
+        // An element past the window may have moved as the browser laid
+        // the page out for the picture: then it is taken where it is now.
+        if let Some(target) = target
+            && let Ok(target) = self.interp(target)
+            && let Ok(boxes) = self.driver.read_page_box(&target, false, false)
+            && let Some(&(x, y, width, height)) = boxes.first()
+            && let Shot::Rect(was_x, was_y, was_width, was_height) = shot
+            && [
+                (x, was_x - left),
+                (y, was_y),
+                (width, was_width + left),
+                (height, was_height),
+            ]
+            .iter()
+            .any(|(now, was)| (now - was).abs() >= 0.5)
+            && let (moved, cut) = within_page(Shot::Rect(x, y, width, height))
+            && let Ok(again) = self.masked_shot(&moved, &hidden, viewport_space)
+        {
+            (captured, rects) = again;
+            left = cut;
+            origin = Some((x, y));
+        }
         let mut image = webprobe_ext::pixels::decode_png(&captured).map_err(|_| {
             Failure::coded(
                 Code::PersistenceFailed,
                 "the browser's screenshot bytes are not a decodable png".to_owned(),
             )
         })?;
+        let scale = self.driver.pixel_ratio();
+        image = image.at_scale(scale);
+        let missing = (left * scale).round() as u64;
+        if missing + image.width > WIDEST_SHOT {
+            let why = format!("the area is {} pixels wide", missing + image.width);
+            return self.error_flow(detail, &info, Code::ScreenshotFailed, why);
+        }
+        if missing > 0 {
+            image.pad_left(missing);
+        }
         if !mask.is_empty() {
-            let mut rects = Vec::new();
-            for locator in mask {
-                let resolved = match self.interp(locator) {
-                    Ok(resolved) => resolved,
-                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
-                };
-                let boxes = if viewport_space {
-                    self.driver.read_box(&resolved, true)
-                } else {
-                    self.driver.read_page_box(&resolved, true)
-                };
-                match boxes {
-                    Ok(boxes) => rects.extend(boxes),
-                    Err(error) => return self.failed(error, &info, detail, started),
-                }
-            }
             for (x, y, width, height) in rects {
                 let (x, y) = match origin {
                     Some((origin_x, origin_y)) => (x - origin_x, y - origin_y),
                     None => (x, y),
                 };
-                webprobe_ext::pixels::mask(
-                    &mut image,
-                    x.round().max(0.0) as u64,
-                    y.round().max(0.0) as u64,
-                    width.round() as u64,
-                    height.round() as u64,
-                );
+                webprobe_ext::pixels::mask(&mut image, x, y, width, height);
             }
         }
-        let bytes = if mask.is_empty() {
+        let bytes = if mask.is_empty() && missing == 0 {
             captured
         } else {
             webprobe_ext::pixels::encode(&image).map_err(|_| {
@@ -4885,6 +5446,9 @@ impl Interp<'_, '_> {
                 format!("{}: {error}", path.display()),
             )
         })?;
+        if scale != 1.0 {
+            self.shot_scales.insert(path.clone(), scale);
+        }
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(&bytes);
         let sha256 = digest
@@ -4956,7 +5520,7 @@ impl Interp<'_, '_> {
             };
             let (x, y, width, height) = match self
                 .driver
-                .read_page_box(&resolved, false)
+                .read_page_box(&resolved, false, false)
                 .map(|boxes| boxes.first().copied())
             {
                 Ok(Some(boxed)) => boxed,
@@ -5056,6 +5620,7 @@ impl Interp<'_, '_> {
             Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
         };
         let path = PathBuf::from(&resolved);
+        let scale = self.shot_scales.get(&path).copied().unwrap_or(1.0);
         let answer = match op.as_str() {
             "sample" => {
                 let Some(at) = at else {
@@ -5071,7 +5636,7 @@ impl Interp<'_, '_> {
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
                 webprobe_ext::pixels::decode(&path)
-                    .and_then(|image| webprobe_ext::pixels::sample(&image, &at))
+                    .and_then(|image| webprobe_ext::pixels::sample(&image.at_scale(scale), &at))
             }
             "contrast" => {
                 let mut missing = |which: &str| {
@@ -5109,7 +5674,10 @@ impl Interp<'_, '_> {
                 };
                 webprobe_ext::pixels::decode(&path).and_then(|image| match fg {
                     Some(fg) => webprobe_ext::pixels::colour_luminance(&fg),
-                    None => webprobe_ext::pixels::region_luminance(&image, at.as_deref()),
+                    None => {
+                        let image = image.at_scale(scale);
+                        webprobe_ext::pixels::region_luminance(&image, at.as_deref())
+                    }
                 })
             }
             _ => webprobe_ext::pixels::decode(&path)
@@ -5159,6 +5727,9 @@ impl Interp<'_, '_> {
                     ),
                     _ => (Code::PixelsUnreadable, error.to_string()),
                 };
+                if info.optional {
+                    return Ok(self.optional_miss(detail, code, message, started));
+                }
                 self.error_flow(detail, &info, code, message)
             }
         }
@@ -5491,7 +6062,7 @@ impl Interp<'_, '_> {
         };
         let target = match self.resolve_url(url) {
             Ok(url) => url,
-            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            Err((code, why)) => return self.error_flow(detail, &info, code, why),
         };
         let deadline = external::run_bound(*timeout_ms);
         let report = external::lighthouse(spawner, &target, categories, &browser, deadline)?;
@@ -5615,6 +6186,7 @@ impl Interp<'_, '_> {
         let info = info(step);
         let detail = self.detail(&info);
         let mut loaded = 0;
+        let mut expired = 0;
         let attempted = match step {
             Step::SetCookie {
                 name,
@@ -5640,8 +6212,12 @@ impl Interp<'_, '_> {
                     },
                     None => None,
                 };
+                let name = match self.interp(name) {
+                    Ok(name) => name,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
                 self.driver.write_cookie(&webprobe_driver::CookieWrite {
-                    name: name.clone(),
+                    name,
                     value: resolved,
                     url,
                     domain: domain.clone(),
@@ -5665,7 +6241,15 @@ impl Interp<'_, '_> {
                         break;
                     }
                 }
-                loaded = writes.len();
+                // A browser keeps none of a cookie whose time has passed.
+                let now = std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0.0, |since| since.as_secs_f64());
+                expired = writes
+                    .iter()
+                    .filter(|cookie| cookie.expires.is_some_and(|at| at > 0.0 && at <= now))
+                    .count();
+                loaded = writes.len() - expired;
                 written
             }
             _ => return Ok(Flow::Next),
@@ -5676,7 +6260,11 @@ impl Interp<'_, '_> {
                 detail.observed = Some(match step {
                     Step::SetCookie { name, .. } => format!("set {name} in the jar"),
                     Step::LoadCookies { path, .. } => {
-                        format!("loaded {loaded} cookie(s) from {path} into the jar")
+                        let past = match expired {
+                            0 => String::new(),
+                            n => format!("; {n} more had expired and are not in it"),
+                        };
+                        format!("loaded {loaded} cookie(s) from {path} into the jar{past}")
                     }
                     Step::ClearCookies {
                         name: Some(name), ..
@@ -5684,7 +6272,12 @@ impl Interp<'_, '_> {
                     _ => "cleared the jar".to_owned(),
                 });
                 detail.duration_ms = Some(elapsed_ms(started));
-                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                let record = Record::new(Status::Ok, None).with_detail(detail);
+                self.record(if expired > 0 {
+                    record.reporting()
+                } else {
+                    record
+                });
                 Ok(Flow::Next)
             }
             Err(error) => self.failed(error, &info, detail, started),
@@ -5875,8 +6468,8 @@ impl Interp<'_, '_> {
             }
         };
         self.ensure_open()?;
-        let entered = self.driver.enter_frame(&target);
         let info = info(step);
+        let entered = self.driver.enter_frame(&target, self.step_bound(&info));
         let detail = self.detail(&info);
         match entered {
             Err(error) => self.failed(error, &info, detail, Instant::now()),
@@ -6180,6 +6773,15 @@ impl Interp<'_, '_> {
             }
         };
         let total = rows.len();
+        if total == 0 {
+            let mut detail = self.detail(&info);
+            detail.observed = Some("the list is empty: nothing in the block ran".to_owned());
+            self.record(
+                Record::new(Status::Ok, None)
+                    .with_detail(detail)
+                    .reporting(),
+            );
+        }
         let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
         let mut taken = total;
         if total > limit {
@@ -6255,6 +6857,7 @@ impl Interp<'_, '_> {
         };
         let mut flow = Flow::Next;
         let mut held = until.is_none();
+        let mut last = String::new();
         let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
         for at in 0..*times {
@@ -6302,7 +6905,7 @@ impl Interp<'_, '_> {
                         );
                         break;
                     }
-                    Ok(false) => {}
+                    Ok(false) => last = self.last_judged(until),
                 }
             }
         }
@@ -6316,7 +6919,7 @@ impl Interp<'_, '_> {
                 detail,
                 &row_info,
                 Code::BoundExhausted,
-                format!("`until` never held within the repeat bound of {times}"),
+                format!("`until` never held within the repeat bound of {times}{last}"),
             )?;
         }
         let frame = self.scopes.pop().unwrap_or_default();
@@ -6537,8 +7140,12 @@ impl Interp<'_, '_> {
                     .operands(actual, expected)
                     .map_err(|why| (Code::UnsetVariable, why))
                     .and_then(|(left, right)| {
-                        let held = compare_vals(&left, *op, &right, tol.as_deref())
-                            .map_err(|error| self.told(expected, error))?;
+                        let held = self.compared(
+                            (actual, &left),
+                            *op,
+                            (expected, &right),
+                            tol.as_deref(),
+                        )?;
                         if !held {
                             // `count-eq` judges the length, so that is
                             // what it saw.
@@ -6631,12 +7238,15 @@ impl Interp<'_, '_> {
                 for row in rows {
                     let started = Instant::now();
                     let mut row_info = info.clone();
-                    row_info.label = Some(row.name.clone());
+                    row_info.label = Some(match &info.label {
+                        Some(label) => format!("{label}: {}", row.name),
+                        None => row.name.clone(),
+                    });
                     // The row holds when every item's field satisfies
                     // it; the first violating value is what shows.
                     let judged = (|| -> Result<Option<String>, (Code, String)> {
                         let expected = self.scalar_operand(&row.expected)?;
-                        let mut violating = None;
+                        let mut violating = records.is_empty().then(|| NO_ITEMS.to_owned());
                         for captured in &records {
                             let value = captured.field(&row.name).ok_or_else(|| {
                                 (
@@ -6673,7 +7283,9 @@ impl Interp<'_, '_> {
                             };
                             let mut detail = detail;
                             detail.observed = violating.map(|value| self.shown(&[actual], value));
-                            if let Ok(expected) = self.scalar(&row.expected) {
+                            if !records.is_empty()
+                                && let Ok(expected) = self.scalar(&row.expected)
+                            {
                                 detail.expected = Some(Expected::new(
                                     op_spelling(row.op),
                                     self.shown(&[&row.expected], expected.render()),
@@ -6714,6 +7326,10 @@ impl Interp<'_, '_> {
                         hollow(&rows, "expect-ordered")
                             .and(items.map_err(|why| (Code::OperandInvalid, why)))
                             .map(|items| {
+                                if items.is_empty() {
+                                    detail.observed = Some(NO_ITEMS.to_owned());
+                                    return false;
+                                }
                                 let broken = disorder(&items, *asc, *strict);
                                 if let Some(at) = broken {
                                     detail.observed = Some(format!(
@@ -6959,6 +7575,26 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// Whether a reference into a secret reads none of its bytes: how
+    /// many a list holds, or the status a server answered. Scrubbed, a
+    /// "2" or a "200" would take every such text of the output with it.
+    fn tells(&self, written: &str, name: &str) -> bool {
+        (matches!(self.lookup(name), Some(Val::List(_))) && written == format!("${{{name}.count}}"))
+            // By the value itself: a name bound anew, in a fragment or a
+            // loop, is no longer the answer it once was.
+            || (written == format!("${{{name}.status}}")
+                && self.answers.get(name).is_some_and(|answer| {
+                    self.lookup(name).is_some_and(|value| value.render() == *answer)
+                }))
+    }
+
+    /// Remember what `name` was bound to as an HTTP answer.
+    fn note_answer(&mut self, name: &str) {
+        if let Some(answer) = self.lookup(name).map(Val::render) {
+            self.answers.insert(name.to_owned(), answer);
+        }
+    }
+
     /// Whether `operand` references a name bound secret.
     fn names_secret(&self, operand: &KdlValue) -> bool {
         let KdlValue::String(text) = operand else {
@@ -6966,7 +7602,8 @@ impl Interp<'_, '_> {
         };
         let mut at = 0;
         while let Some(reference) = next_reference(text, at) {
-            if self.secret_names.contains(reference.name)
+            if (self.secret_names.contains(reference.name)
+                && !self.tells(&text[reference.open..reference.close], reference.name))
                 || self.pieces.contains(reference.name)
                 || self.exports_piece(reference.name, reference.path)
             {
@@ -6977,13 +7614,60 @@ impl Interp<'_, '_> {
         false
     }
 
+    /// [`compare_vals`], its error naming the value that is no number.
+    fn compared(
+        &self,
+        (actual, left): (&KdlValue, &Val),
+        op: Op,
+        (expected, right): (&KdlValue, &Val),
+        tol: Option<&str>,
+    ) -> Result<bool, (Code, String)> {
+        compare_vals(left, op, right, tol).map_err(|(code, why)| {
+            let none = |which: &str, operand: &KdlValue, value: &Val| {
+                let value = brief(&self.shown(&[operand], value.render()));
+                format!("the {which}, {value}, is none")
+            };
+            let why = if let Some(head) = why.strip_suffix(NO_FIRST) {
+                format!("{head}{}", none("first", actual, left))
+            } else if let Some(head) = why.strip_suffix(NO_SECOND) {
+                format!("{head}{}", none("second", expected, right))
+            } else {
+                why
+            };
+            self.told(expected, (code, why))
+        })
+    }
+
     /// One `if` or `until` comparison, over the same operand and
     /// operator semantics a check uses.
     fn judge(&self, cond: &Cond) -> Result<bool, (Code, String)> {
         match (self.operand(&cond.actual), self.operand(&cond.expected)) {
-            (Ok(left), Ok(right)) => compare_vals(&left, cond.op, &right, cond.tol.as_deref())
-                .map_err(|error| self.told(&cond.expected, error)),
+            (Ok(left), Ok(right)) => self.compared(
+                (&cond.actual, &left),
+                cond.op,
+                (&cond.expected, &right),
+                cond.tol.as_deref(),
+            ),
             (Err(why), _) | (_, Err(why)) => Err((Code::UnsetVariable, why)),
+        }
+    }
+
+    /// What an `until` that did not hold compared, for the error of a
+    /// loop that ran out: a long value is told by its length.
+    fn last_judged(&self, cond: &Cond) -> String {
+        let told = |operand: &KdlValue| {
+            let value = self.operand(operand).ok()?;
+            let text = match (&value, cond.op) {
+                (Val::List(rows), Op::CountEq) => format!("a list of {}", rows.len()),
+                _ => value.render(),
+            };
+            Some(brief(&self.shown(&[operand], text)))
+        };
+        match (told(&cond.actual), told(&cond.expected)) {
+            (Some(left), Some(right)) => {
+                format!("; it last compared {left} {} {right}", op_spelling(cond.op))
+            }
+            _ => String::new(),
         }
     }
 
@@ -7074,10 +7758,54 @@ impl Interp<'_, '_> {
                     // and fails on its own checks.
                     Ok(self.optional_miss(detail, code, message, started))
                 } else {
-                    self.error_flow(detail, info, code, message)
+                    let lost = match &error {
+                        PageError::LocatorZero(_) | PageError::LocatorOrdinalRange(_, _, 0) => true,
+                        PageError::TimedOut(what, _) => {
+                            what.starts_with("the download") || what.contains("nothing matched it")
+                        }
+                        _ => false,
+                    };
+                    let moved = lost.then(|| self.moved_on()).flatten().unwrap_or_default();
+                    self.error_flow(detail, info, code, format!("{message}{moved}"))
                 }
             }
         }
+    }
+
+    /// Where the page is, when it is no longer where the last navigation
+    /// step left it: a click may have opened a sign-in or an error page,
+    /// and a locator that matches nothing there is not itself at fault.
+    fn moved_on(&mut self) -> Option<String> {
+        let url = self.driver.page_url().ok()?;
+        let moved = match &self.landed {
+            Some(landed) => other_document(landed, &url),
+            None if url == "about:blank" && !self.blank_meant => {
+                return Some(format!("; {UNOPENED}"));
+            }
+            None => !url.starts_with("about:"),
+        };
+        let since = self.landed.as_ref().map_or("", |_| " by now");
+        let shown = self.shown(&[], url);
+        moved.then(|| {
+            format!(
+                "; the page is at {}{since}",
+                webprobe_report::operand_head(&shown)
+            )
+        })
+    }
+
+    /// Whether the page is the blank one every page begins as, with
+    /// nothing written into it: that an element is not there says nothing
+    /// of the page the document means.
+    fn unopened(&mut self) -> bool {
+        self.landed.is_none()
+            && !self.blank_meant
+            && self.driver.page_url().is_ok_and(|url| url == "about:blank")
+            && matches!(self.driver.count("css=body *"), Ok(0))
+            && !self
+                .driver
+                .read_element("css=body", ElementKind::Text)
+                .is_ok_and(|text| !text.is_empty())
     }
 
     /// A secret under the floor, refused before it binds. An
@@ -7139,10 +7867,19 @@ impl Interp<'_, '_> {
         message: String,
         retry: Option<bool>,
     ) -> Result<Flow, Failure> {
-        let _ = info;
+        // A check that could not judge is a check all the same.
+        let check = match info.name.as_str() {
+            "expect" | "expect-all-matches" => Some(Check::Expect),
+            "expect-fields" => Some(Check::ExpectFieldsRow),
+            "expect-focused" => Some(Check::ExpectFocused),
+            "expect-ordered" => Some(Check::ExpectOrdered),
+            "expect-same-set" => Some(Check::ExpectSameSet),
+            "until" => Some(Check::RepeatUntil),
+            _ => None,
+        };
         let mut detail = detail;
         detail.observed = Some(message);
-        let mut record = Record::new(Status::Error, None)
+        let mut record = Record::new(Status::Error, check)
             .with_detail(detail)
             .with_code(code);
         if let Some(retry) = retry {
@@ -7386,7 +8123,10 @@ impl Interp<'_, '_> {
                 // never rendered as if it were absent.
                 Some(other) => return Err(format!("`|{other}` is no filter")),
             };
-            if self.secret_names.contains(reference.name) && whole.is_none() {
+            // How many a list holds is no secret's bytes, and a scrubbed
+            // "2" would take every 2 of the output with it.
+            let told = self.tells(&text[reference.open..reference.close], reference.name);
+            if self.secret_names.contains(reference.name) && whole.is_none() && !told {
                 self.taint(reference.name, &out, &rendered, &text[reference.close..]);
             }
             out.push_str(&rendered);
@@ -7477,6 +8217,8 @@ impl Interp<'_, '_> {
             } else {
                 None
             };
+            // The part of the path that did resolve.
+            let name = format!("{name}{}", &path[..path.len() - rest.len()]);
             if let Some((field, next)) = named {
                 value = match value {
                     Val::Namespace(fields) => {
@@ -7501,6 +8243,23 @@ impl Interp<'_, '_> {
                     Val::List(rows) if field == "count" => {
                         Val::Scalar(Scalar::Str(rows.len().to_string()))
                     }
+                    Val::List(rows) => {
+                        let first = match rows.first() {
+                            Some(Row::Record(fields)) => {
+                                let has: Vec<&str> =
+                                    fields.iter().map(|(field, _)| field.as_str()).collect();
+                                format!(", each with {}", has.join(", "))
+                            }
+                            _ => String::new(),
+                        };
+                        return Err(format!(
+                            "`${{{name}}}` is a list of {}{first}, so `.{field}` names nothing: \
+                             take one by its place, as `${{{name}[0]…}}`, or each in turn with \
+                             `each`",
+                            rows.len()
+                        )
+                        .into());
+                    }
                     _ => {
                         return Err(format!(
                             "`${{{name}}}` is a scalar, so `.{field}` names nothing"
@@ -7518,9 +8277,17 @@ impl Interp<'_, '_> {
                     .parse()
                     .map_err(|_| Miss::from(format!("`${{{name}}}` indexes with a non-number")))?;
                 value = match value {
-                    Val::List(rows) => rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
-                        Miss::absent(format!("`${{{name}}}` holds fewer than {} rows", at + 1))
-                    })?,
+                    Val::List(rows) => {
+                        let holds = rows.len();
+                        rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
+                            let rows = match holds {
+                                0 => "is empty".to_owned(),
+                                1 => "holds one row, `[0]`".to_owned(),
+                                n => format!("holds {n} rows, counted from `[0]`"),
+                            };
+                            Miss::absent(format!("`${{{name}}}` {rows}, so `[{at}]` names none"))
+                        })?
+                    }
                     _ => {
                         return Err(format!(
                             "`${{{name}}}` is not a list, so `[{at}]` names nothing"
@@ -7538,10 +8305,11 @@ impl Interp<'_, '_> {
 
     /// One navigation URL: resolved against the header's `base`, whose
     /// own references resolve first.
-    fn resolve_url(&self, template: &str) -> Result<String, String> {
-        let resolved = self.interp(template)?;
+    fn resolve_url(&self, template: &str) -> Result<String, (Code, String)> {
+        let unset = |why| (Code::UnsetVariable, why);
+        let resolved = self.interp(template).map_err(unset)?;
         let base = match &self.base {
-            Some(base) => Some(self.interp(base)?),
+            Some(base) => Some(self.interp(base).map_err(unset)?),
             None => None,
         };
         resolve_url(base.as_deref(), &resolved)
@@ -8498,13 +9266,51 @@ fn one_or_all(rows: Vec<Row>, all: bool) -> Val {
     }
 }
 
+/// The most a guard says of one kind at one step boundary: a page that
+/// logs in a loop would fill the output with a line each.
+const GUARD_LINES: usize = 50;
+
+/// How often each guard fired at one step boundary.
+#[derive(Default)]
+pub(crate) struct Flood(Vec<(&'static str, Status, usize)>);
+
+impl Flood {
+    /// Count one more, and say whether it is past what is told.
+    pub(crate) fn past(&mut self, kind: &'static str, status: Status) -> bool {
+        let at = self.0.iter().position(|held| held.0 == kind);
+        let at = at.unwrap_or_else(|| {
+            self.0.push((kind, status, 0));
+            self.0.len() - 1
+        });
+        self.0[at].2 += 1;
+        self.0[at].2 > GUARD_LINES
+    }
+
+    /// The kinds told in part, each with the words for the rest.
+    pub(crate) fn rest(&self) -> impl Iterator<Item = (&'static str, Status, String)> {
+        self.0
+            .iter()
+            .filter(|held| held.2 > GUARD_LINES)
+            .map(|(kind, status, count)| {
+                let more = count - GUARD_LINES;
+                (
+                    *kind,
+                    *status,
+                    format!("{kind}: and {more} more at this step"),
+                )
+            })
+    }
+}
+
 /// A step error's named code, or `None` for an infrastructure failure.
 /// The unsupported locator and wait forms are refusals: no executor
 /// exists for them, and an `optional` may not absorb that.
 fn step_error(error: &PageError) -> Option<(Code, String)> {
     let message = error.to_string();
     let code = match error {
-        PageError::LocatorZero(_) | PageError::FrameElsewhere(_) => Code::LocatorZero,
+        PageError::LocatorZero(_) | PageError::NotAFrame(_) | PageError::FrameElsewhere(_) => {
+            Code::LocatorZero
+        }
         PageError::LocatorAmbiguous(_, _) => Code::LocatorAmbiguous,
         PageError::LocatorOrdinalRange(_, _, _) => Code::LocatorOrdinalRange,
         PageError::LocatorAxScope(_, _) => Code::LocatorAxScope,
@@ -8517,6 +9323,24 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         | PageError::NotLaidOut(_)
         | PageError::OutsideWindow(_, _, _) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
+        PageError::PageThrew(why) | PageError::Backend(webprobe_driver::Error::Protocol(why))
+            if let Some(frame) = webprobe_driver::frame_gone(why) =>
+        {
+            return Some((
+                Code::LocatorZero,
+                format!(
+                    "the frame {frame:?} the block entered is gone, or shows a page of another \
+                     origin by now"
+                ),
+            ));
+        }
+        PageError::PageGone(_) => Code::PageGone,
+        // What the page makes of itself is too large for a picture.
+        PageError::Backend(webprobe_driver::Error::Protocol(why))
+            if why.starts_with("Page.captureScreenshot") =>
+        {
+            Code::ScreenshotFailed
+        }
         PageError::EvalFailed(_) | PageError::PageThrew(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {
             return Some((
@@ -8530,7 +9354,11 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::NoEffect(_) => Code::ActionNoEffect,
-        PageError::TimedOut(_, _) | PageError::Silent(_) | PageError::Busy(_) => Code::StepTimeout,
+        PageError::Unusable(_) => Code::OperandInvalid,
+        PageError::TimedOut(_, _)
+        | PageError::Silent(_)
+        | PageError::Busy(_)
+        | PageError::FontFailed(_) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,
         PageError::Backend(webprobe_driver::Error::Selector(_)) => Code::OperandInvalid,
@@ -8553,7 +9381,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::CookieWriteFailed(_) => Code::CookieWriteFailed,
         PageError::ProcessOptionsFrozen(_) => Code::ProcessOptionsFrozen,
         PageError::ContextOptionsDiffer(_) => Code::ContextOptionsDiffer,
-        PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
+        PageError::ResponseUnmatched(..) => Code::ResponseUnmatched,
         PageError::DownloadFailed(_) => Code::DownloadFailed,
         PageError::SourceUnavailable(_) => Code::SourceUnavailable,
         PageError::LocatorUnparseable(locator) => {
@@ -8589,7 +9417,9 @@ fn backend_failure(error: PageError) -> Failure {
                 {
                     Some("the tab the run worked in is gone: something else closed it")
                 }
-                webprobe_driver::Error::CallDeadline(_) => Some("the browser itself hangs"),
+                webprobe_driver::Error::CallDeadline(_) => Some(
+                    "the browser itself hangs, or a script of the page that never ends holds it",
+                ),
                 webprobe_driver::Error::Protocol(why)
                     if [
                         "ode with given id",
@@ -8665,21 +9495,75 @@ fn reference_path(text: &str) -> &str {
 
 /// Resolve one navigation URL against the header's `base`. The
 /// references inside both have already resolved.
-fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
-    let absolute = template.starts_with("http://")
-        || template.starts_with("https://")
-        || template.starts_with("about:")
-        || template.starts_with("data:");
-    if absolute {
+fn resolve_url(base: Option<&str>, template: &str) -> Result<String, (Code, String)> {
+    let begins = |scheme: &str| {
+        let head = template.get(..scheme.len());
+        head.is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+    };
+    if ["http://", "https://", "about:", "data:"]
+        .into_iter()
+        .any(begins)
+    {
         return Ok(template.to_owned());
     }
-    let base =
-        base.ok_or_else(|| format!("{template:?} is relative and the header declares no `base`"))?;
+    // A whole address of another kind is no path beneath the base.
+    let scheme = template.split_once("://").map(|(scheme, _)| scheme);
+    let named = scheme.is_some_and(|scheme| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    if named
+        || ["javascript:", "view-source:", "blob:", "file:"]
+            .into_iter()
+            .any(begins)
+    {
+        let why = "no address a probe opens: write one of `http`, `https`, `data:` or `about:`";
+        return Err((Code::OperandInvalid, format!("{template:?} is {why}")));
+    }
+    let base = base.ok_or_else(|| {
+        let why = "is relative and no `base` is declared: write the whole address";
+        (Code::UnsetVariable, format!("{template:?} {why}"))
+    })?;
+    // `//host/path` names its own host, and takes the base's scheme alone.
+    if template.starts_with("//")
+        && let Some((scheme, _)) = base.split_once("//")
+    {
+        return Ok(format!("{scheme}{template}"));
+    }
     Ok(format!(
         "{}/{}",
         base.trim_end_matches('/'),
         template.trim_start_matches('/')
     ))
+}
+
+/// Whether a page at `landed` stands on another document than the
+/// `asked` address: by host and path, as an engine spells an address its
+/// own way. One no parser here reads says nothing.
+fn other_document(asked: &str, landed: &str) -> bool {
+    let place = |address: &str| {
+        let uri: ureq::http::Uri = address.split('#').next()?.parse().ok()?;
+        let host = uri.host()?.to_ascii_lowercase();
+        let port = uri.port_u16().unwrap_or(match uri.scheme_str()? {
+            "https" => 443,
+            _ => 80,
+        });
+        Some((host, port, uri.path().to_owned()))
+    };
+    match (place(asked), place(landed)) {
+        // A path with a dot segment or a sign to escape is spelled anew.
+        (Some(asked), Some(landed)) => {
+            asked != landed
+                && asked.2.is_ascii()
+                && !asked
+                    .2
+                    .contains(['%', '\\', '"', '<', '>', '{', '}', '|', '^', '`'])
+                && !asked.2.contains("/.")
+        }
+        _ => false,
+    }
 }
 
 /// Elapsed milliseconds, rounded up to at least one: a step that ran
@@ -8813,6 +9697,84 @@ fn compare_vals(
     }
 }
 
+/// What [`compare`] says of the operand that is no number, which it
+/// cannot name: only the walk knows whether a value is a secret's.
+const NO_FIRST: &str = "the first value is none";
+const NO_SECOND: &str = "the second value is none";
+
+/// The part of an area that lies right of a page's left edge, and how much
+/// lies left of it: there chromium shows the window's corner in its place.
+fn within_page(shot: Shot) -> (Shot, f64) {
+    match shot {
+        Shot::Rect(x, y, width, height) if x < 0.0 && x + width > 0.0 => {
+            (Shot::Rect(0.0, y, x + width, height), -x)
+        }
+        shot => (shot, 0.0),
+    }
+}
+
+/// The ways of elements that each look found elsewhere: around every place
+/// each stood at, and as far again as it moved, since the picture may be
+/// older or newer than a look. A look holds each locator's elements: where
+/// one's number changed, which is which is not known, and they have one way
+/// together.
+fn ways(seen: &[Vec<Vec<PageBox>>]) -> Vec<PageBox> {
+    let locators = seen.iter().map(Vec::len).max().unwrap_or(0);
+    (0..locators)
+        .flat_map(|at| {
+            let looks: Vec<Vec<PageBox>> = seen
+                .iter()
+                .map(|look| look.get(at).cloned().unwrap_or_default())
+                .collect();
+            if looks.iter().all(|look| look.len() == looks[0].len()) {
+                return way(&looks);
+            }
+            let around: Vec<Vec<PageBox>> = looks
+                .iter()
+                .filter(|look| !look.is_empty())
+                .map(|look| vec![around(look)])
+                .collect();
+            way(&around)
+        })
+        .collect()
+}
+
+/// The way of each element, the looks holding as many each.
+fn way(looks: &[Vec<PageBox>]) -> Vec<PageBox> {
+    (0..looks.first().map_or(0, Vec::len))
+        .map(|at| {
+            let places: Vec<PageBox> = looks.iter().map(|look| look[at]).collect();
+            let (x, y, width, height) = around(&places);
+            let far = |of: fn(&PageBox) -> f64| {
+                let steps = places
+                    .windows(2)
+                    .map(|two| (of(&two[1]) - of(&two[0])).abs());
+                steps.fold(0.0, f64::max)
+            };
+            let (dx, dy) = (far(|b| b.0), far(|b| b.1));
+            (x - dx, y - dy, width + 2.0 * dx, height + 2.0 * dy)
+        })
+        .collect()
+}
+
+/// The smallest box around several.
+fn around(boxes: &[(f64, f64, f64, f64)]) -> (f64, f64, f64, f64) {
+    let least =
+        |of: fn(&(f64, f64, f64, f64)) -> f64| boxes.iter().map(of).fold(f64::MAX, f64::min);
+    let most = |of: fn(&(f64, f64, f64, f64)) -> f64| boxes.iter().map(of).fold(f64::MIN, f64::max);
+    let (x, y) = (least(|b| b.0), least(|b| b.1));
+    (x, y, most(|b| b.0 + b.2) - x, most(|b| b.1 + b.3) - y)
+}
+
+/// A value as a message quotes it. A long one is told by its length: a
+/// cut could leave a part of a secret, which no longer reads as one.
+fn brief(text: &str) -> String {
+    match text.chars().count() {
+        0..=120 => format!("{text:?}"),
+        long => format!("a text of {long} characters"),
+    }
+}
+
 /// One comparison, numeric when both operands parse as numbers.
 fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Result<bool, String> {
     // Two whole numbers are compared digit by digit: past 2^53 a float
@@ -8843,8 +9805,8 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
                 "`{spelling}` compares two numbers, and {}",
                 match (left, right) {
                     (None, None) => "neither value is one",
-                    (None, _) => "the first value is none",
-                    _ => "the second value is none",
+                    (None, _) => NO_FIRST,
+                    _ => NO_SECOND,
                 }
             )),
         }
@@ -8895,6 +9857,11 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
             return Err("`contains-any` judges a list-typed actual operand".to_owned());
         }
     })
+}
+
+/// A body read as JSON, past the byte order mark some servers put first.
+fn json_body(body: &str) -> Option<serde_json::Value> {
+    serde_json::from_str(body.strip_prefix('\u{feff}').unwrap_or(body)).ok()
 }
 
 /// The number `text` spells; `inf` and `nan` are words. One past what a
@@ -9041,19 +10008,17 @@ fn unmatched<'a>(of: &'a [String], other: &[String]) -> Vec<&'a String> {
 }
 
 /// Where the items first break their order, numeric when every item is a
-/// number: the index of the pair's first.
+/// number, else by their text: the index of the pair's first.
 fn disorder(items: &[String], asc: bool, strict: bool) -> Option<usize> {
     enum Key<'a> {
         Num(f64, &'a str),
         Text(&'a str),
     }
-    let keys: Vec<Key> = items
+    let numbers: Option<Vec<Key>> = items
         .iter()
-        .map(|item| match number_of(item) {
-            Some(number) => Key::Num(number, item),
-            None => Key::Text(item),
-        })
+        .map(|item| Some(Key::Num(number_of(item)?, item)))
         .collect();
+    let keys = numbers.unwrap_or_else(|| items.iter().map(|item| Key::Text(item)).collect());
     keys.windows(2)
         .position(|pair| !match (&pair[0], &pair[1]) {
             (Key::Num(left, left_text), Key::Num(right, right_text)) => {
@@ -9149,6 +10114,31 @@ pub(crate) fn host_refusals(driver: &mut dyn BrowserDriver) -> Vec<(&'static str
         said.push((name, Status::Warn, observed));
     }
     said
+}
+
+/// Why a wait for a match can never hold: its pattern does not compile.
+fn broken_pattern(op: Op, pattern: &str) -> Option<String> {
+    let error = matches!(op, Op::Matches | Op::NotMatches)
+        .then(|| regex::Regex::new(pattern).err())
+        .flatten()?;
+    Some(pattern_failure(pattern, &error))
+}
+
+/// Whom a request asks, for the external guard: the origin of its address,
+/// or the address where it has none. What the page holds itself (`data:`) is
+/// asked of no one, a `blob:` of the origin that made it, and a socket
+/// belongs to the origin of the pages its host serves.
+fn asked_of(url: &str) -> Option<String> {
+    if url.starts_with("data:") {
+        return None;
+    }
+    let of = url.strip_prefix("blob:").unwrap_or(url);
+    let of = match of.split_once("://") {
+        Some(("ws", rest)) => format!("http://{rest}"),
+        Some(("wss", rest)) => format!("https://{rest}"),
+        _ => of.to_owned(),
+    };
+    Some(origin_of(&of).unwrap_or_else(|| url.to_owned()))
 }
 
 /// One URL's origin (`scheme://authority`). `None` names no origin the
@@ -9257,7 +10247,7 @@ fn hex_head(bytes: &[u8]) -> String {
 /// count than that is not whole. The count read before the end comes
 /// back for the run's meters.
 fn stream_body(
-    body: ureq::Body,
+    mut reader: BodyReader,
     declared: Option<u64>,
     path: &std::path::Path,
     max_bytes: u64,
@@ -9271,7 +10261,6 @@ fn stream_body(
         Ok(file) => file,
         Err(error) => return (Streamed::Unwritable(error), 0),
     };
-    let mut reader = body.into_with_config().reader();
     let mut hasher = sha2::Sha256::new();
     let mut chunk = [0u8; FETCH_CHUNK_BYTES];
     let (mut total, mut received) = (0u64, 0u64);
@@ -9404,6 +10393,16 @@ fn resolve_location(base: &str, location: &str) -> Result<String, String> {
         .authority()
         .map(|authority| authority.as_str().to_owned());
     let reference = location.split('#').next().unwrap_or_default().trim();
+    // A space or a letter of another alphabet is sent percent-encoded, as
+    // a browser sends it.
+    let reference: String = reference
+        .bytes()
+        .map(|byte| match byte {
+            0x21..=0x7e => char::from(byte).to_string(),
+            byte => format!("%{byte:02X}"),
+        })
+        .collect();
+    let reference = reference.as_str();
     let merged = if let Some(rest) = reference.strip_prefix("//") {
         format!("{}://{rest}", scheme.as_deref().unwrap_or_default())
     } else if reference.starts_with('/') {
@@ -9413,11 +10412,7 @@ fn resolve_location(base: &str, location: &str) -> Result<String, String> {
             authority.as_deref().unwrap_or_default()
         )
     } else if reference.is_empty() || reference.starts_with('?') {
-        let path = base.path();
-        let kept = match path.rfind('/') {
-            Some(at) => &path[..=at],
-            None => "/",
-        };
+        let kept = base.path();
         format!(
             "{}://{}{kept}{reference}",
             scheme.as_deref().unwrap_or_default(),

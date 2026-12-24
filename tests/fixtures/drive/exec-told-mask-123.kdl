@@ -1,0 +1,10 @@
+probe "told-mask-123" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        fill "label=Digits" "123"
+        value "label=Digits" as=v
+        expect "${v}" eq "123"
+    }
+}

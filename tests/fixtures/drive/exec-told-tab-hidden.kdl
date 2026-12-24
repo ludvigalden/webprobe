@@ -1,0 +1,10 @@
+probe "told-tab-hidden" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        focus "css=#a"
+        press "Tab"
+        expect-focused "css=#z"
+    }
+}

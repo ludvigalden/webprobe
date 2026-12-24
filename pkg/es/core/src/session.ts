@@ -13,7 +13,7 @@ import {
 	WebprobeTimeoutError,
 } from "./errors";
 import type { StepRecord } from "./events";
-import { stepOf } from "./events";
+import { isRedacted, stepOf } from "./events";
 import { isSecret, type Secret } from "./kdl";
 import type { Outcome } from "./outcome";
 import { outcomeOf } from "./outcome";
@@ -221,7 +221,9 @@ export async function openSession(options: SessionOptions): Promise<Session> {
 	// Belt-and-braces: the pipe, not this handler, is the release
 	// contract (the child is not detached, so the OS closes stdin when
 	// this process dies by any cause).
-	process.on("exit", closeStdinOf(child));
+	const release = closeStdinOf(child);
+	process.on("exit", release);
+	child.on("close", () => process.off("exit", release));
 	const wire = new WireClient(child);
 	const hello = await wire.next("hello", options.timeoutMs);
 	const versions = hello["versions"];
@@ -365,7 +367,8 @@ class WireClient {
 		id: string | null,
 		fields: Record<string, unknown>,
 	) => void)[] = [];
-	private ended: Error | null = null;
+	/** Why the session is over, once it is. */
+	ended: Error | null = null;
 
 	constructor(private readonly child: ChildProcess) {
 		const stdout = child.stdout;
@@ -376,7 +379,15 @@ class WireClient {
 			);
 		}
 		const lines = createInterface({ input: stdout });
-		lines.on("line", (line) => this.onLine(line));
+		lines.on("line", (line) => {
+			try {
+				this.onLine(line);
+			} catch (cause) {
+				this.fail(cause instanceof Error ? cause : new Error(String(cause)));
+			}
+		});
+		// A write that meets a process gone: its exit says why.
+		child.stdin?.on("error", () => undefined);
 		child.on("close", (code) => {
 			this.fail(
 				new ProtocolError(`the session process exited (${String(code)})`),
@@ -407,7 +418,7 @@ class WireClient {
 			);
 			return;
 		}
-		const seq = event["seq"];
+		const seq = isRedacted(event["seq"]) ? this.seq + 1 : event["seq"];
 		if (typeof seq !== "number" || seq !== this.seq + 1) {
 			this.fail(
 				new ProtocolError(
@@ -445,6 +456,7 @@ class WireClient {
 
 	/** Await the next event of one type, with a timeout. */
 	next(type: string, timeoutMs: number): Promise<Record<string, unknown>> {
+		if (this.ended) return Promise.reject(this.ended);
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				const entry = this.waiters.find((candidate) => candidate.type === type);
@@ -466,7 +478,9 @@ class WireClient {
 	}
 
 	send(message: Record<string, unknown>): void {
-		stdinOf(this.child).write(`${JSON.stringify(message)}\n`);
+		const stdin = stdinOf(this.child);
+		if (this.ended || !stdin.writable) return;
+		stdin.write(`${JSON.stringify(message)}\n`);
 	}
 
 	/** End the session: close stdin (the release path) and kill on grace. */
@@ -483,14 +497,18 @@ class WireClient {
 				resolve();
 			});
 			// A dead child never fires close again if it already ended.
-			if (this.child.killed || this.child.exitCode !== null) {
+			if (
+				this.child.killed ||
+				this.child.exitCode !== null ||
+				this.child.signalCode !== null
+			) {
 				clearTimeout(kill);
 				resolve();
 			}
 		});
 	}
 
-	private fail(error: Error): void {
+	fail(error: Error): void {
 		if (this.ended) return;
 		this.ended = error;
 		for (const waiter of this.waiters.splice(0)) {
@@ -519,6 +537,8 @@ class LiveSession implements Session {
 			reject: (error: Error) => void;
 			steps: StepRecord[];
 			timer: NodeJS.Timeout;
+			/** Aborts what its provider calls wait on once it is over. */
+			over: AbortController;
 		}
 	>();
 	/** Cancels sent, whose own `result` lines answer no command. */
@@ -547,6 +567,7 @@ class LiveSession implements Session {
 			const error = fields["error"];
 			for (const entry of this.pending.values()) {
 				clearTimeout(entry.timer);
+				entry.over.abort();
 				entry.reject(
 					error instanceof Error
 						? error
@@ -565,7 +586,7 @@ class LiveSession implements Session {
 			return;
 		}
 		if (type === "provider_call") {
-			void this.answer(fields);
+			void this.answer(id, fields);
 			return;
 		}
 		if (type === "result" && id !== null) {
@@ -575,9 +596,10 @@ class LiveSession implements Session {
 				void this.wire.teardown();
 				return;
 			}
+			const result = commandResult(id, fields, entry.steps);
 			clearTimeout(entry.timer);
 			this.pending.delete(id);
-			const result = commandResult(id, fields, entry.steps);
+			entry.over.abort();
 			entry.resolve(result);
 			if (result.outcome.kind === "infra") {
 				this.fatal = result.outcome;
@@ -589,7 +611,10 @@ class LiveSession implements Session {
 		}
 	}
 
-	private async answer(fields: Record<string, unknown>): Promise<void> {
+	private async answer(
+		id: string | null,
+		fields: Record<string, unknown>,
+	): Promise<void> {
 		const call = fields["call"];
 		const provider = fields["provider"];
 		const op = fields["op"];
@@ -636,11 +661,15 @@ class LiveSession implements Session {
 				input[name] = value;
 			}
 		}
-		const signal = AbortSignal.timeout(
+		const over = this.pending.get(id ?? "")?.over.signal;
+		const late = AbortSignal.timeout(
 			typeof deadline === "number" ? deadline : 30_000,
 		);
+		const signal = over ? AbortSignal.any([late, over]) : late;
 		try {
 			const value = await handler(op, input, { signal });
+			// The command is over: nothing waits for the answer.
+			if (over?.aborted) return;
 			this.wire.send({
 				v: 1,
 				type: "provide",
@@ -650,6 +679,7 @@ class LiveSession implements Session {
 				secret: isSecret(value),
 			});
 		} catch (cause) {
+			if (over?.aborted) return;
 			this.wire.send({
 				v: 1,
 				type: "provide",
@@ -670,6 +700,7 @@ class LiveSession implements Session {
 				this.fatal.kind === "infra" ? this.fatal.name : this.fatal.kind;
 			throw new WebprobeError(`the session is gone (infra: ${name})`);
 		}
+		if (this.wire.ended) throw this.wire.ended;
 		this.ordinal += 1;
 		const id = `c${this.ordinal}`;
 		const budget =
@@ -696,8 +727,14 @@ class LiveSession implements Session {
 				}
 				clearTimeout(entry.timer);
 				this.pending.delete(id);
-				void this.wire.teardown();
+				entry.over.abort();
 				entry.reject(unanswered());
+				this.wire.fail(
+					new WebprobeError(
+						"the session is over: a command answered no cancel",
+					),
+				);
+				void this.wire.teardown();
 			};
 			setTimeout(check, KILL_GRACE_MS).unref();
 		};
@@ -710,7 +747,13 @@ class LiveSession implements Session {
 					() => cancel(() => new WebprobeTimeoutError(budget)),
 					budget,
 				);
-				this.pending.set(id, { resolve, reject, steps: [], timer });
+				this.pending.set(id, {
+					resolve,
+					reject,
+					steps: [],
+					timer,
+					over: new AbortController(),
+				});
 				this.wire.send({ v: 1, id, ...message });
 				signal?.addEventListener("abort", onAbort, { once: true });
 			});
@@ -787,9 +830,10 @@ class LiveSession implements Session {
 	async close(): Promise<SessionSummary> {
 		this.wire.send({ v: 1, id: `c${this.ordinal + 1}`, type: "close" });
 		const summary = this.summary;
-		if (summary) {
+		if (summary || this.wire.ended) {
 			await this.wire.teardown();
-			return summary;
+			if (summary) return summary;
+			throw this.wire.ended;
 		}
 		const awaited = await this.wire.next("summary", CLOSE_TIMEOUT_MS);
 		const parsed = summaryOf(awaited);

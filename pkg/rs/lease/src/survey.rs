@@ -117,6 +117,8 @@ impl Ledger {
                     }
                 }
             }
+            // A root nothing has been granted in yet holds no directory.
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
             Err(why) => {
                 survey.errors.push(Error::Io {
                     path: dir.clone(),
@@ -229,6 +231,8 @@ impl Ledger {
                     }
                 }
             }
+            // A root nothing has been granted in yet holds no directory.
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
             Err(why) => {
                 survey.errors.push(Error::Io {
                     path: dir.clone(),

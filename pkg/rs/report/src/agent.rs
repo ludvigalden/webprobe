@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use crate::event::{Event, Refusal, VerdictRecord};
 use crate::outcome::Status;
 use crate::record::Expected;
-use crate::text::contained;
+use crate::text::{contained, judged};
 
 /// Write one event at agent width. Step records and refusals — the
 /// failure context — go to stdout; notes and progress go to stderr, so
@@ -217,6 +217,7 @@ fn refusal_value(refusal: &Refusal) -> crate::event::Value {
 
 /// The steps that act on the page.
 const ACTIONS: &[&str] = &[
+    "goto",
     "click",
     "fill",
     "press",
@@ -234,7 +235,7 @@ const ACTIONS: &[&str] = &[
 ];
 
 /// One step as one compact line: path, label, verdict, duration; a
-/// failing step appends its code, actual and expected operands and
+/// failing or warned step appends its code, actual and expected operands and
 /// artifact paths inline, so one read replaces a diagnosis round.
 fn step_line(step: &crate::outcome::Step) -> String {
     let detail = step.detail();
@@ -251,9 +252,10 @@ fn step_line(step: &crate::outcome::Step) -> String {
         step.status().spelling(),
         detail.duration_ms.unwrap_or(0),
     );
-    if !matches!(step.status(), Status::Fail | Status::Error) {
+    if matches!(step.status(), Status::Ok | Status::NotRun) {
         // An action marked for the reader did something else, or more,
-        // than its name says: a click another element got.
+        // than its name says: a click another element got, a navigation
+        // that ended elsewhere.
         if step.is_reporting()
             && detail.capture.is_none()
             && detail.show.is_none()
@@ -270,13 +272,7 @@ fn step_line(step: &crate::outcome::Step) -> String {
     if let Some(code) = step.code() {
         segments.push(code.spelling().to_owned());
     }
-    match (step.observed_shown(), &detail.expected) {
-        (Some(observed), Some(expected)) => {
-            segments.push(format!("{observed} {} {}", expected.op, expected.shown()));
-        }
-        (Some(observed), None) => segments.push(observed.into_owned()),
-        (None, _) => {}
-    }
+    segments.extend(judged(step));
     for artifact in &detail.artifacts {
         segments.push(format!("artifact={}", artifact.path.display()));
     }

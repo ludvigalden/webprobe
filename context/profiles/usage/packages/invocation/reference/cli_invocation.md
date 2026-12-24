@@ -370,15 +370,47 @@ What webprobe does there:
 - Each page opens as a tab behind the one in front, and works there
   without taking the keyboard or the front of the window from whoever uses
   the browser. A tab a page opens comes to the front, as chromium opens it,
-  and is closed at the next step.
+  and is closed at once, between two commands of a session too; one that
+  opens inside a `download` block stays until the block ends. What the
+  person types while it is in front goes to it, and their tab is in front
+  again right after: the one brought into view last, or beside which the
+  run's page opened. Of windows that stand side by side, Chrome does not say
+  into which the person clicked since, so it may be the other one, and what
+  they type next goes there. Three things are not given back: another
+  program the person was in, which Chrome came in front of; a full screen;
+  and a question of their own page (`confirm`, `prompt`), which Chrome
+  answers with Cancel as its tab is hidden. Run a document that opens tabs
+  in a browser nobody works in.
+- A page of the run is left without Chrome's question about unsaved
+  changes. Its own code still runs as it is left, but for `beforeunload`
+  when webprobe closes it; in a named `context` a save it starts then can
+  be lost with the context.
+- A page that asks for a permission nobody has decided (notifications,
+  place, camera, microphone, reading the clipboard, windows, MIDI, fonts)
+  hears that the question was closed: on a hidden tab nobody sees it, and
+  Chrome blocks a site after a few left unanswered. What the person
+  allowed or blocked before holds. `print()` runs the page's own handlers
+  and opens no dialog.
+- What a page plays is heard, and a picture-in-picture window takes the
+  keyboard for a moment.
+- The run's pages count among the closed tabs `Ctrl+Shift+T` brings back,
+  and push out the person's own. Those of a named `context` do not.
+- A file that a link opens in a new tab stays in the run only inside a
+  `download` block.
+- On Linux a key that selects text (`Control+a`) replaces the selection
+  the person would paste with the middle button.
 - A page outside a named `context` is signed in as the browser is, and
   leaves what visiting does: cookies and storage, history, what it typed as
-  suggestions for the field, a service worker. A `context` with a name is
+  suggestions for the field, a service worker, a line in the list of
+  downloads. A `context` with a name is
   separate, starts empty, has a window of its own and is deleted at the
   end: prefer one wherever the run needs no sign-in.
 - With several profiles open, the pages open in the one whose window was
   used last as the run began. Go over to another's while it runs, and the
   next page is not opened there: the run ends (exit 4).
+- A person who has zoomed the browser on a site has zoomed the run's page
+  there too, and a `target=` or `rect` shot then shows the wrong place: take
+  `scope=viewport`.
 - The browser's extensions work on a page outside a named `context` too:
   what they add to it is read with it, and their errors and requests count
   for the guards. So does the zoom the person set for a site: at 200 %, a
@@ -393,12 +425,14 @@ What webprobe does there:
   that tab from yours.
 - A `goto` takes `http`, `https`, `data:` and `about:blank` addresses
   alone, and none on the debugging port's number, whatever the host:
-  there an address by itself closes or lists tabs. Any other fails
-  `host-refused` (exit 3), whatever variable it came through. A site
+  there an address by itself closes or lists tabs. One of those that is
+  not taken fails `host-refused`, another kind of address (`file:`,
+  `chrome:`) `operand-invalid`, as in any run (exit 3), whatever variable
+  it came through. A site
   that redirects the page to that port, or a script or link that takes
-  it there, is stopped before the request is sent, and the run fails;
-  what the page itself loads from there (an image, a `fetch`, a frame) is
-  stopped with a warning. Where else they lead is not checked.
+  it there, is stopped before the request is sent, and the run fails, as
+  it does for a frame; what else the page loads from there (an image, a
+  `fetch`) is stopped with a warning. Where else they lead is not checked.
 - The lease is taken as for any run, so attached runs queue with the
   others, but the browser runs outside it: nothing measures, limits or
   ends it. The record says so as the `attached-browser` limitation and
@@ -421,7 +455,8 @@ and place (exit 6; in a session, the command ends `invalid`):
 
 The refusals keep a document from doing this by accident; they are no
 sandbox. A signed-in page shows what the person sees, and `text`, `html`,
-`eval` and a screenshot record it; so does an `eval` of `localStorage`,
+`eval` and a screenshot record it, as `value` does what a password field
+holds behind its dots; so does an `eval` of `localStorage`,
 where a site may keep a sign-in. A name that a variable or a script file
 brings is caught as the script runs, and the step fails `host-refused`; a script
 that spells `document.cookie` another way is not. Anything the document
@@ -444,7 +479,8 @@ A file is given all the time it takes: a page stays open until the server
 has answered a click on a `download` link, and the run until each file is
 whole. `timeout run-ms`, a session's own limits and an interrupt end the
 wait. A file still coming then is ended, and a `warn` record with
-`download-failed` names the file the run lacks; so does one the browser
+`download-failed` names the file the run lacks, except after an interrupt,
+which ends the run's record; so does one the browser
 holds until the person says whether to keep it. While it waits, the run
 says so on standard error every 30 seconds. A file can stay in the
 person's folder all the same where the run is killed, or ends in one of
@@ -504,7 +540,7 @@ runs/<runid>/
 ├── events.ndjson    the per-step event stream, always at trace level
 ├── result.json      the end-of-run document, byte-identical to
 │                    `--format json --level trace` output
-├── shots/           screenshots, each with a JSON sidecar
+├── shots/           screenshots, as PNG
 ├── downloads/       downloaded files
 ├── net/             the `har` capture and each `http` body saved with
 │                    `save-body=#true`

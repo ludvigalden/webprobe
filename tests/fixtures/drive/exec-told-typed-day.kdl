@@ -1,0 +1,11 @@
+// Light types into no date field, and says so.
+probe "told-typed-day" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    goto "/"
+    press "0" "2" on="css=#day"
+    expect "1" eq "1"
+  }
+}

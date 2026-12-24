@@ -1,0 +1,22 @@
+// In a frame a picture and its mask lie where the element does.
+probe "told-framed-shot" {
+  class {{CLASS}}
+  base "{{BASE}}"
+  guard console=warn
+  page {
+    viewport 800 600
+    goto "/"
+    in-frame "css=iframe" {
+      screenshot target="css=#card" as=card
+      screenshot scope=viewport as=masked { mask "css=#card"; }
+    }
+    pixels "${card}" sample at="5,5" as=own
+    pixels "${masked}" dominant as=most
+    pixels "${masked}" sample at="20,285" as=over
+    pixels "${masked}" sample at="20,20" as=beside
+    print "${own} ${over} ${beside} ${most}"
+    expect "${own}" eq "rgb(0, 255, 0)"
+    expect "${over}" ne "rgb(0, 255, 0)"
+    expect "${beside}" eq "rgb(255, 0, 0)"
+  }
+}

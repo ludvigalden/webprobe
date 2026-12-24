@@ -476,6 +476,7 @@ impl Driver {
             let (awake, on) = crate::session::AWAKE;
             session.call(awake, json!({ on: true }))?;
             crate::files::Files::listen(&session)?;
+            crate::files::Files::quiet(&session)?;
         }
         Ok(session)
     }
@@ -569,7 +570,8 @@ impl Driver {
 
     /// Close one target; the session ends with it.
     pub fn close_target(&mut self, session: &Session) -> Result<(), Error> {
-        close_target(&self.transport, &session.target_id)?;
+        let closed = close_target(&self.transport, &session.target_id);
+        closed.or_else(gone_is_closed)?;
         self.disown(&session.target_id);
         Ok(())
     }
@@ -643,6 +645,14 @@ impl Drop for Driver {
         if let Some(owned) = &self.owned {
             owned.release();
         }
+    }
+}
+
+/// A page that closed itself is closed.
+pub(crate) fn gone_is_closed(error: Error) -> Result<(), Error> {
+    match error {
+        Error::Protocol(why) if why.contains("No target with given id") => Ok(()),
+        other => Err(other),
     }
 }
 

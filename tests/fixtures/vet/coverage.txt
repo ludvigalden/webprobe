@@ -69,6 +69,7 @@ screenshot-one-of              refusals/screenshot-none.kdl
 tol-without-approx             refusals/tol.kdl
 operand-locator                refusals/operand-locator.kdl
 field-argument                 refusals/field-argument.kdl
+locator-scope                  refusals/locator-scope.kdl
 optional-not-applicable        refusals/optional-na.kdl
 loop-bound-zero                refusals/loop-zero.kdl
 loop-ceiling-exceeded          refusals/loop-ceiling.kdl

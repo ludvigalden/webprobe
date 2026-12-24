@@ -11,7 +11,7 @@ Each `screenshot` names exactly one scope:
 | `screenshot scope=viewport`           | the visible viewport                                           |
 | `screenshot scope=full`               | the whole scrollable page                                      |
 | `screenshot target=<locator>`         | one element                                                    |
-| `screenshot { rect <x> <y> <w> <h> }` | a rectangle in page coordinates, often built from a `box` read |
+| `screenshot { rect <x> <y> <w> <h> }` | a rectangle in page coordinates                                |
 
 ```kdl
 box "testid=nav-pill" as=b
@@ -20,18 +20,35 @@ screenshot as=shot show=path {
 }
 ```
 
+A `box` counts from the window and a `rect` from the page, so the two agree
+only while the page stands at its top: a click may have scrolled it. For one
+element use `target=`, which is right wherever the page stands.
+
 - **Mask what changes.** A `mask <locator>…` child covers volatile
-  regions (timestamps, avatars) in the image.
+  regions (timestamps, avatars) in the image. What moves
+  as the picture is taken is pictured again, and what a script moves without
+  end is covered where it was each time, and all between; one that jumps
+  away and back within a picture can still show, so stop such a script, or
+  `hide` the element. Hold a CSS animation with `animations=disabled`. In a frame the
+  page has rotated, neither a mask nor `target=` finds its place.
 - **Freeze what animates.** `animations=disabled` holds CSS animations
   and transitions at their non-animated state for the capture and
   releases them after it, so repeated captures of an animating page
   are pixel-identical. The freeze is browser-injected — no page script
   runs and no page CSP is consulted — and needs the full class.
-- **Prepare the surface.** `hide <locator>…` makes elements invisible
-  and `remove <locator>…` takes them out of the page before the shot —
+- **Prepare the surface.** `hide <locator>…` makes elements invisible,
+  each leaving its place empty, and `remove <locator>…` takes them out of
+  the page, so what follows moves up, before the shot —
   for example a cookie banner, or text over the surface you want to
   photograph. Add `optional=#true` when the element may be absent; the
   miss is then a counted elision, not an error.
+- **What scrolls is scrolled.** `target=` brings the element into view
+  inside a container that has scrolled it out, and leaves it there. One
+  larger than its container is shown from where it starts.
+- **Left of the page there is nothing to shoot.** What an area has there is
+  white. One that lies there wholly, or on a page that scrolls to the left
+  (written right to left), is `screenshot-failed`: scroll there and take
+  `scope=viewport`.
 - **Where shots go.** Every shot is written to the run directory's
   `shots/`; `show=path` prints the path in text output.
 - **Capture errors are errors.** A screenshot that cannot be taken is
@@ -45,7 +62,8 @@ screenshot as=shot show=path {
 shot: `sample` reads a colour, `contrast` computes a WCAG contrast ratio,
 `dominant` finds the most common colour, and `luminance` reads the WCAG
 relative luminance (0 black to 1 white). `at=` is the sampled point as
-`x,y` in CSS pixels; `fg=` and `bg=` (for `contrast`) are colours spelled
+`x,y` in CSS pixels, whatever `dpr` the shot was taken at (an image of
+another run is read by its own pixels); `fg=` and `bg=` (for `contrast`) are colours spelled
 `#rgb`, `#rrggbb` or `rgb(r, g, b)`. Assert on the result with `expect` —
 `sample` answers `rgb(r, g, b)`, `contrast` the ratio, `luminance` a
 number with four decimals.

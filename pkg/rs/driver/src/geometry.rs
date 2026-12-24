@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, OWN, Overflow, PageError};
+use crate::page::{CdpPage, OWN, Overflow, PageError, picked_list};
 
 /// One screenshot request: exactly one scope, as the plan's one-of
 /// refusal already guarantees. A rect is page coordinates.
@@ -86,8 +86,9 @@ impl CdpPage {
                     ))
                 })?,
             None => serde_json::from_value(self.evaluate_json(
-                "(function(){const s=document.scrollingElement||document.documentElement;\
-                     return JSON.stringify([s.scrollWidth,s.clientWidth,s.scrollHeight,s.clientHeight]);})()",
+                &"(function(){const D=DOC,s=D.scrollingElement||D.documentElement;\
+                  return JSON.stringify([s.scrollWidth,s.clientWidth,s.scrollHeight,s.clientHeight]);})()"
+                    .replacen("DOC", &self.doc_expr(), 1),
             )?)
             .map_err(|error| {
                 PageError::Backend(Error::Protocol(format!("the overflow read: {error}")))
@@ -181,8 +182,13 @@ impl CdpPage {
                     matched.push(object);
                 }
             } else {
-                let (_, quoted, _) = self.parts(locator)?;
-                selectors.push_str(&format!("{quoted},"));
+                match self.parts(locator)? {
+                    (_, quoted, None) => selectors.push_str(&format!("{quoted},")),
+                    (_, quoted, Some(at)) => matched.extend(self.object_of(&format!(
+                        "document.querySelectorAll({quoted})[{}]||null",
+                        at - 1
+                    ))?),
+                }
             }
         }
         Ok((format!("[{selectors}]"), matched))
@@ -283,26 +289,74 @@ impl CdpPage {
     /// are page coordinates; the caller masks and gates the bytes.
     /// With `freeze_animations`, the freeze rule rides the driver
     /// sheet for the capture and withdraws after it.
-    pub(crate) fn screenshot(
-        &mut self,
-        shot: &Shot,
-        freeze_animations: bool,
-    ) -> Result<Vec<u8>, PageError> {
+    pub(crate) fn screenshot(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
         self.gate(Capability::Paint)?;
-        if freeze_animations {
-            self.gate(Capability::Animations)?;
-            let mut text = self.zoom_rule();
+        self.capture(shot)
+    }
+
+    /// Hold the page's animations and transitions at their non-animated
+    /// state, or let them go again.
+    pub(crate) fn freeze(&mut self, hold: bool) -> Result<(), PageError> {
+        self.gate(Capability::Paint)?;
+        self.gate(Capability::Animations)?;
+        let mut text = self.zoom_rule();
+        if hold {
             text.push_str(Self::FREEZE_RULE);
-            self.set_inspector_sheet(&text)?;
         }
-        let captured = self.capture(shot);
-        if freeze_animations {
-            // Withdraw the freeze on every way out, so a failed capture
-            // never leaves the page frozen; the withdrawal's own error,
-            // if one comes, is the louder one.
-            self.set_inspector_sheet(&self.zoom_rule())?;
+        self.set_inspector_sheet(&text)
+    }
+
+    /// Whether an area in page coordinates lies whole in the window.
+    fn in_window(&mut self, x: f64, y: f64, width: f64, height: f64) -> bool {
+        let script = "JSON.stringify([window.scrollX,window.scrollY,\
+                      document.documentElement.clientWidth,window.innerHeight])";
+        let read = self.evaluate_json(script).unwrap_or_default();
+        let at = |index: usize| read.get(index).and_then(Json::as_f64);
+        let (Some(left), Some(top), Some(wide), Some(high)) = (at(0), at(1), at(2), at(3)) else {
+            return false;
+        };
+        x >= left && y >= top && x + width <= left + wide && y + height <= top + high
+    }
+
+    /// Give the page back the scrollbar a capture past its window took:
+    /// the browser leaves it off until the window's size changes. Its
+    /// height, since a page's layouts turn on the width.
+    pub(crate) fn settle_window(&mut self) -> Result<(), PageError> {
+        if !std::mem::take(&mut self.beyond) {
+            return Ok(());
         }
-        captured
+        let viewport = self.context().and_then(|context| context.viewport.clone());
+        let session = self.session()?;
+        let set = |width: u64, height: u64, dpr: Option<&str>| {
+            session
+                .call(
+                    "Emulation.setDeviceMetricsOverride",
+                    crate::context::viewport_param(width, height, dpr),
+                )
+                .map_err(backend)
+        };
+        match viewport {
+            Some((width, height, dpr)) => {
+                set(width, height + 1, dpr.as_deref())?;
+                set(width, height, dpr.as_deref())?;
+            }
+            None => {
+                let read = session
+                    .call("Page.getLayoutMetrics", json!({}))
+                    .map_err(backend)?;
+                let size = |key: &str| {
+                    let at = format!("/cssLayoutViewport/{key}");
+                    read.pointer(&at).and_then(Json::as_u64)
+                };
+                if let (Some(width), Some(height)) = (size("clientWidth"), size("clientHeight")) {
+                    set(width, height + 1, None)?;
+                    session
+                        .call("Emulation.clearDeviceMetricsOverride", json!({}))
+                        .map_err(backend)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The bare capture: the PNG bytes of exactly one scope.
@@ -321,13 +375,32 @@ impl CdpPage {
                 }
                 params["clip"] =
                     json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1.0 });
-                params["captureBeyondViewport"] = json!(true);
+                // Past the window the browser lays the page out without
+                // its scrollbar, and what is centred moves; within it, it
+                // shows the page as it stands.
+                if !self.in_window(*x, *y, *width, *height) {
+                    params["captureBeyondViewport"] = json!(true);
+                }
             }
         }
-        let answer = self
-            .session()?
-            .call("Page.captureScreenshot", params)
-            .map_err(backend)?;
+        // In a person's browser the page is a tab behind theirs. Awake as
+        // it is kept, chromium stops drawing it after a second or two and
+        // the capture waits for a frame that never comes; one it casts, it
+        // draws.
+        let behind = self.driver.owned().is_some();
+        self.beyond |= params.get("captureBeyondViewport").is_some();
+        let session = self.session()?;
+        if behind {
+            let small = json!({ "format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16 });
+            session
+                .call("Page.startScreencast", small)
+                .map_err(backend)?;
+        }
+        let answer = session.call("Page.captureScreenshot", params);
+        if behind {
+            let _ = session.call("Page.stopScreencast", json!({}));
+        }
+        let answer = answer.map_err(backend)?;
         let encoded = answer
             .get("data")
             .and_then(Json::as_str)
@@ -345,11 +418,41 @@ impl CdpPage {
         &mut self,
         target: &str,
         all: bool,
+        from_window: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
         self.gate(Capability::Layout)?;
-        let body = "const r=M(e,'getBoundingClientRect');const s=window.scrollX||0,t=window.scrollY||0;\
-                    return [r.x+s,r.y+t,r.width,r.height];";
-        self.over_matches(target, body, all)
+        // One element is brought into view where a box or a frame of its own
+        // scrolls it out: at its place there lies something else.
+        let show = "const by=(a,z,from,size)=>z-a<=size+1?(a<from-1?a-from:z>from+size+1?z-from-size:0)\
+                    :z<=from||a>=from+size?a-from:0;\
+                    for(let n=e;n;){const d=P(n,'ownerDocument'),w=d.defaultView,s=d.scrollingElement;\
+                    for(let c=P(n,'parentElement');c&&c!==s&&c!==d.body&&c!==d.documentElement;c=P(c,'parentElement')){\
+                    const o=w.getComputedStyle(c);if(o.overflowX==='visible'&&o.overflowY==='visible')continue;\
+                    const r=M(n,'getBoundingClientRect'),b=M(c,'getBoundingClientRect');\
+                    const x=by(r.left,r.right,b.left+P(c,'clientLeft'),P(c,'clientWidth')),\
+                    y=by(r.top,r.bottom,b.top+P(c,'clientTop'),P(c,'clientHeight'));\
+                    if(x||y)M(c,'scrollBy',{left:x,top:y,behavior:'instant'});}\
+                    const k=w!==w.parent&&w.frameElement;if(!k)break;const r=M(n,'getBoundingClientRect');\
+                    w.scrollBy({left:by(r.left,r.right,0,P(s||d.documentElement,'clientWidth')),\
+                    top:by(r.top,r.bottom,0,P(s||d.documentElement,'clientHeight')),behavior:'instant'});n=k;}";
+        let show = if all { "" } else { show };
+        // A frame counts from its own content: its place, border, padding and
+        // scale are added up the frame chain.
+        // An element with `display: contents` is where what it holds is.
+        let place = "let r=M(e,'getBoundingClientRect');\
+                     if(getComputedStyle(e).display==='contents'){const g=P(e,'ownerDocument').createRange();\
+                     g.selectNodeContents(e);r=g.getBoundingClientRect();}let x=r.x,y=r.y,W=r.width,H=r.height,\
+                     w=P(e,'ownerDocument').defaultView;\
+                     while(w!==w.parent&&w.frameElement){const k=w.frameElement,f=k.getBoundingClientRect(),\
+                     c=w.parent.getComputedStyle(k),sx=f.width/k.offsetWidth||1,sy=f.height/k.offsetHeight||1;\
+                     x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*sx;\
+                     y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*sy;W*=sx;H*=sy;w=w.parent;}";
+        let end = if from_window {
+            "return [x,y,W,H];"
+        } else {
+            "return [x+(window.scrollX||0),y+(window.scrollY||0),W,H];"
+        };
+        self.over_matches(target, &format!("{show}{place}{end}"), all)
     }
 
     /// `eval`: run one script and answer its JSON text. The size bound
@@ -491,14 +594,14 @@ impl CdpPage {
         let script = format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});const N=l.length;\
              if(N===0)return JSON.stringify({{z:1,n:N}});\
-             if(!{all}&&N>1)return JSON.stringify({{a:1,n:N}});\
-             if(!{all}&&N<{at})return JSON.stringify({{z:1,n:N}});\
-             {OWN}const out=[];const howMany={all}?N:1;\
-             for(let i=0;i<howMany;i++){{const e=l[i];const n=N;\
+             if({one}&&N>1)return JSON.stringify({{a:1,n:N}});\
+             if(N<{at})return JSON.stringify({{z:1,n:N}});\
+             {OWN}const out=[];for(const e of {list}){{const n=N;\
              out.push((function(){{{body}}})(e));}}\
              return JSON.stringify({{v:out,n:N}});}})()",
             doc = self.doc_expr(),
-            all = all,
+            one = !all && ordinal.is_none(),
+            list = picked_list("l", ordinal),
             at = ordinal.unwrap_or(1),
         );
         let read = self.evaluate_json(&script)?;

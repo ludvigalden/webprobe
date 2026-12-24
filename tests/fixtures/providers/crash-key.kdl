@@ -1,0 +1,4 @@
+provider-spec crash {
+    command "crash.py"
+    env-pass CRASH_KEY
+}
