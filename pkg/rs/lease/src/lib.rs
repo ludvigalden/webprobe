@@ -55,7 +55,7 @@ pub use queue::{
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 pub use reserve::{Declared, LEARN_MIN_RUNS, Origin, Reservation, resolve};
-pub use spawn::{Program, Stream, launch, launch_bounded, launch_tool};
+pub use spawn::{Program, Stream, end_bounded, launch, launch_bounded, launch_tool};
 pub use survey::{GrantView, LearnState, LearnView, Survey, TicketView, scope_pids};
 pub use usage::{STALE_MS, UsageEntry, WINDOW_MS};
 

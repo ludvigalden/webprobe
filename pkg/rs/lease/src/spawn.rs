@@ -197,13 +197,28 @@ pub fn launch_tool(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comman
     command
 }
 
+/// The group of the bounded tool now running, 0 when none is.
+static BOUNDED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Kills the group of a [`launch_bounded`] still running: for the exit
+/// that does not return to the thread waiting on it. One runs at a time,
+/// which its one caller sees to.
+pub fn end_bounded() {
+    let group = BOUNDED.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if group > 0 {
+        // SAFETY: signals the group the running child leads.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+}
+
 /// Runs a tool that is no browser, outside any grant and the budget, and
 /// answers what it printed: the `op` read of the solving step's key, made
 /// while a browser is up, where no grant can be reached. The crate's third
 /// process start. The child gets `env` and nothing else, leads a group of
 /// its own and starts with the default signal mask; its stderr is dropped
 /// unread. At `bound` the whole group is killed, and what it left behind
-/// is killed too when it ends in time. `Ok(None)` is a tool that did not
+/// is killed too when it ends in time; a process that left the group is
+/// not reached. `Ok(None)` is a tool that did not
 /// answer within the bound; `Ok(Some)` carries whether it exited zero and
 /// at most `cap` bytes of its output.
 pub fn launch_bounded(
@@ -232,11 +247,7 @@ pub fn launch_bounded(
     }
     let until = std::time::Instant::now() + bound;
     let mut child = command.spawn()?;
-    let group = child.id() as libc::pid_t;
-    let end_group = move || {
-        // SAFETY: signals the group the child leads, and no other.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
-    };
+    BOUNDED.store(child.id() as i32, std::sync::atomic::Ordering::SeqCst);
     let out = child.stdout.take();
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -247,15 +258,20 @@ pub fn launch_bounded(
         let _ = tell.send(read);
     });
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(why) => {
+                end_bounded();
+                return Err(why);
+            }
         }
         if std::time::Instant::now() >= until {
             break None;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    end_group();
+    end_bounded();
     let Some(status) = status else {
         let _ = child.wait();
         return Ok(None);
