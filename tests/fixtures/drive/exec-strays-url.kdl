@@ -1,0 +1,13 @@
+// A page that sent itself to an address that did not load answers no
+// read of its address.
+probe "strays-url" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "strays-off.html"
+        click "css=#go"
+        wait-at-least 900 reason="the page leaves on a timer"
+        url as=at
+        expect "1" eq 1
+    }
+}

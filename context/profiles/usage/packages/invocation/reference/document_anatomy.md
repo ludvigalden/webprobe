@@ -514,7 +514,7 @@ an error status with no body), unless the run's own route or guard
 refused the address. A page such a step opens that does load is not judged
 by its status, a 404 among them: check what it shows. A page that sends
 itself on to an address that does not load fails the `goto` it happens
-under, and any read after it: the browser's own error page is never read as
+under, and any read after it, `url` and `wait-url` among them: the browser's own error page is never read as
 the site's. A document that starts to arrive and breaks off is different:
 full shows what came, and after a redirect of the page's own it is read as
 it stands. A link inside a frame that does so fails only the next step

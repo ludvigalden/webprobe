@@ -1323,6 +1323,10 @@ exec-act-no-effect-country-full  mode=exec doc=act-no-effect-country page=act-bo
 exec-act-state-light             mode=exec doc=act-state page=act-state.html exit=0
 exec-act-state-full              mode=exec doc=act-state page=act-state.html class=full exit=0
 exec-act-covered-full            mode=exec doc=act-covered page=act-state.html class=full exit=3 codes=action-no-effect stdout=lies%20over
+exec-strays-wait-light mode=exec doc=strays-wait page=strays-off.html exit=3 codes=navigation-failed
+exec-strays-wait-full mode=exec doc=strays-wait page=strays-off.html class=full exit=3 codes=navigation-failed
+exec-strays-url-light mode=exec doc=strays-url page=strays-off.html exit=3 codes=navigation-failed
+exec-strays-url-full mode=exec doc=strays-url page=strays-off.html class=full exit=3 codes=navigation-failed
 exec-act-unreachable-light mode=exec doc=act-unreachable page=unreachable-fields.html exit=0 stdout=nothing%20was%20set elisions=optional_misses:11
 exec-act-unreachable-full mode=exec doc=act-unreachable page=unreachable-fields.html class=full exit=0 stdout=nothing%20was%20set elisions=optional_misses:11
 exec-operand-invalid-number      mode=exec doc=operand-invalid-number class=light exit=3 codes=operand-invalid

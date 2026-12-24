@@ -710,12 +710,13 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
     write
 }
 
-/// Whether a step reads what the current page holds; its address alone
-/// stays true of an error page.
+/// Whether a step reads the current page: what it holds, or its address,
+/// which a page that did not load must not answer for either.
 fn reads_the_page(step: &Step) -> bool {
     matches!(
         step,
-        Step::PageRead { title: true, .. }
+        Step::PageRead { .. }
+            | Step::WaitUrl { .. }
             | Step::ElementRead { .. }
             | Step::HtmlRead { .. }
             | Step::AttrRead { .. }
@@ -3059,6 +3060,11 @@ impl Interp<'_, '_> {
                         .unwrap_or(false)),
                         Err(error) => Err(error),
                     };
+                    // The address of a page that did not load is no
+                    // answer, whether it matches or not.
+                    if let Ok(Some(at)) = self.driver.error_page() {
+                        break Err(PageError::NavigationFailed(at));
+                    }
                     match held {
                         Ok(true) => {
                             detail.observed = Some(format!("{} {expected}", op_spelling(*op)));
