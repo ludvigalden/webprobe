@@ -179,8 +179,10 @@ impl Program {
 }
 
 /// A command for a tool webprobe runs before any grant exists to start
-/// it under [`launch`]: the NSS tools that provision a client
-/// certificate, and the request to relmap for a browser build. It is
+/// it under [`launch`], or one that is no browser and runs outside the
+/// budget: the NSS tools that provision a client certificate, the request
+/// to relmap for a browser build, and the `op` read of the solving
+/// step's key. It is
 /// the crate's other process start. Its child starts with the default
 /// signal mask like every child the launch starts — whatever webprobe
 /// blocks in its own threads, and whatever was left blocked for webprobe

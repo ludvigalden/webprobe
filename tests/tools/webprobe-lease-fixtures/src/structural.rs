@@ -63,6 +63,8 @@ const TOOL_LAUNCH: &str = "launch_tool";
 const TOOL_LAUNCH_CALLERS: &[&str] = &[
     "tools/webprobe/src/browsers/realize.rs",
     "tools/webprobe/src/browsers/served.rs",
+    // The `op` read of the solving step's key.
+    "tools/webprobe/src/solver.rs",
 ];
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];

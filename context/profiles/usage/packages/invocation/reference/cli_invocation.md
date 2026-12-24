@@ -298,6 +298,15 @@ bound as a secret of the run: it is in no record, log line or error, and
 it reaches nothing but the step. A key shorter than the secret floor is a
 usage error (exit 6) naming the variable, never the value.
 
+Where the variable is unset or empty, `webprobe/solver-key.ref` under
+`XDG_CONFIG_HOME` (else `~/.config`) may name a 1Password item: its first
+line that is no `#` comment, an `op://VAULT/ITEM/FIELD` reference. It is
+used only where `OP_SERVICE_ACCOUNT_TOKEN` is set, so no unlock is ever
+asked of a person. `op read` runs only when a solve is about to be
+started, once in a process. Where it fails, as while the item is missing,
+nothing is sent and the challenge is reported as it is without a key,
+naming the item.
+
 **`--declared-automation`** is off by default and left out of the help
 listing; `run` and `session` take it. When it is on, webprobe makes clear
 to the site's owner that it is automation and follows the owner's
