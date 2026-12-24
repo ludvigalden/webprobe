@@ -1,0 +1,12 @@
+probe "told-frame-late" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#add"
+        in-frame "css=#late" {
+            count "css=li.row" as=n
+        }
+        expect "${n}" eq 1
+    }
+}

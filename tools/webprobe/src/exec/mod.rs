@@ -2547,6 +2547,13 @@ impl Interp<'_, '_> {
         // A read of the browser's own error page would answer as the
         // site's: nothing is there, and no `.error` element either.
         if reads_the_page(step)
+            && let Err(why) = self.driver.await_arrival(self.step_bound(&info(step)))
+        {
+            let info = info(step);
+            let detail = self.detail(&info);
+            return self.failed(why, &info, detail, Instant::now());
+        }
+        if reads_the_page(step)
             && let Ok(Some(at)) = self.driver.error_page()
         {
             let info = info(step);
@@ -6455,8 +6462,8 @@ impl Interp<'_, '_> {
             }
         };
         self.ensure_open()?;
-        let entered = self.driver.enter_frame(&target);
         let info = info(step);
+        let entered = self.driver.enter_frame(&target, self.step_bound(&info));
         let detail = self.detail(&info);
         match entered {
             Err(error) => self.failed(error, &info, detail, Instant::now()),

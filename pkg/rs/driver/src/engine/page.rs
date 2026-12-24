@@ -1102,7 +1102,7 @@ impl BrowserDriver for EnginePage {
         Ok(if none { !held } else { held })
     }
 
-    fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
+    fn enter_frame(&mut self, target: &str, _timeout: Duration) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
         let read = self.act_checked(
             target,

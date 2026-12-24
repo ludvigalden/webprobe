@@ -1306,13 +1306,22 @@ impl Page {
                         } else {
                             None
                         };
+                        // The page as a file to save, and as a type no
+                        // engine but chromium's shows.
+                        let kind = if target.starts_with("/attached") {
+                            "Content-Type: text/html\r\nContent-Disposition: attachment\r\n"
+                        } else if target.starts_with("/vendor-type") {
+                            "Content-Type: application/vnd.api+json\r\n"
+                        } else {
+                            "Content-Type: text/html\r\n"
+                        };
                         let head = match &hop {
                             Some(to) => format!(
                                 "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\
                                  Connection: close\r\n\r\n"
                             ),
                             None => format!(
-                                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n\
+                                "HTTP/1.1 {status}\r\n{kind}\
                                  Cache-Control: no-store\r\nContent-Length: {}\r\n\
                                  Connection: close\r\n\r\n",
                                 bytes.len()

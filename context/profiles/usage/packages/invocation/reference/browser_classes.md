@@ -79,7 +79,9 @@ check on light would pass or fail on made-up numbers. So:
   has ended, which answers with the page that redirects: `wait` for what
   the next one shows before you read. A click answered 204, 205 or a file
   leaves the page on light, where full stays on it: the next read fails
-  `navigation-failed` until a `goto`, also after a `download` block. A
+  `navigation-failed` until a `goto`, also after a `download` block. An
+  answer light renders nothing of (`+json`, no `Content-Type`) fails a
+  `goto`, or the read after a click, the same way. A
   link with a named `target` opens in the page itself. A disabled `<select>` no option of which is marked `selected` reads
   as the empty string, where chromium answers its first option;
 - downloads run on light with a declared limitation: the light engine

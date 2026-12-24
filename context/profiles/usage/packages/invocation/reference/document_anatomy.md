@@ -496,7 +496,10 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 
 `goto` returns when the page's `load` event fires and fails on an error
 status (HTTP 4xx/5xx) under both classes and every engine — `navigation-failed`, exit 3 —
-so no later read ever answers an error page's content. `reload`, `back`
+so no later read ever answers an error page's content. On the
+full class a page that sends itself on to a file or a 204 before its
+`load` ends the `goto` as `step-timeout`: click a link to it inside a
+`download` instead. `reload`, `back`
 and `forward` judge the document they land on the same way. The rule holds
 for an error page with a body of its own, such as a site's styled 404 or a
 proxy's block page, as much as for an empty answer: the status of the
@@ -707,7 +710,8 @@ there, on the light class and chromium, so the next step reads the new
 page. It waits for what the action itself starts: a link, a sent form, a
 script that sets `location`. Where the server has not answered within the
 step's bound the action still ends `ok`, says so, and the next step meets
-the wait. Where the page first does something of its
+the wait: a read waits there for the whole document, so that half of one
+never answers. Where the page first does something of its
 own, as a `fetch` before it moves on, wait for what the next page shows
 (`wait-url`, `wait-text`). On firefox and webkit always do. On the light
 class the page left behind can still be read until the next one answers:
@@ -789,6 +793,10 @@ second `report.pdf` as `report (1).pdf`. On the light class a link whose
 server answers with an attachment leaves an empty page behind: `goto`
 again before reading on. Light also keeps only the last of several files
 of one name that no `download` awaited since the last one.
+
+`value` and `attr` do not tell whether a box is ticked (`checked` is the
+attribute the page was written with): count it instead, as
+`count "css=input[name=sms]:checked"`.
 
 `check` and `uncheck` read the box before and after: a checkbox or radio
 button, its label, an element that keeps its state in `aria-checked`,
@@ -1209,7 +1217,9 @@ defaults to substring, is covered in the testing profile's
 and `label=` do. Inside `in-frame` only `css=`, `testid=` and `text=`
 resolve, and in a list field's `of=` only `css=` and `testid=`; vet refuses
 the others there (`locator-scope`). A frame itself is `css=iframe`:
-`role=iframe` finds none on the full class. The block stays in the frame
+`role=iframe` finds none on the full class. `in-frame` waits, within the
+step's bound, for the frame's own document: scrolling to a lazy one, and
+ending `step-timeout` where none comes. The block stays in the frame
 it entered when another comes to match the locator, and once that frame
 is gone its steps end as `locator-zero`, unless the page put one other in
 its place. The two classes compute an accessible name each in its own way:

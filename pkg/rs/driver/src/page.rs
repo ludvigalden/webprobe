@@ -733,7 +733,12 @@ pub trait BrowserDriver {
         "the focus elsewhere".to_owned()
     }
     /// Run the children of an `in-frame` against one frame's document.
-    fn enter_frame(&mut self, target: &str) -> Result<(), PageError>;
+    fn enter_frame(&mut self, target: &str, timeout: Duration) -> Result<(), PageError>;
+    /// Hold a read behind a page an action left arriving, so that half a
+    /// document never answers for the whole.
+    fn await_arrival(&mut self, _timeout: Duration) -> Result<(), PageError> {
+        Ok(())
+    }
     fn leave_frame(&mut self) -> Result<(), PageError>;
     /// `wait <target> <state>`: poll to the condition or the deadline;
     /// the answer is the ms it took.
@@ -967,6 +972,20 @@ struct Opening {
     /// Its answer is one a browser keeps the page for: none at all, or a
     /// file.
     keeps_page: bool,
+    /// It said it is a file to save.
+    attached: bool,
+}
+
+fn is_attachment(headers: &serde_json::Map<String, Json>) -> bool {
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("content-disposition")
+            && value.as_str().is_some_and(|value| {
+                value
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("attachment")
+            })
+    })
 }
 
 impl Opening {
@@ -1008,10 +1027,10 @@ impl Opening {
                             .and_then(|(_, value)| value.as_str())
                     })
                 };
+                self.attached = headers.is_some_and(is_attachment);
                 self.keeps_page = matches!(self.status, Some(204 | 205))
-                    || header("content-disposition")
-                        .is_some_and(|value| value.trim_start().starts_with("attachment"))
-                    || header("content-type").is_some_and(|value| !value.contains("html"));
+                    || self.attached
+                    || header("content-type").is_none_or(|value| !value.contains("html"));
             }
             "Page.frameNavigated" if coming.is_some() => {
                 self.stands |= named("/frame/loaderId") == coming;
@@ -1172,7 +1191,11 @@ pub struct CdpPage {
     pub(crate) last_download: Option<DownloadInfo>,
     /// The page, and the address, that answered an action on light with
     /// nothing to show in place of the page there was.
-    emptied: Option<(String, String)>,
+    emptied: Option<(String, String, bool)>,
+    /// The last action's page had not come when its step ended.
+    arriving: bool,
+    /// The content type the page's last document was answered with.
+    answered_type: Option<String>,
     /// A persistent-profile run shares the browser's own default
     /// context: its jar is the reused profile's, so no context is
     /// created or disposed.
@@ -1308,6 +1331,8 @@ impl CdpPage {
             source: None,
             last_download: None,
             emptied: None,
+            arriving: false,
+            answered_type: None,
             shared_profile: false,
             inspector_sheet: None,
             css_on: false,
@@ -1675,7 +1700,23 @@ impl CdpPage {
         ask: bool,
     ) -> Result<(), PageError> {
         if self.light() {
-            self.fail_on_error_status(answers, ask)
+            self.fail_on_error_status(answers, ask)?;
+            // A type light renders nothing of, as `+json`, would read as
+            // an empty page.
+            if let Some(kind) = self.answered_type.take()
+                && self.download.is_none()
+                && !matches!(
+                    kind.as_str(),
+                    "text/html" | "application/xhtml+xml" | "text/plain" | "application/json"
+                )
+                && self.shows_nothing()?
+            {
+                return Err(PageError::NavigationFailed(format!(
+                    "the light browser shows nothing of this {kind:?} answer: read it with \
+                         `http`, or use class full"
+                )));
+            }
+            Ok(())
         } else {
             match self.fail_on_document_status() {
                 // The document put another in its own place before it was
@@ -1709,14 +1750,35 @@ impl CdpPage {
             .last();
         let Some(last) = last else { return Ok(None) };
         let said = |at: &str| last.params.pointer(at);
-        // Chromium downloads such an answer; light stands on an empty page.
+        // Chromium downloads such an answer; light stands on an empty page,
+        // or shows the file as the site's page.
         let mime = said("/response/mimeType").and_then(Json::as_str);
-        if self.light() && self.download.is_none() && mime == Some("application/octet-stream") {
-            return Err(PageError::NavigationFailed(
-                "the answer is a file (application/octet-stream), not a page".to_owned(),
-            ));
+        if self.light() && self.download.is_none() {
+            let attached = said("/response/headers")
+                .and_then(Json::as_object)
+                .is_some_and(is_attachment);
+            if attached || mime == Some("application/octet-stream") {
+                let mime = mime.unwrap_or_default();
+                return Err(PageError::NavigationFailed(format!(
+                    "the answer is a file ({mime}), not a page"
+                )));
+            }
         }
         let status = said("/response/status").and_then(Json::as_u64);
+        self.answered_type = said("/response/headers")
+            .and_then(Json::as_object)
+            .map(|headers| {
+                headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                    .and_then(|(_, value)| value.as_str())
+                    .unwrap_or_default()
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+            });
         Ok(status.filter(|status| *status > 0))
     }
 
@@ -2896,6 +2958,83 @@ impl CdpPage {
                 .is_some_and(|context| crate::context::aborts(&context.routes.lock().unwrap(), at))
     }
 
+    /// Push the document of the frame element `target` matches.
+    fn enter_frame_element(&mut self, target: &str) -> Result<(), PageError> {
+        self.gate(Capability::Dom)?;
+        if self.is_ax(target) || self.is_dom(target) {
+            let (object, _) = self.single_object(target)?;
+            let read = self.object_body(
+                &object,
+                1,
+                "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
+            )?;
+            if read.get("v").and_then(Json::as_bool) != Some(true) {
+                return Err(no_frame(target, &read));
+            }
+            // The frame expression must reach the same element across
+            // later evaluations, so the one retained handle parks on
+            // the page under its frame depth.
+            let index = self.frames.len();
+            self.keep_object(&object, index)?;
+            let gone = quote(&format!("{}{target}", frame_mark()))?;
+            self.frames.push(format!(
+                "((e)=>{{if(!e||!e.contentDocument)throw new Error({gone});\
+                 return e.contentDocument;}})\
+                 (Object.hasOwn(window,'__webprobeKeep')?window.__webprobeKeep[{index}]:null)"
+            ));
+            return Ok(());
+        }
+        let script = self.act_on(
+            target,
+            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
+        )?;
+        let read = self.evaluate_json(&script)?;
+        self.resolved(target, &read)?;
+        if read.get("v").and_then(Json::as_bool) != Some(true) {
+            return Err(no_frame(target, &read));
+        }
+        let (_, selector, ordinal) = self.parts(target)?;
+        let entered = frame_expr(&self.doc_expr(), target, &selector, ordinal)?;
+        // Read once now, which keeps this element and no later one.
+        self.evaluate_json(&format!("JSON.stringify({{v:!!{entered}}})"))?;
+        self.frames.push(entered);
+        Ok(())
+    }
+
+    /// Wait until `script` answers `true` over the current page.
+    fn until_told(&mut self, script: &str, timeout: Duration, what: &str) -> Result<(), PageError> {
+        let started = Instant::now();
+        loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
+            match self.reread(|page| page.text(script)) {
+                Ok(told) if told == "true" => return Ok(()),
+                Err(error) if !left_behind(&error) => return Err(error),
+                _ if started.elapsed() >= timeout => {
+                    let bound = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+                    return Err(PageError::TimedOut(what.to_owned(), bound));
+                }
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    /// Wait for the document of the frame just entered: the blank one a
+    /// frame stands with until its own has come answers every check that
+    /// something is not there. A lazy frame loads once scrolled to.
+    fn frame_arrived(&mut self, target: &str, timeout: Duration) -> Result<(), PageError> {
+        let come = format!(
+            "(d=>{{const e=d.defaultView&&d.defaultView.frameElement;\
+             if(e&&e.loading==='lazy')e.scrollIntoView();\
+             return String(d.readyState!=='loading'&&!(d.URL==='about:blank'&&e\
+             &&!e.hasAttribute('srcdoc')&&/^https?:/.test(e.src)))}})({})",
+            self.doc_expr()
+        );
+        let what = format!("the load of the document in the frame {target:?}");
+        self.until_told(&come, timeout, &what)
+    }
+
     /// Whether the current page has no element and no text to show.
     fn shows_nothing(&mut self) -> Result<bool, PageError> {
         let empty = "String(!document.body||!document.body.firstElementChild\
@@ -2908,10 +3047,11 @@ impl CdpPage {
     fn opened(&mut self, opening: Opening) -> Result<(), PageError> {
         if self.light() && opening.keeps_page {
             let at = opening.address.clone().unwrap_or_default();
+            let attached = opening.attached;
             self.emptied = self
                 .session
                 .as_ref()
-                .map(|page| (page.target_id.clone(), at));
+                .map(|page| (page.target_id.clone(), at, attached));
         }
         // The light engine shows a reset connection as status 0 and an
         // error status with no body as an empty page.
@@ -3251,6 +3391,7 @@ impl BrowserDriver for CdpPage {
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
         self.emptied = None;
+        self.arriving = false;
         let gone = self.goto_impl(url, until, timeout);
         self.stop_cancelled(&gone);
         gone
@@ -3289,12 +3430,12 @@ impl BrowserDriver for CdpPage {
     fn error_page(&mut self) -> Result<Option<String>, PageError> {
         // Light leaves an empty page where a full browser keeps the one it
         // had, so nothing missing there says anything.
-        if let Some((target, at)) = self.emptied.clone()
+        if let Some((target, at, attached)) = self.emptied.clone()
             && self
                 .session
                 .as_ref()
                 .is_some_and(|page| page.target_id == target)
-            && self.shows_nothing()?
+            && (self.shows_nothing()? || attached && self.page_url()? == at)
         {
             return Ok(Some(format!(
                 "the light browser left the page for what {at} answered and has nothing to read: goto again, or use class full"
@@ -3709,7 +3850,9 @@ impl BrowserDriver for CdpPage {
                 // The watch waits for what may be a file.
                 Err(_) => {
                     self.opened(opening)?;
-                    return Ok(self.awaits_file());
+                    let came = self.awaits_file();
+                    self.arriving = !came;
+                    return Ok(came);
                 }
             }
         }
@@ -4196,45 +4339,26 @@ impl BrowserDriver for CdpPage {
         said.unwrap_or("the focus elsewhere").to_owned()
     }
 
-    fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
-        self.gate(Capability::Dom)?;
-        if self.is_ax(target) || self.is_dom(target) {
-            let (object, _) = self.single_object(target)?;
-            let read = self.object_body(
-                &object,
-                1,
-                "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
-            )?;
-            if read.get("v").and_then(Json::as_bool) != Some(true) {
-                return Err(no_frame(target, &read));
-            }
-            // The frame expression must reach the same element across
-            // later evaluations, so the one retained handle parks on
-            // the page under its frame depth.
-            let index = self.frames.len();
-            self.keep_object(&object, index)?;
-            let gone = quote(&format!("{}{target}", frame_mark()))?;
-            self.frames.push(format!(
-                "((e)=>{{if(!e||!e.contentDocument)throw new Error({gone});\
-                 return e.contentDocument;}})\
-                 (Object.hasOwn(window,'__webprobeKeep')?window.__webprobeKeep[{index}]:null)"
-            ));
+    fn enter_frame(&mut self, target: &str, timeout: Duration) -> Result<(), PageError> {
+        self.enter_frame_element(target)?;
+        let arrived = self.frame_arrived(target, timeout);
+        if arrived.is_err() {
+            self.frames.pop();
+        }
+        arrived
+    }
+
+    fn await_arrival(&mut self, timeout: Duration) -> Result<(), PageError> {
+        if !self.arriving {
             return Ok(());
         }
-        let script = self.act_on(
-            target,
-            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
+        let parsed = "String(document.readyState!=='loading')".to_owned();
+        self.until_told(
+            &parsed,
+            timeout,
+            "the arrival of the page the last action opened",
         )?;
-        let read = self.evaluate_json(&script)?;
-        self.resolved(target, &read)?;
-        if read.get("v").and_then(Json::as_bool) != Some(true) {
-            return Err(no_frame(target, &read));
-        }
-        let (_, selector, ordinal) = self.parts(target)?;
-        let entered = frame_expr(&self.doc_expr(), target, &selector, ordinal)?;
-        // Read once now, which keeps this element and no later one.
-        self.evaluate_json(&format!("JSON.stringify({{v:!!{entered}}})"))?;
-        self.frames.push(entered);
+        self.arriving = false;
         Ok(())
     }
 
