@@ -448,13 +448,18 @@ impl Transport {
 
     /// The start of what a page says, for a step to repeat: its secrets
     /// are out before it is cut, since a part of one is not known again.
-    pub(crate) fn brief(&self, said: &str) -> String {
-        const SHOWN: usize = 80;
+    pub(crate) fn redacted(&self, said: &str) -> String {
         let mut said = said.to_owned();
         let redact = self.shared.redact.lock().unwrap().clone();
         if let Some(redact) = redact {
             redact(&mut said);
         }
+        said
+    }
+
+    pub(crate) fn brief(&self, said: &str) -> String {
+        const SHOWN: usize = 80;
+        let said = self.redacted(said);
         let mut words: String = said.chars().take(SHOWN).collect();
         if words.len() < said.len() {
             words.push('…');

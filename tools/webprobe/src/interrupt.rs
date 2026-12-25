@@ -161,7 +161,11 @@ pub(crate) fn install() -> Result<Shared, String> {
         limits: Vec::new(),
         staged: Vec::new(),
         recorder: None,
-        secrets: SecretVault::new(),
+        secrets: {
+            let secrets = SecretVault::new();
+            crate::said::redact_with(&secrets);
+            secrets
+        },
         verdict: None,
         session_running: None,
         session_cancel: None,

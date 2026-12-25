@@ -1,0 +1,13 @@
+// A line of a key a JSON credential holds is redacted.
+probe "thrown-key" {
+    class full
+    base "{{BASE}}"
+    param v secret=#true
+    page {
+        let two "{\"k\":\"first-made-up-line\\nqui\u{65}t-harbour-line-\u{6f}ne\\n${v}\"}" secret=#true
+        goto "index.html"
+        fill "css=[id=t]" "${two}"
+        eval "throw new Error(JSON.parse(document.getElementById('t').value).k.split(String.fromCharCode(10))[1])" as=x reason="the page's own error quotes the value"
+        expect "1" eq 1
+    }
+}

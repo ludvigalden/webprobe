@@ -287,7 +287,7 @@ impl CdpPage {
             // A page whose server has not answered answers nothing either.
             let left = deadline.saturating_duration_since(Instant::now());
             let state = match session.evaluate_in_world(params, left.min(CALL_TIMEOUT)) {
-                Ok(answer) => crate::session::value_of(&answer)
+                Ok(answer) => crate::session::value_of(&answer, session.transport())
                     .map_err(PageError::Backend)?
                     .unwrap_or(Json::Null),
                 Err(_) if Instant::now() >= deadline => return Err(late()),

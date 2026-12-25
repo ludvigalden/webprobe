@@ -887,6 +887,14 @@ mask with `press`. `fill "css=#q" ""` clears a field.
 `select "css=#country" "SE"` chooses by the option's value; `by=label`
 by the text a reader sees.
 
+What a step does not say: a window that closes itself (a payment or
+sign-in window) is waited for with `wait-at-least`, since `wait` and
+`retry-until` end `page-gone` with it; a `download` the server answers
+5xx names no status and is not retried; `http` drops the document's own
+headers on a redirect to another origin, and nothing says so; a fired
+`guard …="warn"` is counted as a check site that was not executed; and a
+`leak scan hit` names no value, so mark what holds it `secret=#true`.
+
 `cls`, `stability-arm` and `stability` are full-class reads of the page's
 movement. `cls` and `stability` let the page draw a frame first, so what
 moved just before them is counted; `cls` leaves out a shift right after
@@ -894,11 +902,13 @@ input, as the browser marks it. The record holds nothing of a frame's, so
 inside `in-frame` all three are refused.
 
 `press <key>…` types its keys one after another, never as a chord; a
-modifier rides one key as `Shift+c` or `Control+a`. A key is a letter or
-digit without accent, `Enter`, `Tab`, `Escape`, `Space`, `Backspace`,
+modifier rides one key as `Shift+c` or `Control+a`. A key is one
+character (a letter, a digit, a sign such as `.`, `-` or `+`, or `å`), or `Enter`, `Tab`, `Escape`, `Space`, `Backspace`,
 `Delete`, `Home`, `End`, `PageUp`, `PageDown` or `ArrowUp`, `ArrowDown`,
 `ArrowLeft`, `ArrowRight`; `Shift` with a digit types the sign on it of a US
-keyboard (`Shift+1` is `!`). Other signs, a full stop say, go in with `fill`. `on=<locator>`
+keyboard (`Shift+1` is `!`, `Shift+.` is `>`); on firefox and webkit a
+chord with a modifier, `Space`, `Home`, `End`, `PageUp` and `PageDown`
+are `key-unsupported`. `on=<locator>`
 focuses the target once, before the first key; an element that takes no
 focus (a disabled field, a hidden one, a paragraph) ends the step
 `action-no-effect`, as it does `focus`. `Enter` breaks a line in

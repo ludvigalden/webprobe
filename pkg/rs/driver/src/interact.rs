@@ -107,12 +107,8 @@ pub(crate) struct Key {
 /// held Shift changes what a character key types: the browser takes
 /// the event's text as given, so the shifted character is spelled here.
 pub(crate) fn key_of(chord: &str) -> Result<Key, PageError> {
-    let word = chord.rsplit('+').next().unwrap_or_default();
-    let shifted = chord
-        .split('+')
-        .rev()
-        .skip(1)
-        .any(|prefix| prefix == "Shift");
+    let (held, word) = parts(chord);
+    let shifted = held.contains(&"Shift");
     let named = |spelling: &str, code: &str, virtual_code: i64| Key {
         spelling: spelling.to_owned(),
         code: Some(code.to_owned()),
@@ -162,10 +158,19 @@ pub(crate) fn key_of(chord: &str) -> Result<Key, PageError> {
                             .is_ascii_digit()
                             .then(|| format!("Digit{character}"))
                     });
+                // A sign's character number names another key to the
+                // browser: a full stop's is `Delete`'s.
+                let sign = SIGNS.iter().find(|s| s.0 == character || s.1 == character);
+                let code = code.or_else(|| sign.map(|s| s.2.to_owned()));
+                let number = if character.is_ascii_alphanumeric() {
+                    Some(i64::from(u32::from(upper)))
+                } else {
+                    sign.map(|s| s.3)
+                };
                 Key {
                     spelling: typed.to_string(),
                     code,
-                    virtual_code: Some(i64::from(u32::from(upper))),
+                    virtual_code: number,
                     text: Some(typed.to_string()),
                 }
             })
@@ -188,8 +193,47 @@ fn shift_of(character: char) -> char {
         '8' => '*',
         '9' => '(',
         '0' => ')',
-        other => other.to_ascii_uppercase(),
+        other => SIGNS
+            .iter()
+            .find(|sign| sign.0 == other)
+            .map_or_else(|| upper_of(other), |sign| sign.1),
     }
+}
+
+/// A letter's one capital, `å`'s too; `ß` has none of one character.
+fn upper_of(character: char) -> char {
+    let mut upper = character.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(one), None) => one,
+        _ => character,
+    }
+}
+
+/// The sign keys of a US keyboard: what each types, what it types under
+/// Shift, its code and its virtual key code.
+const SIGNS: [(char, char, &str, i64); 11] = [
+    (';', ':', "Semicolon", 186),
+    ('=', '+', "Equal", 187),
+    (',', '<', "Comma", 188),
+    ('-', '_', "Minus", 189),
+    ('.', '>', "Period", 190),
+    ('/', '?', "Slash", 191),
+    ('`', '~', "Backquote", 192),
+    ('[', '{', "BracketLeft", 219),
+    ('\\', '|', "Backslash", 220),
+    (']', '}', "BracketRight", 221),
+    ('\'', '"', "Quote", 222),
+];
+
+/// A chord's held prefixes and its key, which may itself be `+`.
+fn parts(chord: &str) -> (Vec<&str>, &str) {
+    let (held, key) = match chord.strip_suffix('+') {
+        Some(held) if held.is_empty() || held.ends_with('+') => {
+            (held.strip_suffix('+').unwrap_or_default(), "+")
+        }
+        _ => chord.rsplit_once('+').unwrap_or(("", chord)),
+    };
+    (held.split('+').filter(|one| !one.is_empty()).collect(), key)
 }
 
 pub(crate) fn set_key_fields(event: &mut Json, key: &Key) {
@@ -206,9 +250,8 @@ pub(crate) const SHIFT_BIT: i64 = 8;
 
 /// The CDP modifier bits the chord prefixes name.
 fn chord_bits(chord: &str) -> Result<i64, PageError> {
-    let parts: Vec<&str> = chord.split('+').collect();
     let mut bits = 0i64;
-    for prefix in parts[..parts.len().saturating_sub(1)].iter() {
+    for prefix in &parts(chord).0 {
         bits |= match *prefix {
             "Alt" => 1,
             "Control" => 2,

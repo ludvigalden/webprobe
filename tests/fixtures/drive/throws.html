@@ -1,0 +1,10 @@
+<!doctype html><title>throws</title>
+<textarea id="t"></textarea>
+<throws-value id="c">c</throws-value>
+<script>
+// Its value getter throws what was typed, both lines of it.
+customElements.define('throws-value', class extends HTMLElement {
+  get value() { throw new Error(t.value); }
+  set value(text) { throw new Error(t.value); }
+});
+</script>

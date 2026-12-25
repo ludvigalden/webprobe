@@ -1,0 +1,13 @@
+// A secret of two lines that a page or a browser quotes back is shown in no part.
+probe "thrown-fill" {
+    class full
+    base "{{BASE}}"
+    param v secret=#true
+    page {
+        let two "quiet-harbour-line-\u{6f}ne\n${v}" secret=#true
+        goto "index.html"
+        fill "css=[id=t]" "${two}"
+        fill "css=[id=c]" "x"
+        expect "1" eq 1
+    }
+}

@@ -1,0 +1,13 @@
+// What an engine quotes of a secret, cut, is redacted.
+probe "thrown-quoted" {
+    class full
+    base "{{BASE}}"
+    param v secret=#true
+    page {
+        let two "qui\u{65}t-harbour-line-\u{6f}ne-${v}" secret=#true
+        goto "index.html"
+        fill "css=[id=t]" "${two}"
+        eval "JSON.parse(document.getElementById('t').value)" as=x reason="the page's own error quotes the value"
+        expect "1" eq 1
+    }
+}

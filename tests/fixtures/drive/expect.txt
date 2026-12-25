@@ -427,8 +427,8 @@ exec-press-shift-full            mode=exec doc=press-shift class=full exit=0
 # the code, the keys before it stay ok and the keys after it never run.
 exec-press-keys-light            mode=exec doc=press-keys class=light exit=0 records=press:9/key[1]|ok|pressed~a~(1/2),press:9/key[2]|ok|pressed~b~(2/2),press:10|ok|pressed~c
 exec-press-keys-full             mode=exec doc=press-keys class=full exit=0 records=press:9/key[1]|ok|pressed~a~(1/2),press:9/key[2]|ok|pressed~b~(2/2),press:10|ok|pressed~c
-exec-press-key-fails-light       mode=exec doc=press-key-fails class=light exit=3 codes=key-unsupported records=press:9/key[1]|ok|pressed~a~(1/3),press:9/key[2]|error|the~chord~"Nope"~names~no~dispatchable~key,press:9/key[3]|not-run
-exec-press-key-fails-full        mode=exec doc=press-key-fails class=full exit=3 codes=key-unsupported records=press:9/key[1]|ok|pressed~a~(1/3),press:9/key[2]|error|the~chord~"Nope"~names~no~dispatchable~key,press:9/key[3]|not-run
+exec-press-key-fails-light       mode=exec doc=press-key-fails class=light exit=3 codes=key-unsupported records=press:9/key[1]|ok|pressed~a~(1/3),press:9/key[2]|error|the~chord~"Nope"~names~no~dispatchable~key;~`press`~takes~one~key~per~argument,press:9/key[3]|not-run
+exec-press-key-fails-full        mode=exec doc=press-key-fails class=full exit=3 codes=key-unsupported records=press:9/key[1]|ok|pressed~a~(1/3),press:9/key[2]|error|the~chord~"Nope"~names~no~dispatchable~key;~`press`~takes~one~key~per~argument,press:9/key[3]|not-run
 # The waits and guards. The condition waits run on both classes over
 # the same cascade; the one duration wait runs at the default cap and
 # is a counted elision. The network-idle wait sits through a fetch that
@@ -1813,3 +1813,31 @@ exec-left-click-framed-webkit mode=exec doc=left-click class=full page=leftovers
 exec-left-fill-editor-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,webkit exit=0
 exec-left-fill-signed-firefox mode=exec doc=left-fill-signed class=full page=leftovers.html args=--engine,firefox exit=3 codes=action-no-effect
 exec-left-fill-signed-webkit mode=exec doc=left-fill-signed class=full page=leftovers.html args=--engine,webkit exit=3 codes=action-no-effect
+
+exec-thrown-value-full mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
+exec-thrown-value-firefox mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=4 secret=quiet-harbour-line-one
+exec-thrown-value-webkit mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=4 secret=quiet-harbour-line-one
+exec-thrown-fill-full mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
+exec-thrown-fill-firefox mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=4 secret=quiet-harbour-line-one
+exec-thrown-fill-webkit mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=4 secret=quiet-harbour-line-one
+exec-thrown-selector-full mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=operand-invalid secret=quiet-harbour-line-one
+exec-thrown-selector-firefox mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=4 secret=quiet-harbour-line-one
+exec-thrown-selector-webkit mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=4 secret=quiet-harbour-line-one
+
+exec-press-signs-field-full mode=exec doc=press-signs-field class=full page=signs.html exit=0
+exec-press-signs-field-light mode=exec doc=press-signs-field-light class=light page=signs.html exit=0
+exec-press-signs-field-firefox mode=exec doc=press-signs-field class=full page=signs.html args=--engine,firefox exit=0
+exec-press-signs-field-webkit mode=exec doc=press-signs-field class=full page=signs.html args=--engine,webkit exit=0
+exec-press-signs-editor-full mode=exec doc=press-signs-editor class=full page=signs.html exit=0
+exec-press-signs-editor-light mode=exec doc=press-signs-editor-light class=light page=signs.html exit=0
+exec-press-signs-editor-firefox mode=exec doc=press-signs-editor class=full page=signs.html args=--engine,firefox exit=0
+exec-press-signs-editor-webkit mode=exec doc=press-signs-editor class=full page=signs.html args=--engine,webkit exit=0
+exec-press-signs-keys mode=exec doc=press-signs-keys class=full page=signs.html exit=0
+
+exec-blank-secret mode=exec doc=blank-secret class=full page=blank.html args=--set,p=ab exit=0 secret=ab~cd
+exec-download-origin mode=exec doc=download-origin class=full exit=0 serves=1
+exec-thrown-trimmed-full mode=exec doc=thrown-trimmed class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
+exec-thrown-spaced-full mode=exec doc=thrown-spaced class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet~harbour~line~one
+exec-thrown-quoted-full mode=exec doc=thrown-quoted class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-har
+exec-thrown-tail-full mode=exec doc=thrown-tail class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=line-two
+exec-thrown-key-full mode=exec doc=thrown-key class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
