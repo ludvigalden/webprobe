@@ -5,10 +5,10 @@ probe "press-signs-keys" {
     page {
         goto "index.html"
         click "css=[id=i]"
-        press "." "Shift+." "Shift++" "+"
+        press "." "Shift+." "Shift++" "+" "Shift+å"
         value "css=[id=i]" as=v
         eval "keys.join(' ')" as=k reason="the keys the page heard"
-        expect "${v}" eq ".>++"
-        expect "${k}" eq "./190/Period >/190/Period +/187/Equal +/187/Equal"
+        expect "${v}" eq ".>++Å"
+        expect "${k}" eq "./190/Period >/190/Period +/187/Equal +/187/Equal Å/0/"
     }
 }

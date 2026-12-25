@@ -196,7 +196,16 @@ fn shift_of(character: char) -> char {
         other => SIGNS
             .iter()
             .find(|sign| sign.0 == other)
-            .map_or_else(|| other.to_ascii_uppercase(), |sign| sign.1),
+            .map_or_else(|| upper_of(other), |sign| sign.1),
+    }
+}
+
+/// A letter's one capital, `å`'s too; `ß` has none of one character.
+fn upper_of(character: char) -> char {
+    let mut upper = character.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(one), None) => one,
+        _ => character,
     }
 }
 
