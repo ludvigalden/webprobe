@@ -69,6 +69,17 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.9.1 (2026-12-25)
+
+Set the fields firefox and webkit left empty
+
+fill on a range, date, time or colour field on firefox and webkit sets it or
+fails; write a date as 2026-03-04, not in the browser's own format.
+
+#### Fixed
+
+- Set range, date and colour fields on firefox and webkit
+
 ### 0.9.0 (2026-12-24)
 
 Fail what a step did not actually do
@@ -107,66 +118,26 @@ password values are not read; a block's timeout holds clicks.
 
 Probes can now fail where they passed
 
-A step that did nothing, a page that cannot load and a window on another origin
-under external=block now fail. Light fails answers that are no page, and vet
-refuses more. See Breaking below before upgrading CI.
-
-#### Breaking
-
 - Fail an action or read on a page that cannot be loaded
+- Read an empty ledger root in `doctor`, and correct the docs
 - Judge each window's address under `guard external=block`
 - Redirect `http` as `fetch` does, and ask a field before filling it
 - Fail light's reads after no page, and name table cells by text
 - Refuse at vet a locator, a name or a check that cannot mean what it says
-- Say why a step came to nothing, and fail one that did nothing
-- An action on an element outside the window fails as `hit-test-empty`
-- End a `check` or `fill` that changed nothing as `action-no-effect`
-- The agent summary has one `code`, the exit's number
-- Firefox and webkit fail on the pages the classes fail on
-- Settle `back` and `forward`, and fail a history step that loaded nothing
-- `reload`, `back` and `forward` fail on an error page, as `goto` does
-- End a navigation `allow-hosts` refuses as `host-refused`, final
-- An error raised by a page the run has left is heard
-- A `goto` on the light class asks for its page once
-- `goto` on light fails on a file or a 304, as on full
-- `vet` refuses a list field's argument that its kind does not read
-- A check never passes over list items it cannot compare
-- `wait-network-idle` no longer passes on a page that keeps asking
-- `vet` refuses a check that compares a locator's own text
-- Patterns no address can match are refused; routes hold past workers
-- A session loses no command after an empty line
-- Breaking: --declared-automation replaces the flag's earlier name
-
-#### Added
-
-- Work in a running Chromium with `--attach 127.0.0.1:PORT`
-- Give a session `run` its own `headers` and a `reset`
-- Add allow-hosts to guard the hosts a page reaches, and the path filter
-- A run can install a missing lightpanda on first use when asked
-- Session commands name their output capture and report the failing step
-
-#### Changed
-
-- An attached browser's downloads reach the run, its cookies do not
-- A step no longer waits for the reader's next turn
-- A failed check records what it saw and what it wanted
-- A download on its way has all the time it takes
-- A failed `expect-focused` names what has the focus
-- A HAR holds the headers sent and got, without what signs in
-- Messages say where a run stopped and what to do next
-- Report an operand a check cannot compare as `operand-invalid`
-- A step says when the page asked a question that was answered no
-- A run-time pattern that does not compile is now pattern-invalid
-- The page kind and the embedded widget kinds carry neutral names
-
-#### Fixed
-
-- Read an empty ledger root in `doctor`, and correct the docs
+- Know a secret in more forms, and keep short fields of one hidden
 - `serve` never picks a port the browsers refuse to open
+- Say why a step came to nothing, and fail one that did nothing
 - A click that opens a page ends once that page is there
+- An action on an element outside the window fails as `hit-test-empty`
 - Pointer and key actions reach the element they name
 - An action meets the element it names, or says what kept it from it
+- End a `check` or `fill` that changed nothing as `action-no-effect`
+- The agent summary has one `code`, the exit's number
+- An attached run's page does not open the browser's debugging port
+- Work in a running Chromium with `--attach 127.0.0.1:PORT`
+- An attached browser's downloads reach the run, its cookies do not
 - What a context is given reaches its pages open beside
+- A step no longer waits for the reader's next turn
 - A cancel no longer waits for a slow server or a hung page
 - A cancelled `goto` no longer lands under the next command
 - A click that lands on another element than its target says so
@@ -177,31 +148,52 @@ refuses more. See Breaking below before upgrading CI.
 - `webprobe diff` reports a screenshot or download whose bytes changed
 - A `download` follows files from tabs, frames and scripts
 - Files of one name that arrive together are each kept
+- Firefox and webkit fail on the pages the classes fail on
+- A failed check records what it saw and what it wanted
 - An `upload` or `download` keeps a file name that is not ASCII
+- A download on its way has all the time it takes
 - Runs a restart or a kill left behind can be cleaned up
+- A failed `expect-focused` names what has the focus
 - A frame of another site is set up as its page is
 - Frames that change site under an `identity` never close the page
 - A `goto` or `reload` waits for its own page to load
 - Guards hear a page's frames of other sites and its workers
 - A guard judges what the last step of a page raised
+- A HAR holds the headers sent and got, without what signs in
+- Settle `back` and `forward`, and fail a history step that loaded nothing
+- `reload`, `back` and `forward` fail on an error page, as `goto` does
+- End a navigation `allow-hosts` refuses as `host-refused`, final
 - `expect-fields` judges a whole `http` answer
 - `wait-network-idle` settles beside a worker or a foreign frame
 - `cookies` after its context's page closed reads the whole jar
 - `label=` finds date, colour and file inputs and wrapped selects
 - A session fails on a forbidden request made between commands
+- An error raised by a page the run has left is heard
 - A failed block no longer changes how later steps are judged
 - A light download waits for its transfer to end
+- A `goto` on the light class asks for its page once
+- `goto` on light fails on a file or a 304, as on full
 - `back` and `forward` follow a redirect on the light class
 - `goto "about:blank"` works on the light class
+- `vet` refuses a list field's argument that its kind does not read
+- A check never passes over list items it cannot compare
 - A `list` without a `field` says that it only counts
 - Keep a matrix run whose axis value holds `=` or repeats
 - A browser killed for its memory is always named as such
+- Messages say where a run stopped and what to do next
 - A named page is come back to as it was left
+- `wait-network-idle` no longer passes on a page that keeps asking
 - `expect-no-request` hears frames, workers, sockets and tabs
+- Report an operand a check cannot compare as `operand-invalid`
+- `vet` refuses a check that compares a locator's own text
+- A page's text no longer passes for a line of the output
 - What the page throws as it is read ends as `eval-failed`
+- Patterns no address can match are refused; routes hold past workers
 - `pixels at=` takes the fractions of a pixel a `box` gives
 - A read that a navigation interrupts is asked of the next page
+- A page can no longer forge what webprobe reads from it
 - A `select` and a light session's `context` say which form works
+- A step says when the page asked a question that was answered no
 - A reset connection is no page, and a hung page is a failed step
 - Run the verb that follows `--runs-dir`
 - Two contexts of one run no longer share a page of the same name
@@ -209,20 +201,21 @@ refuses more. See Breaking below before upgrading CI.
 - `scroll to=bottom` moves the page, and no step acts on a moving one
 - A secret is withheld however its characters are escaped
 - A step's own timing is no longer taken for a secret
+- A secret is redacted as a form, HTML or JSON spells it
+- `secret=#true` hides a read that binds no name
+- A session loses no command after an empty line
+- Give a session `run` its own `headers` and a `reset`
 - A session's summary lists what limits its evidence
 - `expect-no-request` hears a tab that is sent on or stays empty
 - Compare whole numbers of any length exactly
+- Add allow-hosts to guard the hosts a page reaches, and the path filter
 - Stop an ended run's CPU reading from holding the queue shut
+- A run can install a missing lightpanda on first use when asked
+- A run-time pattern that does not compile is now pattern-invalid
+- Session commands name their output capture and report the failing step
+- The page kind and the embedded widget kinds carry neutral names
+- Breaking: --declared-automation replaces the flag's earlier name
 - Tools webprobe starts before a grant begin with the default mask
-
-#### Security
-
-- Know a secret in more forms, and keep short fields of one hidden
-- An attached run's page does not open the browser's debugging port
-- A page's text no longer passes for a line of the output
-- A page can no longer forge what webprobe reads from it
-- A secret is redacted as a form, HTML or JSON spells it
-- `secret=#true` hides a read that binds no name
 
 ### 0.6.0 (2026-12-13)
 
