@@ -1,0 +1,9 @@
+release webprobe version="0.9.5" channel=stable {
+    summary "Mask engine-named secret parts, named keys"
+    paragraph """
+        Parts of secrets named by engine errors are masked. On firefox and webkit, \
+        `press` takes `Space`, `Home`, `End`, `PageUp` and `PageDown`, and a page \
+        script that throws fails its step.
+        """
+    includes mask-engine-words-and-type-named-keys
+}

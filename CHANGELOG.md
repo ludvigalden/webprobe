@@ -69,6 +69,18 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.9.5 (2026-12-25)
+
+Mask engine-named secret parts, named keys
+
+Parts of secrets named by engine errors are masked. On firefox and webkit,
+`press` takes `Space`, `Home`, `End`, `PageUp` and `PageDown`, and a page script
+that throws fails its step.
+
+#### Fixed
+
+- Mask what an engine names of a secret; named keys
+
 ### 0.9.4 (2026-12-25)
 
 Mask secrets that were printed, type signs
@@ -95,12 +107,6 @@ that passed can now fail.
 ### 0.9.2 (2026-12-25)
 
 Fail probes that passed on unfinished work
-
-A click whose page does not load now fails on firefox and webkit, fill fails
-where the field does not hold the value, and cls and stability count a shift
-made just before. Probes that passed can now fail.
-
-#### Fixed
 
 - Count a shift made just before cls or stability is read
 - Fail a click whose page does not load on firefox and webkit
@@ -250,36 +256,9 @@ Text waits, history commit, luminance, captures
 - A source that leaves a process on its output has not answered
 - wait-text waits for an element's text to satisfy a comparison
 
-### 0.4.0 (2026-12-13)
-
-Fetch to file, secrets by reference, more checks
-
-- Check that every regex match in a text satisfies a comparison
-- Refuse a bad literal matches pattern at vet; describe it as unanchored
-- Bind a default for a let whose reference names an absent key
-- A run with no managed browser names the install command
-- Take a matrix axis's values from a host file read before the lease
-- Quote field names in references and filter or interpolate json-paths
-- Children take signals, a step ends what it left, a fetch by origin
-- each iterates JSON records and objects, with addressable fields
-- eval awaits a promise on full and refuses one by name on light
-- expect-no-request checks that no matching request is sent
-- Fetch keeps its session on its site, bounds waits, checks body length
-- http binds a manual redirect's 3xx and a binary answer's bytes and head
-- A step's label takes its references' values when it runs
-- A list a path names compares under count-eq and contains-any at run time
-- A response read-back binds the browser's headers and JSON body fields
-- The latest matching route wins, and route takes method= and body=
-- A secret binds only a whole answer, never one the step cut short
-- Secrets by reference fail closed on a source's status and answer
-- Secret sources take SIGTERM, refuse huge answers, resolve each ref once
-- The session reader refuses every field the wire contract types wrongly
-- Fetch a response body to a file byte-exact, whole and within a ceiling
-- Name a secret by reference: from op, the environment or a command
-- Solve challenges and CAPTCHAs by default when a CapSolver key is set
-
 ### Older releases
 
+- 0.4.0 (2026-12-13): Fetch to file, secrets by reference, more checks
 - 0.3.0 (2026-12-09): Schema v2 (breaking), cookie jars, HTML capture
 - 0.2.0 (2026-11-24): Hostname mapping, TLS fronts, cgroup v1 hosts
 - 0.1.0 (2026-11-15): Baseline of the webprobe command line
