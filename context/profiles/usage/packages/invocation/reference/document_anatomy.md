@@ -145,7 +145,11 @@ document declares (whose place the network proxy would take), the
 router alone guards, so a request it never sees is not stopped;
 WebRTC's UDP, which takes no proxy, on either class; a name in the
 list that resolves to a private address (the list judges names, not
-addresses); and what an allowed host fetches or proxies itself. At
+addresses); and what an allowed host fetches or proxies itself. A
+window the page opens that no `popup` block wraps is kept by the network
+alone: a refused request of its own, its document included, fails no
+check, and where it has an address of its own prints no
+`guard/allow-hosts` line. At
 the network the list is a little wider than at the router, for the
 requests the router never sees: a bypass rule takes `*.` at any depth
 (`*.a.test` also admits `b.c.a.test`) and any scheme on its port (an

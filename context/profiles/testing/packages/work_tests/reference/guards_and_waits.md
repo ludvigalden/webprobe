@@ -50,10 +50,12 @@ guard console=fail page-error=fail csp-violation=warn external=block
   recorded as a `guard/popup` warning; the run is judged on its own
   checks. Under `external=block` it is a failure: what it asks for is
   not heard, a blank window the page writes into included, so wrap it in
-  a `popup` block. `allow-hosts` still keeps such a window from another
-  host, but prints no `guard/allow-hosts` line for it: only the popup's
-  own record says it was there. Light cannot see popups at all, so a
-  light run declares `popups-unobservable-on-light` instead.
+  a `popup` block. On its own, `allow-hosts` keeps such a window from
+  another host (not WebRTC's UDP, nor beside a declared `proxy`), but the
+  run does not fail for it, and a window with an address of its own gets
+  no `guard/allow-hosts` line; what a blank window the page writes into
+  asks for is usually counted in that warning. Light cannot see popups at
+  all, so a light run declares `popups-unobservable-on-light` instead.
 - Shared guard settings belong in a consumer fragment or a document
   template, not in each journey by hand.
 
