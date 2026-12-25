@@ -1,0 +1,10 @@
+release webprobe version="0.9.2" channel=stable {
+    summary "Fail probes that passed on unfinished work"
+    paragraph """
+        A click whose page does not load now fails on firefox and webkit, fill fails \
+        where the field does not hold the value, and cls and stability count a shift \
+        made just before. Probes that passed can now fail.
+        """
+    includes count-movement-before-a-read fail-unloaded-pages-on-engines
+    sealed at="e19d7f7f6560b49db9d2587a11c849d387278020"
+}

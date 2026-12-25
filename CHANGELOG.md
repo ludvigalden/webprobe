@@ -69,6 +69,19 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.9.2 (2026-12-25)
+
+Fail probes that passed on unfinished work
+
+A click whose page does not load now fails on firefox and webkit, fill fails
+where the field does not hold the value, and cls and stability count a shift
+made just before. Probes that passed can now fail.
+
+#### Fixed
+
+- Count a shift made just before cls or stability is read
+- Fail a click whose page does not load on firefox and webkit
+
 ### 0.9.1 (2026-12-25)
 
 Set the fields firefox and webkit left empty
@@ -102,12 +115,6 @@ under external=block. The solving key can be named in 1Password.
 ### 0.8.0 (2026-12-24)
 
 Click only what a person could click
-
-Probes that passed before can now fail: a click waits, then fails, on what a
-person could not click; a failed console.assert is a console error; attached
-password values are not read; a block's timeout holds clicks.
-
-#### Breaking
 
 - Refuse to read a password value in an attached browser
 - Hold the steps of a block to its timeout
@@ -326,6 +333,6 @@ Hostname mapping, TLS fronts, cgroup v1 hosts
 - Serve on IPv4 alone where a host has no IPv6 loopback
 - Drop the removed generator task from the protocol file headers
 
-### 0.1.0 (2026-11-15)
+### Older releases
 
-Baseline of the webprobe command line
+- 0.1.0 (2026-11-15): Baseline of the webprobe command line
