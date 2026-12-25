@@ -107,6 +107,20 @@ fn answer(t: &Transport) {
     });
 }
 
+/// Whether a load WebKit gave up on was one that brings no page: stopped
+/// or superseded, an answer that is no document (a 204, a file), or a
+/// scheme it does not show (`tel:`, `ftp:`).
+fn brings_no_page(why: &str) -> bool {
+    [
+        "cancel",
+        "Frame load interrupted",
+        "can\u{2019}t be shown",
+        "FTP URLs",
+    ]
+    .iter()
+    .any(|of| why.contains(of))
+}
+
 /// What a page stood on when a navigation began.
 struct Standing {
     target: Option<String>,
@@ -627,7 +641,7 @@ impl Wk {
         if let Some((_, why)) = self
             .refusals
             .iter()
-            .find(|(of, why)| of == page && !why.contains("cancel"))
+            .find(|(of, why)| of == page && !brings_no_page(why))
         {
             return Arrival::Failed(why.clone());
         }
