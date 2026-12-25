@@ -870,14 +870,15 @@ impl Wk {
                 (other, code, other)
             }
         };
+        let physical = match name {
+            " " => "Space",
+            name if name.len() > 1 => name,
+            _ => "",
+        };
         let mut down = json!({
             "type": "keyDown",
             "key": name,
-            "code": match name {
-                " " => "Space",
-                name if name.len() > 1 => name,
-                _ => "",
-            },
+            "code": physical,
             "windowsVirtualKeyCode": code,
         });
         if !text.is_empty() {
@@ -889,7 +890,12 @@ impl Wk {
             t,
             page,
             "Input.dispatchKeyEvent",
-            json!({ "type": "keyUp", "key": name, "windowsVirtualKeyCode": code }),
+            json!({
+                "type": "keyUp",
+                "key": name,
+                "code": physical,
+                "windowsVirtualKeyCode": code,
+            }),
         )?;
         Ok(())
     }

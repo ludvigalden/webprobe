@@ -1853,3 +1853,5 @@ exec-named-parsed-webkit mode=exec doc=named-parsed class=full page=named.html h
 exec-named-run-webkit mode=exec doc=named-run class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,webkit exit=3 codes=eval-failed secret=madeupone
 exec-engine-named-keys-webkit mode=exec doc=engine-named-keys class=full page=named-keys.html args=--engine,webkit exit=0
 exec-engine-selector-webkit mode=exec doc=engine-selector class=full page=named-keys.html args=--engine,webkit exit=3 codes=operand-invalid
+exec-engine-unready-firefox mode=exec doc=engine-unready class=full page=unready.html args=--engine,firefox exit=3 codes=eval-failed
+exec-engine-unready-webkit mode=exec doc=engine-unready class=full page=unready.html args=--engine,webkit exit=3 codes=eval-failed

@@ -605,6 +605,7 @@ impl BrowserDriver for EnginePage {
         };
         outcome.map_err(|error| match error {
             Error::Protocol(why) => PageError::NavigationFailed(why),
+            Error::Threw(why) => self.threw(&why),
             other => crate::page::deadline(other, "the navigation", timeout),
         })?;
         self.frames.clear();
@@ -654,6 +655,7 @@ impl BrowserDriver for EnginePage {
         };
         outcome.map_err(|error| match error {
             Error::Protocol(why) => PageError::NavigationFailed(why),
+            Error::Threw(why) => self.threw(&why),
             other => crate::page::deadline(other, "the navigation", timeout),
         })?;
         self.frames.clear();

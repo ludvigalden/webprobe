@@ -10,6 +10,6 @@ probe "engine-named-keys" {
         press "Home"
         press "Space"
         text "css=#o" as=a
-        expect "${a}" eq "[PageDown|PageDown|34][PageUp|PageUp|33][End|End|35][Home|Home|36][ |Space|32]"
+        expect "${a}" eq "[PageDown|PageDown|34](PageDown)[PageUp|PageUp|33](PageUp)[End|End|35](End)[Home|Home|36](Home)[ |Space|32](Space)"
     }
 }

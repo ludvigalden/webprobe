@@ -1,0 +1,9 @@
+// A page script that throws during the load wait fails the step.
+probe "engine-unready" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        expect "1" eq 1
+    }
+}
