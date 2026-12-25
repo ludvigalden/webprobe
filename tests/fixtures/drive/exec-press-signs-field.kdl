@@ -1,0 +1,12 @@
+// Signs are typed as the keys they are.
+probe "press-signs-field" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        click "css=[id=i]"
+        press "a" "." "," "-" "'" "/" ";" "[" "!" "+" "å" "€" "b"
+        value "css=[id=i]" as=v
+        expect "${v}" eq "a.,-'/;[!+å€b"
+    }
+}

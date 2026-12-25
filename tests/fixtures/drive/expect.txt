@@ -1823,3 +1823,13 @@ exec-thrown-fill-webkit mode=exec doc=thrown-fill class=full page=throws.html ar
 exec-thrown-selector-full mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=operand-invalid secret=quiet-harbour-line-one
 exec-thrown-selector-firefox mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=4 secret=quiet-harbour-line-one
 exec-thrown-selector-webkit mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=4 secret=quiet-harbour-line-one
+
+exec-press-signs-field-full mode=exec doc=press-signs-field class=full page=signs.html exit=0
+exec-press-signs-field-light mode=exec doc=press-signs-field-light class=light page=signs.html exit=0
+exec-press-signs-field-firefox mode=exec doc=press-signs-field class=full page=signs.html args=--engine,firefox exit=0
+exec-press-signs-field-webkit mode=exec doc=press-signs-field class=full page=signs.html args=--engine,webkit exit=0
+exec-press-signs-editor-full mode=exec doc=press-signs-editor class=full page=signs.html exit=0
+exec-press-signs-editor-light mode=exec doc=press-signs-editor-light class=light page=signs.html exit=0
+exec-press-signs-editor-firefox mode=exec doc=press-signs-editor class=full page=signs.html args=--engine,firefox exit=0
+exec-press-signs-editor-webkit mode=exec doc=press-signs-editor class=full page=signs.html args=--engine,webkit exit=0
+exec-press-signs-keys mode=exec doc=press-signs-keys class=full page=signs.html exit=0
