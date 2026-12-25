@@ -844,8 +844,10 @@ read-only, not shown (`type=hidden` too), inert or behind an open modal
 dialog is waited for as a `click` waits, then ends as `action-no-effect`
 and keeps what it held, and so does a `select` of a disabled option
 (where two match, the first one enabled is chosen). So it is on every
-engine; the range refusal is light's and chromium's. A field that is
-read-only until it takes the focus is filled. A text longer than the field's `maxlength` or
+engine. A field that is read-only until it takes the focus is filled.
+Firefox and webkit set a range, colour, date or time field rather than
+typing into it, and end `action-no-effect` where it does not hold the
+value. A text longer than the field's `maxlength` or
 shorter than its `minlength` is set, and the step says that a person
 could not (the browser holds a form back only after a person's typing,
 so a form a person could not send is sent). `fill` asks the page's `beforeinput` for each

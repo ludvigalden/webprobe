@@ -46,6 +46,19 @@ pub struct EnginePage {
     cancel: crate::cancel::Cancel,
 }
 
+/// Set a field that takes no typed text with the input's own setter,
+/// and answer what it then holds (`s`) beside what a copy makes of the
+/// value (`w`); `v` of any other field, which is typed into.
+const SET_UNTYPED: &str = "\
+     if(!(e.tagName==='INPUT'&&/^(range|color|date|time|datetime-local|month|week)$/.test(e.type)))\
+     return JSON.stringify({v:1});\
+     const c=e.cloneNode(true);c.value=VALUE;e.focus();\
+     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,VALUE);\
+     const held=e.value;\
+     e.dispatchEvent(new Event('input',{bubbles:true}));\
+     e.dispatchEvent(new Event('change',{bubbles:true}));\
+     return JSON.stringify({s:held,w:c.value});";
+
 impl EnginePage {
     /// The page over a proved engine driver.
     pub fn new(driver: EngineDriver) -> Self {
@@ -921,6 +934,20 @@ impl BrowserDriver for EnginePage {
         let refuses = crate::page::FIELD_REFUSES.replace("VALUE", &crate::interact::quote(value)?);
         let asked = self.act_checked(target, &refuses)?;
         crate::page::not_refused(target, &asked)?;
+        // A slider, a colour and a date or time take no typed text here:
+        // they are set, and the step fails where that does not hold.
+        let set = self.act_checked(
+            target,
+            &SET_UNTYPED.replace("VALUE", &crate::interact::quote(value)?),
+        )?;
+        if let Some(held) = set.get("s").and_then(Json::as_str) {
+            if set.get("w").and_then(Json::as_str) != Some(held) {
+                return Err(PageError::NoEffect(format!(
+                    "{target} did not take the value: it holds {held:?}"
+                )));
+            }
+            return Ok(held.to_owned());
+        }
         self.act_checked(
             target,
             "e.focus();e.select&&e.select();return JSON.stringify({v:1});",

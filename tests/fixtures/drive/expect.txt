@@ -1710,3 +1710,7 @@ exec-act-turns-full mode=exec doc=act-turns page=act-turns.html class=full exit=
 exec-act-turns-firefox mode=exec doc=act-turns page=act-turns.html class=full exit=3 codes=action-no-effect stdout=is%20disabled args=--engine,firefox
 exec-act-turns-webkit mode=exec doc=act-turns page=act-turns.html class=full exit=3 codes=action-no-effect stdout=is%20disabled args=--engine,webkit
 exec-act-map-light mode=exec doc=act-map page=act-map.html exit=0
+# A field that takes no typed text is set on every engine.
+exec-set-fields-full    mode=exec doc=set-fields page=set-fields.html class=full exit=0
+exec-set-fields-firefox mode=exec doc=set-fields page=set-fields.html class=full exit=0 args=--engine,firefox
+exec-set-fields-webkit  mode=exec doc=set-fields page=set-fields.html class=full exit=0 args=--engine,webkit

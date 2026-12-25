@@ -1,0 +1,11 @@
+<!doctype html>
+<title>set fields</title>
+<input type=range id=range min=-5 max=5 value=0>
+<input type=date id=date>
+<input type=time id=time>
+<input type=datetime-local id=moment>
+<input type=color id=color>
+<p id=heard></p>
+<script>
+  addEventListener("change", (event) => { heard.textContent += event.target.id + " "; });
+</script>

@@ -50,8 +50,10 @@ guard console=fail page-error=fail csp-violation=warn external=block
   recorded as a `guard/popup` warning; the run is judged on its own
   checks. Under `external=block` it is a failure: what it asks for is
   not heard, a blank window the page writes into included, so wrap it in
-  a `popup` block. Light cannot see popups at all, so a light run
-  declares `popups-unobservable-on-light` instead.
+  a `popup` block. `allow-hosts` still keeps such a window from another
+  host, but prints no `guard/allow-hosts` line for it: only the popup's
+  own record says it was there. Light cannot see popups at all, so a
+  light run declares `popups-unobservable-on-light` instead.
 - Shared guard settings belong in a consumer fragment or a document
   template, not in each journey by hand.
 

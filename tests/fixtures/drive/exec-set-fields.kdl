@@ -1,0 +1,25 @@
+// A slider, a date, a time and a colour take no typed text on every
+// engine: a fill sets them, the page hears it, or the step fails.
+probe "set-fields" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        fill "css=#range" "-2"
+        fill "css=#date" "2026-02-03"
+        fill "css=#time" "13:45"
+        fill "css=#moment" "2026-02-03T13:45"
+        fill "css=#color" "#336699"
+        value "css=#range" as=range
+        expect "${range}" eq "-2"
+        value "css=#date" as=date
+        expect "${date}" eq "2026-02-03"
+        value "css=#time" as=time
+        expect "${time}" eq "13:45"
+        value "css=#moment" as=moment
+        expect "${moment}" eq "2026-02-03T13:45"
+        value "css=#color" as=color
+        expect "${color}" eq "#336699"
+        wait-text "css=#heard" contains "range date time moment color"
+    }
+}
