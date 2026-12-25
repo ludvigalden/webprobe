@@ -327,8 +327,12 @@ pub(crate) fn axe_bundle(spawner: &dyn Launcher, deadline: Duration) -> Result<S
         other => Err(Failure::coded(
             Code::NodePackageFailed,
             format!(
-                "{AXE_CORE_SPEC} did not resolve through {}: exit {other:?}; {}",
+                "{AXE_CORE_SPEC} did not resolve through {}: {}; {}",
                 toolchain.runner.display(),
+                other.map_or_else(
+                    || "a signal ended it".to_owned(),
+                    |code| format!("exit {code}")
+                ),
                 tail(&err)
             ),
         )),

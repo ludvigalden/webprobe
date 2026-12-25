@@ -4299,6 +4299,7 @@ impl Interp<'_, '_> {
             }
             Err(HttpFailure::Status(why, status)) => {
                 let retry = status_retryable(u64::from(status));
+                let why = format!("{why} (`capture=#true` keeps such an answer)");
                 return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
             }
             Err(HttpFailure::Other(why, retry)) => {
@@ -9443,7 +9444,10 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::KeyUnknown(chord) => {
             return Some((
                 Code::KeyUnsupported,
-                format!("the chord {chord:?} names no dispatchable key"),
+                format!(
+                    "the chord {chord:?} names no dispatchable key; `press` takes one key per \
+                     argument"
+                ),
             ));
         }
         PageError::CapabilityRefused(capability) => {

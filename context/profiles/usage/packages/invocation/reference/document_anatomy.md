@@ -887,6 +887,14 @@ mask with `press`. `fill "css=#q" ""` clears a field.
 `select "css=#country" "SE"` chooses by the option's value; `by=label`
 by the text a reader sees.
 
+What a step does not say: a window that closes itself (a payment or
+sign-in window) is waited for with `wait-at-least`, since `wait` and
+`retry-until` end `page-gone` with it; a `download` the server answers
+5xx names no status and is not retried; `http` drops the document's own
+headers on a redirect to another origin, and nothing says so; a fired
+`guard …="warn"` is counted as a check site that was not executed; and a
+`leak scan hit` names no value, so mark what holds it `secret=#true`.
+
 `cls`, `stability-arm` and `stability` are full-class reads of the page's
 movement. `cls` and `stability` let the page draw a frame first, so what
 moved just before them is counted; `cls` leaves out a shift right after

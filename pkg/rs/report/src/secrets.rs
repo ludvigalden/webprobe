@@ -970,7 +970,10 @@ fn respelled(value: &str) -> Vec<String> {
         .chars()
         .filter(|c| !matches!(c, '\n' | '\r' | '\t'))
         .collect();
-    let mut spelled = vec![one_space, no_breaks];
+    // A run of blanks read as one may leave a value under the floor that
+    // was not under it: two words of it are still no chance match.
+    let shorter = value.len() >= FLOOR;
+    let mut spelled = vec![no_breaks];
     if value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
@@ -978,5 +981,8 @@ fn respelled(value: &str) -> Vec<String> {
         spelled.push(value.to_ascii_lowercase());
     }
     spelled.retain(|text| text != value && text.len() >= FLOOR);
+    if shorter && one_space != value && one_space.len() >= FLOOR - 2 {
+        spelled.push(one_space);
+    }
     spelled
 }

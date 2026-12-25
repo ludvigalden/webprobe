@@ -1833,3 +1833,5 @@ exec-press-signs-editor-light mode=exec doc=press-signs-editor-light class=light
 exec-press-signs-editor-firefox mode=exec doc=press-signs-editor class=full page=signs.html args=--engine,firefox exit=0
 exec-press-signs-editor-webkit mode=exec doc=press-signs-editor class=full page=signs.html args=--engine,webkit exit=0
 exec-press-signs-keys mode=exec doc=press-signs-keys class=full page=signs.html exit=0
+
+exec-blank-secret mode=exec doc=blank-secret class=full page=blank.html args=--set,p=ab exit=0 secret=ab~cd

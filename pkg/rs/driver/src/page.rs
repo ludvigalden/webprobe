@@ -1788,8 +1788,13 @@ impl CdpPage {
                 && self.shows_nothing()?
             {
                 return Err(PageError::NavigationFailed(format!(
-                    "the light browser shows nothing of this {kind:?} answer: read it with \
-                         `http`, or use class full"
+                    "the light browser shows nothing of {} answer: read it with `http`, or \
+                         use class full",
+                    if kind.is_empty() {
+                        "an untyped".to_owned()
+                    } else {
+                        format!("this {kind:?}")
+                    }
                 )));
             }
             Ok(())

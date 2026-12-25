@@ -329,7 +329,12 @@ pub fn run() -> ExitCode {
                 .options
                 .iter()
                 .find_map(|o| o.strip_prefix("secret="))
-                .map(|values| values.split(',').map(str::to_owned).collect())
+                .map(|values| {
+                    values
+                        .split(',')
+                        .map(|value| value.replace('~', " "))
+                        .collect()
+                })
                 .unwrap_or_default(),
             tree_secret: row
                 .options
