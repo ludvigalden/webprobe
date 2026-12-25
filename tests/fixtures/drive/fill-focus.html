@@ -7,6 +7,7 @@
 <heard-field id="heard"></heard-field>
 <span><input id="busy" onfocus="this.readOnly = true; setTimeout(() => { this.readOnly = false; }, 300)"></span>
 <wrapped-range id="slider"></wrapped-range>
+<counted-date id="counted"></counted-date>
 <script>
 function swap(field) {
   if (field.dataset.swapped) return;
@@ -39,6 +40,15 @@ customElements.define('wrapped-range', class extends HTMLElement {
     this.attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input type="range">';
   }
   get value() { return Number(this.shadowRoot.firstChild.value); }
+  set value(text) { this.shadowRoot.firstChild.value = text; }
+});
+// Its value is a number, and `NaN` where the field holds no date.
+customElements.define('counted-date', class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input type="date">';
+  }
+  get value() { return this.shadowRoot.firstChild.valueAsNumber; }
   set value(text) { this.shadowRoot.firstChild.value = text; }
 });
 customElements.define('wrapped-date', class extends HTMLElement {

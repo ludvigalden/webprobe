@@ -57,7 +57,7 @@ const SET_OWN: &str = "\
      let o=e,d;while(o&&!(d=Object.getOwnPropertyDescriptor(o,'value')))o=Object.getPrototypeOf(o);\
      if(!(d&&d.set))return JSON.stringify({t:1});\
      try{e.value=VALUE;\
-     if(VALUE!==''&&(e.value===''||e.value==null))return JSON.stringify({t:1});\
+     if(VALUE!==''&&!e.value&&!(e.value===0&&Number(VALUE)===0))return JSON.stringify({t:1});\
      e.dispatchEvent(new Event('input',{bubbles:true}));\
      e.dispatchEvent(new Event('change',{bubbles:true}));}\
      catch(_e){return JSON.stringify({t:1});}\

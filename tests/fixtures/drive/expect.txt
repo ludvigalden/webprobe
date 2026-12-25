@@ -1770,3 +1770,5 @@ exec-fill-focus-zero-firefox mode=exec doc=fill-focus class=full page=fill-focus
 exec-click-unloaded-lost-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=lost],--engine,webkit exit=0
 exec-fill-focus-busy-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=busy,--set,text=hello,--engine,webkit exit=0
 exec-fill-focus-zero-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=slider,--set,text=0,--engine,webkit exit=0
+exec-fill-focus-counted-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=counted,--set,text=tomorrow,--engine,firefox exit=3 codes=action-no-effect
+exec-fill-focus-counted-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=counted,--set,text=tomorrow,--engine,webkit exit=3 codes=action-no-effect
