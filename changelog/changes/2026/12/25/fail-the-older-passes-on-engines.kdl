@@ -1,0 +1,16 @@
+change fail-the-older-passes-on-engines {
+    summary "Fail or fix eight older ways a probe passed wrongly"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "7680e0808685f14da9199595319afca4197c8bcb"
+    commit "10ab8aaa60a58e0a6b44b134370fb449e54e4883"
+    commit "4d4cdc60ac9672310e2be8cc19d5e9c867f8b83a"
+    detail """
+        On firefox and webkit: `press` sends the key named, `Tab` no longer Enter; a \
+        click in a frame lands there; another page's `goto` forgets nothing; a webkit \
+        dialog or popup no longer ends the run, and an unresolved name fails. `fill` \
+        fails where the field never got the value, and `cls` and `stability` are \
+        refused inside `in-frame`. Probes that passed before can now fail.
+        """
+}
