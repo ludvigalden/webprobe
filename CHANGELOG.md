@@ -2,6 +2,17 @@
 
 ## es
 
+### 0.6.0 (2026-12-24)
+
+Accept the webprobe 0.9 binary
+
+The es packages accept the webprobe 0.9 binary only; a 0.8 binary is no longer
+accepted.
+
+#### Breaking
+
+- Accept the webprobe 0.9 binary
+
 ### 0.5.0 (2026-12-24)
 
 Accept the webprobe 0.8 binary
@@ -37,11 +48,6 @@ cancelled, take request headers, and report its output and failed step.
 
 Accept the 0.3 binary and install from git
 
-es 0.3.1 accepts the webprobe 0.3 binary released beside it, which es 0.3.0
-refused, and webprobe-vitest now installs from a git tag with core as its peer.
-
-#### Fixed
-
 - The es packages accept the 0.3 binary and install from git by path
 
 ### 0.3.0 (2026-12-09)
@@ -62,6 +68,25 @@ Hostname mapping and TLS fronts in run
 Baseline of the TypeScript packages
 
 ## webprobe
+
+### 0.9.0 (2026-12-24)
+
+Fail what a step did not actually do
+
+Probes that passed before can now fail: fill and select on fields a person could
+not set; url reads on an error page; input to a deaf tab; unwrapped windows
+under external=block. The solving key can be named in 1Password.
+
+#### Breaking
+
+- Fill and select only what a person could
+- Fail input to a tab an app link left deaf
+- Fail an unwrapped window under external=block
+- Fail a url read of a page that did not load
+
+#### Added
+
+- Read the solving key from the 1Password item a file names
 
 ### 0.8.0 (2026-12-24)
 
@@ -202,12 +227,6 @@ refuses more. See Breaking below before upgrading CI.
 ### 0.6.0 (2026-12-13)
 
 Budget shares for single-tenant hosts
-
-A single-tenant host such as a CI runner sets the lease budget's shares of its
-memory and CPU with WEBPROBE_BUDGET_MEMORY_PERCENT and
-WEBPROBE_BUDGET_CPU_PERCENT, so a 2-core runner fits a full browser.
-
-#### Added
 
 - Set the lease budget's shares of a single-tenant host
 

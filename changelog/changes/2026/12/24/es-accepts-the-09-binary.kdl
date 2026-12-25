@@ -1,0 +1,11 @@
+change es-accepts-the-09-binary {
+    summary "Accept the webprobe 0.9 binary"
+    category breaking
+    impact public
+    touches "pkg/es/core" "context"
+    commit "4778a1705829141a8d8eb90a5956f331e6a14c55"
+    detail """
+        The es packages accept the webprobe 0.9 binary only; a 0.8 binary is no longer \
+        accepted.
+        """
+}

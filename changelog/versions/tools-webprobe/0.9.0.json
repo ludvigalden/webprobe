@@ -1,0 +1,94 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "191e7e604c206ea95b420816bf36110f4d842da5",
+        "21afeddc8bc9411b798488bbc42c5ff56cb09df8",
+        "ff3aeb291c5c51a6e4f1e4d1ff926630f1c5c01b"
+      ],
+      "id": "fill-and-select-as-a-person",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "f7eb753bb0a55b9ab9e156a49d507ffb8660f69f",
+        "ff3aeb291c5c51a6e4f1e4d1ff926630f1c5c01b"
+      ],
+      "id": "input-to-a-deaf-tab-fails",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "6ea92956fd64fbd39a3971065550d3c6270026a1",
+        "92f1b55a37421f4b47ee5abe93bd6ac0715688bf",
+        "dc2d38950d57427f3aa58727d79f5c6b34d22da0"
+      ],
+      "id": "solver-key-from-a-named-item",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "21afeddc8bc9411b798488bbc42c5ff56cb09df8",
+        "8167f15ac619f3ccbb6e2fb26cb19d02fa7a5fe8",
+        "ff3aeb291c5c51a6e4f1e4d1ff926630f1c5c01b"
+      ],
+      "id": "unwrapped-window-fails-under-block",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "6cd42242107eba390977476566504127fe2ee767"
+      ],
+      "id": "url-reads-of-an-error-page-fail",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:2f7e626e4ee18abdbde559ae33d23b07732e7f7027ecb46a823b9b8856654213",
+  "heads": [
+    "21afeddc8bc9411b798488bbc42c5ff56cb09df8"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:4113169242a9d618ba9c2fcde95d612da22f101da18fb7b1510f40044f78c62a",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "21afeddc8bc9411b798488bbc42c5ff56cb09df8",
+  "release": "changelog/releases/2026/12/24/webprobe-0.9.0.kdl",
+  "schema": 2,
+  "version": "0.9.0"
+}

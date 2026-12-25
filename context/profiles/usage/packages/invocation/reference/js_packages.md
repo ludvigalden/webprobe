@@ -35,7 +35,7 @@ The packages ship TypeScript source (their `exports` map points at
 no build step.
 
 Each `es` release accepts the binary of the `webprobe` release beside
-it: `SUPPORTED_BINARY_RANGE` (`^0.8` today) is one minor line of the
+it: `SUPPORTED_BINARY_RANGE` (`^0.9` today) is one minor line of the
 binary, and the `webprobe.esrange` lint fails when it no longer covers
 the version in `Cargo.toml`.
 
