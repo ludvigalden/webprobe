@@ -58,7 +58,8 @@ const SET_OWN: &str = "\
      if(!(d&&d.set))return JSON.stringify({t:1});\
      try{const b=e.value;e.value=VALUE;\
      if(VALUE!==''&&((!e.value&&!(e.value===0&&Number(VALUE)===0))\
-     ||(e.value===b&&String(b)!==VALUE&&Number(VALUE)!==b)))return JSON.stringify({t:1});\
+     ||(e.value===b&&Number(VALUE)!==b\
+     &&String(b).toLowerCase()!==VALUE.toLowerCase())))return JSON.stringify({t:1});\
      e.dispatchEvent(new Event('input',{bubbles:true}));\
      e.dispatchEvent(new Event('change',{bubbles:true}));}\
      catch(_e){return JSON.stringify({t:1});}\
@@ -66,7 +67,10 @@ const SET_OWN: &str = "\
 
 /// What the typed field holds; `n` where nothing came to it.
 const TYPED: &str = "\
-     if(VALUE!==''&&!window.__webprobeTyped&&e.value===window.__webprobeHeld&&e.value!==VALUE)\
+     const h=e.value===undefined?e.textContent:e.value,\
+     N=s=>String(s).toLowerCase().replace(/[^\\p{L}\\p{N}]/gu,'');\
+     if(VALUE!==''&&!window.__webprobeTyped&&h===window.__webprobeHeld&&h!==VALUE\
+     &&!(N(VALUE)!==''&&N(h)===N(VALUE)))\
      return JSON.stringify({n:1});return JSON.stringify({v:e.value});";
 
 /// Focus the field and select what it holds; `gone` when the page put
@@ -75,7 +79,7 @@ const SELECTED: &str = "e.focus();\
      if(!P(e,'isConnected'))return JSON.stringify({gone:1});\
      e.select&&e.select();\
      window.__webprobeTyped=0;e.addEventListener('input',()=>{window.__webprobeTyped=1},true);\
-     window.__webprobeHeld=e.value;return JSON.stringify({v:1});";
+     window.__webprobeHeld=e.value===undefined?e.textContent:e.value;return JSON.stringify({v:1});";
 
 /// How long an action is followed into the page it opens. A read that
 /// comes while the page is still on its way waits on.
@@ -391,6 +395,10 @@ fn raw_key(spelling: &str) -> Result<String, PageError> {
 }
 
 impl BrowserDriver for EnginePage {
+    fn arm_redaction(&mut self, redact: crate::transport::Redact) {
+        self.driver.transport.redact_with(redact);
+    }
+
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
         self.driver.transport.cancel_with(cancel.clone());
         self.cancel = cancel;

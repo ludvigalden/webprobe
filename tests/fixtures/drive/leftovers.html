@@ -7,6 +7,8 @@
 <button id="popup" onclick="window.open('about:blank'); heard.textContent = 'done'">popup</button>
 <a id="port" href="http://127.0.0.1:9/">a blocked port</a>
 <iframe id="frame" srcdoc="<button onclick='parent.heard.textContent = &quot;done&quot;'>inside</button>"></iframe>
+<button id="framed" onclick="frame.removeAttribute('srcdoc'); frame.src = 'http://127.0.0.1:9/'; heard.textContent = 'done'">frame elsewhere</button>
+<div id="editor" contenteditable></div><upper-value id="upper"></upper-value>
 <input id="moved" onfocus="more.focus()"><input id="cancelled"><input id="emptied"><kept-value id="kept"></kept-value>
 <script>
 form.onsubmit = (event) => { event.preventDefault(); heard.textContent = 'sent'; };
@@ -18,5 +20,12 @@ emptied.oninput = () => { emptied.value = ''; };
 customElements.define('kept-value', class extends HTMLElement {
   get value() { return 'old'; }
   set value(text) {}
+});
+// Writes what is typed itself, as a rich text editor does.
+editor.addEventListener('beforeinput', (event) => { event.preventDefault(); editor.textContent = event.data; });
+// Holds its value in capitals.
+customElements.define('upper-value', class extends HTMLElement {
+  get value() { return this.held ?? 'ABC'; }
+  set value(text) { this.held = String(text).toUpperCase(); }
 });
 </script></body></html>

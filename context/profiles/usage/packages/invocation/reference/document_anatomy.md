@@ -521,7 +521,9 @@ refused the address. A page such a step opens that does load is not judged
 by its status, a 404 among them: check what it shows. On firefox and
 webkit a `click` or `press` follows the page it opens for 5 s and a read
 waits on for it within its own bound; an error status with no body is
-judged on chromium only. Two limits of the engines: webkit can tell of a
+judged on chromium only. Three limits of the engines: webkit says nothing that ties a
+refused port (`http://127.0.0.1:9/`) to the page, so the old page stays and
+is read; webkit can tell of a
 name that does not resolve after those 5 s, when a read behind the click
 still fails but a click that is the last step has passed; and firefox
 tries a server that resets the connection again, so one that resets after

@@ -37,7 +37,7 @@ pub(crate) struct Wk {
     /// The navigations that failed before any document came, and what
     /// was told of them: page, load and why.
     refused: Receiver<crate::transport::Event>,
-    refusals: Vec<(String, String)>,
+    refusals: Vec<(String, Option<String>, String)>,
     next_inner: u64,
     /// What the network told of documents since the last navigation
     /// began, kept as the tunnel's replies are read.
@@ -330,8 +330,10 @@ impl Wk {
                         }
                         return Ok(Some(parsed.get("result").cloned().unwrap_or(Value::Null)));
                     }
-                    if event.page_proxy_id.as_deref() == Some(page) {
-                        self.hear(page, parsed);
+                    // Another page's too: what is told of its load while
+                    // this one is driven is not said again.
+                    if let Some(of) = event.page_proxy_id.as_deref() {
+                        self.hear(of, parsed);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -437,13 +439,6 @@ impl Wk {
             ) => true,
             _ => false,
         };
-        // A document that came ends what was refused before it.
-        if event["method"] == "Page.frameNavigated"
-            && event["params"]["frame"]["parentId"].is_null()
-        {
-            self.gather();
-            self.refusals.retain(|(of, _)| of != page);
-        }
         if kept {
             event["pageProxy"] = Value::from(page);
             self.heard.push(event);
@@ -462,7 +457,9 @@ impl Wk {
             let landed = self.landed(t, page)?;
             let request = self.document.as_deref();
             let ended = self.heard.iter().any(|event| {
-                event.get("method").and_then(Value::as_str) == Some("Network.loadingFinished")
+                event["pageProxy"] == page
+                    && event.get("method").and_then(Value::as_str)
+                        == Some("Network.loadingFinished")
                     && event.pointer("/params/requestId").and_then(Value::as_str) == request
             });
             if ended {
@@ -523,7 +520,7 @@ impl Wk {
             .heard
             .iter()
             .rev()
-            .filter(|event| said(event, "/params/type").is_some())
+            .filter(|event| event["pageProxy"] == page && said(event, "/params/type").is_some())
             .find(|event| said(event, "/params/frameId").as_deref() == main)
             .and_then(|event| said(event, "/params/requestId"))
         else {
@@ -531,7 +528,10 @@ impl Wk {
             return Ok(None);
         };
         self.document = Some(request.clone());
-        let own = |event: &&Value| said(event, "/params/requestId").as_ref() == Some(&request);
+        let own = |event: &&Value| {
+            event["pageProxy"] == page
+                && said(event, "/params/requestId").as_ref() == Some(&request)
+        };
         if let Some(why) = self
             .heard
             .iter()
@@ -622,7 +622,7 @@ impl Wk {
         // Only of this page: another's load is still its own to judge.
         self.gather();
         self.heard.retain(|event| event["pageProxy"] != page);
-        self.refusals.retain(|(of, _)| of != page);
+        self.refusals.retain(|(of, ..)| of != page);
         Ok(standing)
     }
 
@@ -635,16 +635,7 @@ impl Wk {
         };
         let at =
             |event: &Value, at: &str| event.pointer(at).and_then(Value::as_str).map(str::to_owned);
-        // A blocked port is told of here alone: the network says nothing
-        // of it at all.
         self.gather();
-        if let Some((_, why)) = self
-            .refusals
-            .iter()
-            .find(|(of, why)| of == page && !brings_no_page(why))
-        {
-            return Arrival::Failed(why.clone());
-        }
         let own = |event: &&Value| at(event, "/pageProxy").as_deref() == Some(page);
         let Some(asked) = self.heard.iter().filter(own).rev().find(|event| {
             at(event, "/method").as_deref() == Some("Network.requestWillBeSent")
@@ -657,6 +648,16 @@ impl Wk {
         }
         let request = at(asked, "/params/requestId");
         let load = at(asked, "/params/loaderId");
+        // A name that does not resolve is told of here alone. Only for the
+        // load the page asked for: a frame's is told of the same way.
+        if let Some((.., why)) = self
+            .refusals
+            .iter()
+            .find(|(of, lost, why)| of == page && *lost == load && !brings_no_page(why))
+        {
+            let to = at(asked, "/params/request/url").unwrap_or_default();
+            return Arrival::Failed(format!("{why} ({to})"));
+        }
         for event in self.heard.iter().filter(own) {
             match at(event, "/method").as_deref() {
                 Some("Page.frameNavigated") if at(event, "/params/frame/loaderId") == load => {
@@ -700,21 +701,16 @@ impl Wk {
             let page = text("pageProxyId").or(event.page_proxy_id.as_deref());
             let why = text("error").unwrap_or("no document came").to_owned();
             if let Some(page) = page {
-                self.refusals.push((page.to_owned(), why));
+                let load = text("loaderId").map(str::to_owned);
+                self.refusals.push((page.to_owned(), load, why));
             }
         }
     }
 
-    /// What an earlier action was refused is not this one's.
-    fn forgive(&mut self, page: &str) {
-        self.gather();
-        self.refusals.retain(|(of, _)| of != page);
-    }
-
     fn refusal(&mut self, page: &str) -> Option<String> {
         self.gather();
-        let last = self.refusals.iter().rev().find(|(of, _)| of == page);
-        last.map(|(_, why)| why.clone())
+        let last = self.refusals.iter().rev().find(|(of, ..)| of == page);
+        last.map(|(.., why)| why.clone())
     }
 
     /// Wait until the page moved on from where it stood: to the document
@@ -735,7 +731,8 @@ impl Wk {
             }
             let told = |method: &str, frame: &str, own: bool| {
                 self.heard.iter().any(|event| {
-                    event.get("method").and_then(Value::as_str) == Some(method)
+                    event["pageProxy"] == page
+                        && event.get("method").and_then(Value::as_str) == Some(method)
                         && (event.pointer(frame).and_then(Value::as_str) == now.frame.as_deref())
                             == own
                 })
@@ -842,7 +839,6 @@ impl Wk {
         x: i64,
         y: i64,
     ) -> Result<(), Error> {
-        self.forgive(page);
         self.mouse(t, page, "move", x, y)?;
         self.mouse(t, page, "down", x, y)?;
         self.mouse(t, page, "up", x, y)?;
@@ -879,7 +875,6 @@ impl Wk {
             down["text"] = Value::from(text);
             down["unmodifiedText"] = Value::from(text);
         }
-        self.forgive(page);
         Self::proxy(t, page, "Input.dispatchKeyEvent", down)?;
         Self::proxy(
             t,

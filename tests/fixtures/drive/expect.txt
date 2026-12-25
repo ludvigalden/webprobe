@@ -1804,3 +1804,10 @@ exec-left-fill-moved-webkit mode=exec doc=left-fill class=full page=leftovers.ht
 exec-left-fill-cancelled-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=cancelled,--engine,webkit exit=3 codes=action-no-effect
 exec-left-blocked-webkit mode=exec doc=left-blocked class=full page=leftovers.html args=--engine,webkit exit=0
 exec-left-movement mode=exec doc=left-movement class=full page=leftovers.html exit=3 codes=driver-capability-refused
+
+exec-left-click-framed-full mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed] exit=0
+exec-left-fill-upper-full mode=exec doc=left-fill-upper class=full page=leftovers.html exit=0
+exec-left-click-framed-firefox mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed],--engine,firefox exit=0
+exec-left-fill-editor-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,firefox exit=0
+exec-left-click-framed-webkit mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed],--engine,webkit exit=0
+exec-left-fill-editor-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,webkit exit=0
