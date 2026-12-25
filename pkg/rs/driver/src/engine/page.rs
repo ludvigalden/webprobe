@@ -46,17 +46,22 @@ pub struct EnginePage {
     cancel: crate::cancel::Cancel,
 }
 
-/// Set a custom element that has its own `value` as that says, as the
-/// chromium classes do: typing into what it hides writes something else.
-/// `v` of one that only answers a value, which is typed into.
+/// Set a custom element that hides a date, time, colour or range in its
+/// shadow root through its own `value`: typing into that writes something
+/// else. `v` of any other, which is typed into; `t` where it takes nothing.
+/// What its setter throws is the page's and may spell the value.
 const SET_OWN: &str = "\
+     const i=e.shadowRoot&&e.shadowRoot.querySelector('input');\
+     if(!(i&&/^(range|color|date|time|datetime-local|month|week)$/.test(i.type)))\
+     return JSON.stringify({v:1});\
      let o=e,d;while(o&&!(d=Object.getOwnPropertyDescriptor(o,'value')))o=Object.getPrototypeOf(o);\
-     if(d&&d.get&&!d.set)return JSON.stringify({v:1});\
-     e.value=VALUE;\
-     const held=String(e.value);\
+     if(!(d&&d.set))return JSON.stringify({t:1});\
+     try{e.value=VALUE;\
+     if(VALUE!==''&&!e.value)return JSON.stringify({t:1});\
      e.dispatchEvent(new Event('input',{bubbles:true}));\
-     e.dispatchEvent(new Event('change',{bubbles:true}));\
-     return JSON.stringify({s:held});";
+     e.dispatchEvent(new Event('change',{bubbles:true}));}\
+     catch(_e){return JSON.stringify({t:1});}\
+     return JSON.stringify({s:1});";
 
 /// Focus the field and select what it holds; `gone` when the page put
 /// another in its place as it did.
@@ -1026,14 +1031,17 @@ impl BrowserDriver for EnginePage {
         // page may give it its type then, or put another in its place.
         self.act_checked(target, "e.focus();return JSON.stringify({v:1});")?;
         let quoted = crate::interact::quote(value)?;
+        // What stands in the field's place may be locked.
+        let read = self.act_checked(target, crate::page::FIELD_STATE)?;
+        crate::page::fillable(target, &read, true)?;
         if read.get("c").and_then(Json::as_bool) == Some(true) {
             let set = self.act_checked(target, &SET_OWN.replace("VALUE", &quoted))?;
-            if let Some(held) = set.get("s").and_then(Json::as_str) {
-                if held.is_empty() && !value.is_empty() {
-                    return Err(PageError::NoEffect(format!(
-                        "{target} did not take the value"
-                    )));
-                }
+            if set.get("t").is_some() {
+                return Err(PageError::NoEffect(format!(
+                    "{target} did not take the value"
+                )));
+            }
+            if set.get("s").is_some() {
                 return Ok(format!("filled {target}"));
             }
         }

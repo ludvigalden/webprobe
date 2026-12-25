@@ -4399,14 +4399,18 @@ impl BrowserDriver for CdpPage {
             return Err(not_set(&why));
         }
         let quoted = quote(value)?;
-        let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
-        not_refused(target, &asked)?;
         // The focus comes first, and what follows finds the field again: a
         // page may put another in its place then. One put there again is
         // one no value reaches.
         act(self, target, FOCUSED)?;
         let focused = act(self, target, FOCUSED)?;
         still_there(target, &focused)?;
+        // Asked of what stands there now: it may be locked, or of another
+        // type, only since it took the focus.
+        let read = act(self, target, FIELD_STATE)?;
+        fillable(target, &read, self.light())?;
+        let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
+        not_refused(target, &asked)?;
         // Typing asks the page first, and a page that says no to a
         // character gets none of it from a person. Not for a secret: told
         // one character at a time, the page would spell it where nothing

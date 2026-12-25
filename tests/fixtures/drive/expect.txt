@@ -1750,3 +1750,9 @@ exec-shift-now mode=exec doc=shift-now class=full page=shift-now.html exit=0
 exec-fill-focus-locked-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=locked,--set,text=hello exit=0
 exec-fill-focus-swapped-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=swapped,--set,text=hello exit=0
 exec-fill-focus-restless-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=restless,--set,text=hello exit=3 codes=action-no-effect
+exec-fill-focus-shut-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=shut,--set,text=hello exit=3 codes=action-no-effect
+exec-fill-focus-shut-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=shut,--set,text=hello,--engine,firefox exit=3 codes=action-no-effect
+exec-fill-focus-heard-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=heard,--set,text=hello,--engine,firefox exit=0
+exec-fill-focus-shut-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=shut,--set,text=hello,--engine,webkit exit=3 codes=action-no-effect
+exec-fill-focus-heard-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=heard,--set,text=hello,--engine,webkit exit=0
+exec-fill-focus-shut-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=shut,--set,text=hello exit=3 codes=action-no-effect

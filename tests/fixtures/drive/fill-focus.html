@@ -3,6 +3,8 @@
 <input id="locked" readonly onfocus="this.removeAttribute('readonly')">
 <span><input id="swapped" onfocus="swap(this)"></span>
 <span><input id="restless"></span>
+<span><input id="shut" onfocus="this.outerHTML = '<input id=shut readonly>'"></span>
+<heard-field id="heard"></heard-field>
 <script>
 function swap(field) {
   if (field.dataset.swapped) return;
@@ -16,6 +18,18 @@ function again(event) {
   event.target.replaceWith(next);
 }
 document.getElementById('restless').onfocus = again;
+// Its value is what its own input told of, which only typing does.
+customElements.define('heard-field', class extends HTMLElement {
+  constructor() {
+    super();
+    this.heard = '';
+    const root = this.attachShadow({ mode: 'open', delegatesFocus: true });
+    root.innerHTML = '<input>';
+    root.firstChild.oninput = (event) => { this.heard = event.target.value; };
+  }
+  get value() { return this.heard; }
+  set value(text) { this.shadowRoot.firstChild.value = text; }
+});
 customElements.define('wrapped-date', class extends HTMLElement {
   constructor() {
     super();

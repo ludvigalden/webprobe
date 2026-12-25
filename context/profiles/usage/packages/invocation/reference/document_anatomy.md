@@ -856,8 +856,9 @@ engine. A field that is read-only until it takes the focus is filled,
 save a read-only date field on firefox, which takes no focus from a script
 and ends `action-no-effect`. A field its page replaces as it takes the
 focus is found again; one replaced every time ends `action-no-effect`. On
-firefox and webkit a custom element with a `value` setter is set through
-it, as on chromium, not typed into. Firefox and webkit set a range, colour, date or time
+firefox and webkit a custom element that hides a date, time, colour or
+range input in its open shadow root is set through its own `value` setter,
+and ends `action-no-effect` where it has none or takes nothing. Firefox and webkit set a range, colour, date or time
 field rather than typing into it, and end `action-no-effect` where the
 field does not take the value; what the page's own handlers change after
 that is the page's. A text longer than the field's `maxlength` or
@@ -874,7 +875,9 @@ by the text a reader sees.
 
 `cls`, `stability-arm` and `stability` are full-class reads of the page's
 movement. `cls` and `stability` let the page draw a frame first, so what
-a step just before moved is counted.
+moved just before them is counted; `cls` leaves out a shift right after
+input, as the browser marks it. Inside `in-frame` both read the outer
+page's record only.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. A key is a letter or
