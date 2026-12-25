@@ -1,0 +1,52 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "patch",
+  "changes": [
+    {
+      "commits": [
+        "0d589753c83d87b56e73c20583194ee753824d64",
+        "3a581e654c67bec95aac3304ff80d5a8c67f75f4",
+        "77210d971571ef1418d6f8885a02a2de0cdff758",
+        "abd35fbae2fbd1e8b675c01fb228f3bce330e94d"
+      ],
+      "id": "mask-engine-words-and-type-named-keys",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:e831fdf4b68819bd471df1dcead2899cd45a53b8ebe0e346dc0548cf059c4443",
+  "heads": [
+    "77210d971571ef1418d6f8885a02a2de0cdff758"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:32c96e34518ebd99ae145d8459b9f35fb436ae8f8ffd4cec4e06e6692db9eb09",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "77210d971571ef1418d6f8885a02a2de0cdff758",
+  "release": "changelog/releases/2026/12/25/webprobe-0.9.5.kdl",
+  "schema": 2,
+  "version": "0.9.5"
+}
