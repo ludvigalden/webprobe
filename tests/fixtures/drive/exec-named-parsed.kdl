@@ -1,0 +1,12 @@
+// A word an engine names of a secret it parsed is redacted.
+probe "named-parsed" {
+    class full
+    base "{{BASE}}"
+    param v secret=#true
+    page {
+        goto "index.html?json"
+        fill "css=[id=t]" "${v}"
+        value "css=[id=c]" as=w
+        expect "1" eq 1
+    }
+}

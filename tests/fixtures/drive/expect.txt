@@ -1815,14 +1815,14 @@ exec-left-fill-signed-firefox mode=exec doc=left-fill-signed class=full page=lef
 exec-left-fill-signed-webkit mode=exec doc=left-fill-signed class=full page=leftovers.html args=--engine,webkit exit=3 codes=action-no-effect
 
 exec-thrown-value-full mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
-exec-thrown-value-firefox mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=4 secret=quiet-harbour-line-one
-exec-thrown-value-webkit mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=4 secret=quiet-harbour-line-one
+exec-thrown-value-firefox mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=3 secret=quiet-harbour-line-one
+exec-thrown-value-webkit mode=exec doc=thrown-value class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=3 secret=quiet-harbour-line-one
 exec-thrown-fill-full mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
-exec-thrown-fill-firefox mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=4 secret=quiet-harbour-line-one
-exec-thrown-fill-webkit mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=4 secret=quiet-harbour-line-one
+exec-thrown-fill-firefox mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=3 secret=quiet-harbour-line-one
+exec-thrown-fill-webkit mode=exec doc=thrown-fill class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=3 secret=quiet-harbour-line-one
 exec-thrown-selector-full mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=operand-invalid secret=quiet-harbour-line-one
-exec-thrown-selector-firefox mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=4 secret=quiet-harbour-line-one
-exec-thrown-selector-webkit mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=4 secret=quiet-harbour-line-one
+exec-thrown-selector-firefox mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,firefox exit=3 secret=quiet-harbour-line-one
+exec-thrown-selector-webkit mode=exec doc=thrown-selector class=full page=throws.html args=--set,v=still-water-line-two,--engine,webkit exit=3 secret=quiet-harbour-line-one
 
 exec-press-signs-field-full mode=exec doc=press-signs-field class=full page=signs.html exit=0
 exec-press-signs-field-light mode=exec doc=press-signs-field-light class=light page=signs.html exit=0
@@ -1841,3 +1841,21 @@ exec-thrown-spaced-full mode=exec doc=thrown-spaced class=full page=throws.html 
 exec-thrown-quoted-full mode=exec doc=thrown-quoted class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-har
 exec-thrown-tail-full mode=exec doc=thrown-tail class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=line-two
 exec-thrown-key-full mode=exec doc=thrown-key class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
+exec-named-parsed-full mode=exec doc=named-parsed class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo exit=3 codes=eval-failed secret=madeupone
+exec-named-run-full mode=exec doc=named-run class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo exit=3 codes=eval-failed secret=madeupone
+exec-engine-named-keys-full mode=exec doc=engine-named-keys class=full page=named-keys.html exit=0
+exec-engine-selector-full mode=exec doc=engine-selector class=full page=named-keys.html exit=3 codes=operand-invalid
+exec-named-parsed-firefox mode=exec doc=named-parsed class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,firefox exit=3 codes=eval-failed secret=madeupone
+exec-named-run-firefox mode=exec doc=named-run class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,firefox exit=3 codes=eval-failed secret=madeupone
+exec-engine-named-keys-firefox mode=exec doc=engine-named-keys class=full page=named-keys.html args=--engine,firefox exit=0
+exec-engine-selector-firefox mode=exec doc=engine-selector class=full page=named-keys.html args=--engine,firefox exit=3 codes=operand-invalid
+exec-named-parsed-webkit mode=exec doc=named-parsed class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,webkit exit=3 codes=eval-failed secret=madeupone
+exec-named-run-webkit mode=exec doc=named-run class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,webkit exit=3 codes=eval-failed secret=madeupone
+exec-engine-named-keys-webkit mode=exec doc=engine-named-keys class=full page=named-keys.html args=--engine,webkit exit=0
+exec-engine-selector-webkit mode=exec doc=engine-selector class=full page=named-keys.html args=--engine,webkit exit=3 codes=operand-invalid
+exec-engine-unready-firefox mode=exec doc=engine-unready class=full page=unready.html args=--engine,firefox exit=3 codes=eval-failed
+exec-engine-unready-webkit mode=exec doc=engine-unready class=full page=unready.html args=--engine,webkit exit=3 codes=eval-failed
+exec-named-flags-full mode=exec doc=named-flags class=full page=named.html hops=1 args=--set,v=ab-cd-ef-gh|zz exit=3 codes=eval-failed secret=ab-cd-ef
+exec-named-dashed-firefox mode=exec doc=named-dashed class=full page=named.html hops=1 args=--set,v=ab-cd-ef-gh|zz,--engine,firefox exit=3 codes=eval-failed secret=ab-cd-ef
+exec-named-dashed-webkit mode=exec doc=named-dashed class=full page=named.html hops=1 args=--set,v=ab-cd-ef-gh|zz,--engine,webkit exit=3 codes=eval-failed secret=ab-cd-ef
+exec-named-logged-full mode=exec doc=named-logged class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo exit=1 secret=madeupone

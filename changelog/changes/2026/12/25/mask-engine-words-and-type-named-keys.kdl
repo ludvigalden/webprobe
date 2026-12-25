@@ -1,0 +1,15 @@
+change mask-engine-words-and-type-named-keys {
+    summary "Mask what an engine names of a secret; named keys"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "0d589753c83d87b56e73c20583194ee753824d64"
+    commit "3a581e654c67bec95aac3304ff80d5a8c67f75f4"
+    commit "abd35fbae2fbd1e8b675c01fb228f3bce330e94d"
+    commit "77210d971571ef1418d6f8885a02a2de0cdff758"
+    detail """
+        A browser engine's error could name a part of a secret. On firefox and webkit, \
+        `press` takes `Space`, `Home`, `End`, `PageUp` and `PageDown`, and a page \
+        script that throws as it is read fails its step, not the run.
+        """
+}

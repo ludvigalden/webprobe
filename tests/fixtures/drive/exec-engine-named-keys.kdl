@@ -1,0 +1,15 @@
+// PageDown, PageUp, End, Home and Space reach an engine's page as keys.
+probe "engine-named-keys" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        press "PageDown"
+        press "PageUp"
+        press "End"
+        press "Home"
+        press "Space"
+        text "css=#o" as=a
+        expect "${a}" eq "[PageDown|PageDown|34](PageDown)[PageUp|PageUp|33](PageUp)[End|End|35](End)[Home|Home|36](Home)[ |Space|32](Space)"
+    }
+}

@@ -1,0 +1,12 @@
+// A part of a secret an engine names, joined by punctuation, is redacted.
+probe "named-flags" {
+    class full
+    base "{{BASE}}"
+    param v secret=#true
+    page {
+        goto "index.html?flags"
+        fill "css=[id=t]" "${v}"
+        value "css=[id=c]" as=w
+        expect "1" eq 1
+    }
+}

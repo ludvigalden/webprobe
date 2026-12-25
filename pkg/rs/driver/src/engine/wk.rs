@@ -146,7 +146,7 @@ fn inner_string(inner: &Value) -> Result<String, Error> {
             .or_else(|| result.get("result").and_then(|held| held.get("value")))
             .and_then(Value::as_str)
             .unwrap_or("an unnamed exception");
-        return Err(Error::Protocol(format!("the page read threw: {why}")));
+        return Err(Error::Threw(why.to_owned()));
     }
     match result.get("result").and_then(|held| held.get("value")) {
         Some(Value::String(text)) => Ok(text.clone()),
@@ -859,16 +859,26 @@ impl Wk {
             "\u{E013}" => ("ArrowUp", 38, ""),
             "\u{E014}" => ("ArrowRight", 39, ""),
             "\u{E015}" => ("ArrowDown", 40, ""),
+            "\u{E00E}" => ("PageUp", 33, ""),
+            "\u{E00F}" => ("PageDown", 34, ""),
+            "\u{E010}" => ("End", 35, ""),
+            "\u{E011}" => ("Home", 36, ""),
+            " " => (" ", 32, " "),
             other => {
                 let letter = other.chars().next().filter(char::is_ascii_alphanumeric);
                 let code = letter.map_or(0, |c| u32::from(c.to_ascii_uppercase()));
                 (other, code, other)
             }
         };
+        let physical = match name {
+            " " => "Space",
+            name if name.len() > 1 => name,
+            _ => "",
+        };
         let mut down = json!({
             "type": "keyDown",
             "key": name,
-            "code": if name.len() > 1 { name } else { "" },
+            "code": physical,
             "windowsVirtualKeyCode": code,
         });
         if !text.is_empty() {
@@ -880,7 +890,12 @@ impl Wk {
             t,
             page,
             "Input.dispatchKeyEvent",
-            json!({ "type": "keyUp", "key": name, "windowsVirtualKeyCode": code }),
+            json!({
+                "type": "keyUp",
+                "key": name,
+                "code": physical,
+                "windowsVirtualKeyCode": code,
+            }),
         )?;
         Ok(())
     }

@@ -2,6 +2,7 @@
 //! and the scan that reads text artifacts back. No public accessor
 //! returns a value, so a secret never reaches output through this type.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::event::{Event, Value, VerdictRecord};
@@ -488,6 +489,7 @@ impl Secrets {
                 found.extend(at.map(|(start, part)| (start, start + part.len())));
             }
             found.extend(self.cut_quotes(text));
+            found.extend(self.named_in_errors(text));
             if found.is_empty() {
                 return Ok(());
             }
@@ -554,6 +556,51 @@ impl Secrets {
                 }
                 if let Some(end) = longest {
                     found.push((from + start, from + end));
+                }
+            }
+        }
+        found
+    }
+
+    /// The words of a secret an engine's message names: what it says of
+    /// source text it read, as `Unexpected identifier "madeup"` or
+    /// `madeup-one is not a valid URL`, in a wording of its own. Each
+    /// word of a line that reads so is looked for once, in all the forms
+    /// at once.
+    fn named_in_errors(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        // The forms in one, and every run of six bytes of them: a word
+        // that begins with none is ruled out without a search.
+        let mut held: Option<(String, HashSet<&[u8]>)> = None;
+        let mut seen: HashMap<&str, bool> = HashMap::new();
+        let mut at = 0;
+        for line in text.split_inclusive('\n') {
+            let from = at;
+            at += line.len();
+            if !ENGINE_SAYS.iter().any(|said| line.contains(said)) {
+                continue;
+            }
+            let (joined, starts) = held.get_or_insert_with(|| {
+                let forms: Vec<&str> = self.forms.iter().map(|f| f.text.as_str()).collect();
+                let starts = forms.iter().flat_map(|f| f.as_bytes().windows(FLOOR));
+                (forms.join("\n"), starts.collect())
+            });
+            let bare = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`');
+            let name = |c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'));
+            // What stands between blanks and quotes, whole and without
+            // the punctuation around it, and each name in it.
+            for word in line.split(bare) {
+                let trimmed = word.trim_matches(|c: char| c.is_ascii_punctuation());
+                for part in [word, trimmed].into_iter().chain(word.split(name)) {
+                    if part.len() < FLOOR
+                        || !*seen.entry(part).or_insert_with(|| {
+                            starts.contains(&part.as_bytes()[..FLOOR]) && joined.contains(part)
+                        })
+                    {
+                        continue;
+                    }
+                    let start = from + (part.as_ptr() as usize - line.as_ptr() as usize);
+                    found.push((start, start + part.len()));
                 }
             }
         }
@@ -1021,6 +1068,21 @@ fn redact_capture_entry(
 /// What is left of a value must still be long enough to be no chance
 /// match.
 const FLOOR: usize = 6;
+
+/// What a line holds when an engine, or a script passing its words on,
+/// names source text it could not take.
+const ENGINE_SAYS: [&str; 10] = [
+    "Error: ",
+    " is not defined",
+    "Unexpected ",
+    "Can't find variable",
+    "Invalid regular expression",
+    "Invalid flags",
+    "is not a valid",
+    "cannot be parsed",
+    "(reading '",
+    "access property",
+];
 
 /// The longest quote an engine cuts a source text to, with room.
 const QUOTED: usize = 64;

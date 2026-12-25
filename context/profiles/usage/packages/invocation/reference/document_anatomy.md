@@ -907,8 +907,7 @@ character (a letter, a digit, a sign such as `.`, `-` or `+`, or `å`), or `Ente
 `Delete`, `Home`, `End`, `PageUp`, `PageDown` or `ArrowUp`, `ArrowDown`,
 `ArrowLeft`, `ArrowRight`; `Shift` with a digit types the sign on it of a US
 keyboard (`Shift+1` is `!`, `Shift+.` is `>`); on firefox and webkit a
-chord with a modifier, `Space`, `Home`, `End`, `PageUp` and `PageDown`
-are `key-unsupported`. `on=<locator>`
+chord with a modifier is `key-unsupported`. `on=<locator>`
 focuses the target once, before the first key; an element that takes no
 focus (a disabled field, a hidden one, a paragraph) ends the step
 `action-no-effect`, as it does `focus`. `Enter` breaks a line in
@@ -1394,7 +1393,9 @@ under `/wiki/` whatever `title` holds (`../a@b` becomes
 
 A filtered reference always renders text, never the bound value itself,
 and any other filter name is refused at vet (`interpolation-malformed`).
-An encoded secret stays redacted like its literal form.
+An encoded secret stays redacted like its literal form. What an error
+names of a secret a page parsed or ran is redacted too, from six bytes
+up: a shorter part of it can show.
 
 A path segment is a field name written `.name` (lowercase words joined
 by hyphens, `[a-z][a-z0-9]*(-[a-z0-9]+)*`), an index `[n]`, or a quoted

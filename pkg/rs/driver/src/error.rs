@@ -24,6 +24,9 @@ pub enum Error {
     /// The protocol answered, but not with something usable.
     #[error("the protocol: {0}")]
     Protocol(String),
+    /// A script of the page threw while an engine read it.
+    #[error("the page read threw: {0}")]
+    Threw(String),
     /// The page's own CSS parser refused a selector of the document's.
     #[error("the css of a locator is no selector: {0}")]
     Selector(String),

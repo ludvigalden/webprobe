@@ -175,7 +175,28 @@ impl EnginePage {
             Adapter::Firefox(bidi) => bidi.evaluate(&self.driver.transport, &page, script),
             Adapter::Webkit(wk) => wk.evaluate(&self.driver.transport, &page, script),
         };
-        outcome.map_err(PageError::Backend)
+        outcome.map_err(|error| match error {
+            Error::Threw(why) => self.threw(&why),
+            other => PageError::Backend(other),
+        })
+    }
+
+    /// What a read threw, said as chromium's is: a selector the engine
+    /// refused, or what a script of the page threw.
+    fn threw(&self, why: &str) -> PageError {
+        // Told apart as the engine said it: a secret may hold its words.
+        let raw = why.lines().next().unwrap_or_default();
+        let refused = raw.starts_with("SyntaxError: ")
+            && (raw.contains("is not a valid selector")
+                || raw.contains("did not match the expected pattern"));
+        let why = self.driver.transport.redacted(why);
+        let why = why.lines().next().unwrap_or_default();
+        if refused {
+            let why = why.strip_prefix("SyntaxError: ").unwrap_or(why);
+            PageError::Backend(Error::Selector(why.to_owned()))
+        } else {
+            PageError::PageThrew(why.to_owned())
+        }
     }
 
     /// A script that binds `e` to the one element a css=/testid=
@@ -390,6 +411,11 @@ fn raw_key(spelling: &str) -> Result<String, PageError> {
         "ArrowDown" | "down" => "\u{E015}",
         "ArrowLeft" | "left" => "\u{E012}",
         "ArrowRight" | "right" => "\u{E014}",
+        "PageUp" => "\u{E00E}",
+        "PageDown" => "\u{E00F}",
+        "End" => "\u{E010}",
+        "Home" => "\u{E011}",
+        "Space" => " ",
         other => return Ok(other.to_owned()),
     };
     Ok(raw.to_owned())
@@ -581,6 +607,7 @@ impl BrowserDriver for EnginePage {
         };
         outcome.map_err(|error| match error {
             Error::Protocol(why) => PageError::NavigationFailed(why),
+            Error::Threw(why) => self.threw(&why),
             other => crate::page::deadline(other, "the navigation", timeout),
         })?;
         self.frames.clear();
@@ -630,6 +657,7 @@ impl BrowserDriver for EnginePage {
         };
         outcome.map_err(|error| match error {
             Error::Protocol(why) => PageError::NavigationFailed(why),
+            Error::Threw(why) => self.threw(&why),
             other => crate::page::deadline(other, "the navigation", timeout),
         })?;
         self.frames.clear();
