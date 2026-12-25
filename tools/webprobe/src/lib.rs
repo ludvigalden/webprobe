@@ -591,8 +591,19 @@ fn usage(error: &clap::Error, shared: &Shared) -> Exit {
     if !requested {
         decide_usage(shared, &error.kind().to_string());
     }
-    // A closed stdout or stderr leaves nothing to report the failure to.
-    let _ = error.print();
+    // The parser quotes the word it refuses, and on a command line that
+    // binds values it may be one: a secret whose name was left out.
+    let binds = std::env::args_os().any(|word| word.to_string_lossy().starts_with("--set"));
+    if binds && !requested {
+        eprintln!(
+            "error: {}; the command line holds --set, so no word of it is repeated: a value is \
+             one word, `--set NAME=VALUE`",
+            error.kind()
+        );
+    } else {
+        // A closed stdout or stderr leaves nothing to report the failure to.
+        let _ = error.print();
+    }
     let verb = interrupt::lock(shared).verb;
     if error.kind() == ErrorKind::UnknownArgument
         && matches!(verb, "vet" | "run")

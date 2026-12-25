@@ -1836,3 +1836,6 @@ exec-press-signs-keys mode=exec doc=press-signs-keys class=full page=signs.html 
 
 exec-blank-secret mode=exec doc=blank-secret class=full page=blank.html args=--set,p=ab exit=0 secret=ab~cd
 exec-download-origin mode=exec doc=download-origin class=full exit=0 serves=1
+exec-thrown-trimmed-full mode=exec doc=thrown-trimmed class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
+exec-thrown-spaced-full mode=exec doc=thrown-spaced class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet~harbour~line~one
+exec-thrown-quoted-full mode=exec doc=thrown-quoted class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-har

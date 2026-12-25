@@ -1,0 +1,13 @@
+// A secret a page trims is shown in no line.
+probe "thrown-trimmed" {
+    class full
+    base "{{BASE}}"
+    param v secret=#true
+    page {
+        let two "\u{a}quiet-harbour-line-\u{6f}ne\u{a}${v}" secret=#true
+        goto "index.html"
+        fill "css=[id=t]" "${two}"
+        eval "throw new Error(document.getElementById('t').value.trim())" as=x reason="the page's own error quotes the value"
+        expect "1" eq 1
+    }
+}

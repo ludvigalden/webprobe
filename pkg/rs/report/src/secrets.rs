@@ -354,6 +354,15 @@ impl Secrets {
         for text in respelled(value) {
             self.push_spellings(name, &text);
         }
+        for text in lines_of(value) {
+            if !self.forms.iter().any(|form| form.text == text) {
+                self.forms.push(Form {
+                    name: name.to_owned(),
+                    text,
+                });
+                self.generation += 1;
+            }
+        }
         self.forms
             .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
         // A marker whose name holds a form is never written (the redaction
@@ -475,6 +484,7 @@ impl Secrets {
                 let at = text.match_indices(&form.text);
                 found.extend(at.map(|(start, part)| (start, start + part.len())));
             }
+            found.extend(self.quoted_heads(text));
             if found.is_empty() {
                 return Ok(());
             }
@@ -499,6 +509,28 @@ impl Secrets {
             return Err(RedactionFailed);
         }
         Ok(())
+    }
+
+    /// Where a JavaScript engine quoted part of a secret and cut it
+    /// there, as `"madeup-one"... is not valid JSON` does: too short of
+    /// the value to be one of its forms.
+    fn quoted_heads(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut heads = Vec::new();
+        for (end, _) in text.match_indices("\"...") {
+            let before = &text[..end];
+            let mut from = before.len().saturating_sub(QUOTED);
+            while !before.is_char_boundary(from) {
+                from -= 1;
+            }
+            for (quote, _) in before[from..].match_indices('"') {
+                let inner = &before[from + quote + 1..];
+                if inner.len() >= FLOOR && self.forms.iter().any(|f| f.text.contains(inner)) {
+                    heads.push((from + quote + 1, end));
+                    break;
+                }
+            }
+        }
+        heads
     }
 
     /// See [`SecretVault::redact_marked`].
@@ -959,12 +991,37 @@ fn redact_capture_entry(
     Ok(())
 }
 
+/// What is left of a value must still be long enough to be no chance
+/// match.
+const FLOOR: usize = 6;
+
+/// The longest quote an engine cuts a source text to, with room.
+const QUOTED: usize = 64;
+
+/// Each line of a value of several, or of one with blanks around it, as
+/// it stands alone: a page trims it, or respaces it, and a message quotes
+/// one line of it.
+fn lines_of(value: &str) -> Vec<String> {
+    if !value.contains(['\n', '\r']) && value.trim() == value {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for line in value.lines().map(str::trim) {
+        if line.len() >= FLOOR {
+            lines.push(line.to_owned());
+            let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            if words != line && words.len() >= FLOOR - 2 {
+                lines.push(words);
+            }
+        }
+    }
+    lines
+}
+
 /// How webprobe's own reads and a browser write a value that holds blanks
 /// or stands in a host name: a text read makes one space of every run of
 /// blanks, an address drops the line breaks, a host is written small.
 fn respelled(value: &str) -> Vec<String> {
-    /// What is left must still be long enough to be no chance match.
-    const FLOOR: usize = 6;
     let one_space = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let no_breaks: String = value
         .chars()
