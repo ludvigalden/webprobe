@@ -184,16 +184,18 @@ impl EnginePage {
     /// What a read threw, said as chromium's is: a selector the engine
     /// refused, or what a script of the page threw.
     fn threw(&self, why: &str) -> PageError {
+        // Told apart as the engine said it: a secret may hold its words.
+        let raw = why.lines().next().unwrap_or_default();
+        let refused = raw.starts_with("SyntaxError: ")
+            && (raw.contains("is not a valid selector")
+                || raw.contains("did not match the expected pattern"));
         let why = self.driver.transport.redacted(why);
         let why = why.lines().next().unwrap_or_default();
-        match why.strip_prefix("SyntaxError: ") {
-            Some(refused)
-                if refused.contains("is not a valid selector")
-                    || refused.contains("did not match the expected pattern") =>
-            {
-                PageError::Backend(Error::Selector(refused.to_owned()))
-            }
-            _ => PageError::PageThrew(why.to_owned()),
+        if refused {
+            let why = why.strip_prefix("SyntaxError: ").unwrap_or(why);
+            PageError::Backend(Error::Selector(why.to_owned()))
+        } else {
+            PageError::PageThrew(why.to_owned())
         }
     }
 

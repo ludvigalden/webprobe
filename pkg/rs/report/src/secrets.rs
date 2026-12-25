@@ -2,6 +2,7 @@
 //! and the scan that reads text artifacts back. No public accessor
 //! returns a value, so a secret never reaches output through this type.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::event::{Event, Value, VerdictRecord};
@@ -561,25 +562,41 @@ impl Secrets {
         found
     }
 
-    /// The words of a secret an engine's error names: what it says of
+    /// The words of a secret an engine's message names: what it says of
     /// source text it read, as `Unexpected identifier "madeup"` or
-    /// `madeup is not defined`, in a wording of its own.
+    /// `madeup-one is not a valid URL`, in a wording of its own. Each
+    /// word of a line that reads so is looked for once, in all the forms
+    /// at once, so a long text and a long secret cost no more than each.
     fn named_in_errors(&self, text: &str) -> Vec<(usize, usize)> {
-        let part = |c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'));
         let mut found = Vec::new();
-        for (at, mark) in text.match_indices("Error: ") {
-            let mut from = at + mark.len();
-            let mut to = text.len().min(from + SAID);
-            while !text.is_char_boundary(to) {
-                to -= 1;
+        let mut held: Option<String> = None;
+        let mut seen: HashMap<&str, bool> = HashMap::new();
+        let mut at = 0;
+        for line in text.split_inclusive('\n') {
+            let from = at;
+            at += line.len();
+            if !ENGINE_SAYS.iter().any(|said| line.contains(said)) {
+                continue;
             }
-            let line = text[from..to].lines().next().unwrap_or_default();
-            for piece in line.split_inclusive(part) {
-                let word = piece.trim_end_matches(part);
-                if word.len() >= FLOOR && self.forms.iter().any(|f| f.text.contains(word)) {
-                    found.push((from, from + word.len()));
+            let held = held.get_or_insert_with(|| {
+                let forms: Vec<&str> = self.forms.iter().map(|f| f.text.as_str()).collect();
+                forms.join("\n")
+            });
+            let bare = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`');
+            let name = |c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'));
+            // What stands between blanks and quotes, whole and without
+            // the punctuation around it, and each name in it.
+            for word in line.split(bare) {
+                let trimmed = word.trim_matches(|c: char| c.is_ascii_punctuation());
+                for part in [word, trimmed].into_iter().chain(word.split(name)) {
+                    if part.len() < FLOOR
+                        || !*seen.entry(part).or_insert_with(|| held.contains(part))
+                    {
+                        continue;
+                    }
+                    let start = from + (part.as_ptr() as usize - line.as_ptr() as usize);
+                    found.push((start, start + part.len()));
                 }
-                from += piece.len();
             }
         }
         found
@@ -1047,8 +1064,20 @@ fn redact_capture_entry(
 /// match.
 const FLOOR: usize = 6;
 
-/// How far into an engine's message its words are looked at.
-const SAID: usize = 256;
+/// What a line holds when an engine, or a script passing its words on,
+/// names source text it could not take.
+const ENGINE_SAYS: [&str; 10] = [
+    "Error: ",
+    " is not defined",
+    "Unexpected ",
+    "Can't find variable",
+    "Invalid regular expression",
+    "Invalid flags",
+    "is not a valid",
+    "cannot be parsed",
+    "(reading '",
+    "access property",
+];
 
 /// The longest quote an engine cuts a source text to, with room.
 const QUOTED: usize = 64;

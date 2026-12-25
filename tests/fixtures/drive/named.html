@@ -13,6 +13,9 @@ customElements.define('x-v', class extends HTMLElement {
     if (how === 'call') ({})[s.split('-')[1]]();
     if (how === 'url') new URL(s);
     if (how === 'throw') throw new Error(s);
+    if (how === 'flags') new RegExp('a', s.split('|')[0]);
+    if (how === 'dashed') new URL(s.split('|')[0]);
+    if (how === 'logged') try { (0, eval)(s.split('-')[0]); } catch (e) { console.error(e.message); }
     return 'v';
   }
 });
