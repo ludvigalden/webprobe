@@ -5,4 +5,5 @@ release webprobe version="0.9.1" channel=stable {
         fails; write a date as 2026-03-04, not in the browser's own format.
         """
     includes set-fields-on-firefox-and-webkit
+    sealed at="fd64968d0549b2692a8435285056cba79bbf03c0"
 }
