@@ -1,0 +1,66 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "patch",
+  "changes": [
+    {
+      "commits": [
+        "67eeb175a62d90c285810ec138bea7835902e824"
+      ],
+      "id": "count-movement-before-a-read",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "1997fd2f06e961cd808ad71ff4f2e517ad7b93e5",
+        "5af3c2de34c2300e98571b39eb605ac146452c96",
+        "a839dee60d90ba848e54b7093b6394e17d169f02",
+        "fb2adf2e4148739ed4ee9421f080a3a10a1af046",
+        "fd0abd2666df024f5760215ccabeec809607b2df"
+      ],
+      "id": "fail-unloaded-pages-on-engines",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:7c5f0e28680a9293c81e6f0c5c58da95335018e12d422b260d3a4780a586b3f4",
+  "heads": [
+    "5af3c2de34c2300e98571b39eb605ac146452c96"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:21bf0bd02627c37ad58b2d1cebf258a6bcfae4e8cf94ff5ffd01a058d5de778a",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "5af3c2de34c2300e98571b39eb605ac146452c96",
+  "release": "changelog/releases/2026/12/25/webprobe-0.9.2.kdl",
+  "schema": 2,
+  "version": "0.9.2"
+}
