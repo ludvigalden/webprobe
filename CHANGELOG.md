@@ -69,6 +69,18 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.9.3 (2026-12-25)
+
+Fail eight older ways a probe passed wrongly
+
+Engine keys, frame clicks, several pages and webkit dialogs work as written, and
+fill, cls and stability fail where they answered without having done it. Probes
+that passed can now fail.
+
+#### Fixed
+
+- Fail or fix eight older ways a probe passed wrongly
+
 ### 0.9.2 (2026-12-25)
 
 Fail probes that passed on unfinished work
@@ -97,20 +109,11 @@ fails; write a date as 2026-03-04, not in the browser's own format.
 
 Fail what a step did not actually do
 
-Probes that passed before can now fail: fill and select on fields a person could
-not set; url reads on an error page; input to a deaf tab; unwrapped windows
-under external=block. The solving key can be named in 1Password.
-
-#### Breaking
-
 - Fill and select only what a person could
 - Fail input to a tab an app link left deaf
+- Read the solving key from the 1Password item a file names
 - Fail an unwrapped window under external=block
 - Fail a url read of a page that did not load
-
-#### Added
-
-- Read the solving key from the 1Password item a file names
 
 ### 0.8.0 (2026-12-24)
 
@@ -322,17 +325,7 @@ Schema v2 (breaking), cookie jars, HTML capture
 - Read stdin documents in memory; run.json drops read_copy
 - Redact a number equal to a secret in every record a run writes
 
-### 0.2.0 (2026-11-24)
-
-Hostname mapping, TLS fronts, cgroup v1 hosts
-
-- Map exact hostnames to loopback with --map-host
-- Front a mapped hostname with run-scoped TLS using --tls-host
-- Run on hosts that mount cgroup v1, with kernel limits kept
-- Present relmap's version of webprobe in --version
-- Serve on IPv4 alone where a host has no IPv6 loopback
-- Drop the removed generator task from the protocol file headers
-
 ### Older releases
 
+- 0.2.0 (2026-11-24): Hostname mapping, TLS fronts, cgroup v1 hosts
 - 0.1.0 (2026-11-15): Baseline of the webprobe command line

@@ -1,0 +1,54 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "patch",
+  "changes": [
+    {
+      "commits": [
+        "10ab8aaa60a58e0a6b44b134370fb449e54e4883",
+        "4d4cdc60ac9672310e2be8cc19d5e9c867f8b83a",
+        "50e7acb5e8d2ba85997dc6db4c5c5eb2f736e4f4",
+        "7680e0808685f14da9199595319afca4197c8bcb"
+      ],
+      "id": "fail-the-older-passes-on-engines",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:93b00741b69904dded75444916acc3803f4c60740ed3096e3b94df344b966a56",
+  "heads": [
+    "50e7acb5e8d2ba85997dc6db4c5c5eb2f736e4f4"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:d608d4d1a4aae4340391e135a3a74acca639482905376c7cb369a4e20fa905bc",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "50e7acb5e8d2ba85997dc6db4c5c5eb2f736e4f4",
+  "release": "changelog/releases/2026/12/25/webprobe-0.9.3.kdl",
+  "schema": 2,
+  "version": "0.9.3"
+}
