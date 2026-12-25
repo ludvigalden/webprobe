@@ -48,11 +48,13 @@ pub struct EnginePage {
 
 /// Set a field that takes no typed text with the input's own setter,
 /// and answer what it then holds (`s`) beside what a copy makes of the
-/// value (`w`); `v` of any other field, which is typed into.
+/// value (`w`); `v` of any other field, which is typed into. The focus
+/// comes first: a page may give the field its type on it.
 const SET_UNTYPED: &str = "\
+     e.focus();\
      if(!(e.tagName==='INPUT'&&/^(range|color|date|time|datetime-local|month|week)$/.test(e.type)))\
      return JSON.stringify({v:1});\
-     const c=e.cloneNode(true);c.value=VALUE;e.focus();\
+     const c=e.cloneNode(true);c.value=VALUE;\
      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,VALUE);\
      const held=e.value;\
      e.dispatchEvent(new Event('input',{bubbles:true}));\
@@ -941,12 +943,15 @@ impl BrowserDriver for EnginePage {
             &SET_UNTYPED.replace("VALUE", &crate::interact::quote(value)?),
         )?;
         if let Some(held) = set.get("s").and_then(Json::as_str) {
-            if set.get("w").and_then(Json::as_str) != Some(held) {
+            let taken = set.get("w").and_then(Json::as_str);
+            if taken != Some(held) || (held.is_empty() && !value.is_empty()) {
                 return Err(PageError::NoEffect(format!(
-                    "{target} did not take the value: it holds {held:?}"
+                    "{target} did not take the value"
                 )));
             }
-            return Ok(held.to_owned());
+            // No value: the field's own spelling of a secret is one
+            // nothing masks, and the page may have changed it since.
+            return Ok(format!("filled {target}"));
         }
         self.act_checked(
             target,

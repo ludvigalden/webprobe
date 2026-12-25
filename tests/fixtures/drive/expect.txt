@@ -1714,3 +1714,6 @@ exec-act-map-light mode=exec doc=act-map page=act-map.html exit=0
 exec-set-fields-full    mode=exec doc=set-fields page=set-fields.html class=full exit=0
 exec-set-fields-firefox mode=exec doc=set-fields page=set-fields.html class=full exit=0 args=--engine,firefox
 exec-set-fields-webkit  mode=exec doc=set-fields page=set-fields.html class=full exit=0 args=--engine,webkit
+# A secret the field spells its own way is not printed.
+exec-set-fields-secret-firefox mode=exec doc=set-secret page=set-fields.html class=full exit=0 args=--engine,firefox,--set,at=rebeccapurple secret=rebeccapurple,663399
+exec-set-fields-secret-webkit  mode=exec doc=set-secret page=set-fields.html class=full exit=0 args=--engine,webkit,--set,at=rebeccapurple secret=rebeccapurple,663399

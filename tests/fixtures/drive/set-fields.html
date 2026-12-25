@@ -5,6 +5,7 @@
 <input type=time id=time>
 <input type=datetime-local id=moment>
 <input type=color id=color>
+<input type=text id=later onfocus="this.type='date'">
 <p id=heard></p>
 <script>
   addEventListener("change", (event) => { heard.textContent += event.target.id + " "; });

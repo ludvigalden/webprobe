@@ -10,6 +10,7 @@ probe "set-fields" {
         fill "css=#time" "13:45"
         fill "css=#moment" "2026-02-03T13:45"
         fill "css=#color" "#336699"
+        fill "css=#later" "2026-03-04"
         value "css=#range" as=range
         expect "${range}" eq "-2"
         value "css=#date" as=date
@@ -20,6 +21,8 @@ probe "set-fields" {
         expect "${moment}" eq "2026-02-03T13:45"
         value "css=#color" as=color
         expect "${color}" eq "#336699"
-        wait-text "css=#heard" contains "range date time moment color"
+        value "css=#later" as=later
+        expect "${later}" eq "2026-03-04"
+        wait-text "css=#heard" contains "range date time moment color later"
     }
 }
