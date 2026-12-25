@@ -1812,7 +1812,10 @@ impl CdpPage {
                 Duration::from_secs(1),
             );
             // A page that is hung answers nothing, and the trigger says so.
-            if let Some(why) = heard.ok().and_then(|answer| crate::session::threw(&answer)) {
+            if let Some(why) = heard
+                .ok()
+                .and_then(|answer| crate::session::threw(&answer, session.transport()))
+            {
                 return Err(backend(Error::Protocol(format!(
                     "the click listener: {why}"
                 ))));

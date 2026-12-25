@@ -1,5 +1,12 @@
 //! The webprobe command line: argument parsing and verb dispatch.
 
+/// Shadows the standard one, so that no line can skip redaction.
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        $crate::said::line(format!($($arg)*))
+    };
+}
+
 mod attach;
 mod browser_log;
 mod browsers;
@@ -19,6 +26,7 @@ mod probe;
 mod progress;
 mod prune;
 mod run;
+mod said;
 mod schema;
 mod serve;
 mod session;

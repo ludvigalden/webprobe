@@ -307,7 +307,10 @@ impl Session {
     /// The same, with what the expression threw where it threw.
     pub(crate) fn outcome(&self, expression: &str) -> Result<Result<Value, String>, Error> {
         let params = json!({ "expression": expression, "returnByValue": true });
-        value_of(&self.evaluate_in_world(params, self.patience())?)
+        value_of(
+            &self.evaluate_in_world(params, self.patience())?,
+            &self.transport,
+        )
     }
 
     /// Evaluate an expression in the page's own world, which the page
@@ -318,7 +321,7 @@ impl Session {
             return_by_value: Some(true),
             ..EvaluateParams::default()
         };
-        Ok(value_of(&self.command(&params)?)?.unwrap_or(Value::Null))
+        Ok(value_of(&self.command(&params)?, &self.transport)?.unwrap_or(Value::Null))
     }
 
     /// Send a typed command and return its decoded result object.
@@ -374,7 +377,7 @@ impl Session {
 
 /// An evaluation's value, or what it threw; a selector the browser refused
 /// is an error of its own.
-pub(crate) fn value_of(returned: &Value) -> Result<Result<Value, String>, Error> {
+pub(crate) fn value_of(returned: &Value, t: &Transport) -> Result<Result<Value, String>, Error> {
     // The page's own scripts throw a SyntaxError too, from a getter a
     // read calls: only the browser's words for a selector count.
     let thrown = returned
@@ -387,10 +390,9 @@ pub(crate) fn value_of(returned: &Value) -> Result<Result<Value, String>, Error>
                 || thrown.starts_with("The string did not match the expected pattern")
         });
     if let Some(thrown) = thrown {
-        let first = thrown.lines().next().unwrap_or_default();
-        return Err(Error::Selector(first.to_owned()));
+        return Err(Error::Selector(first_line(&t.redacted(thrown))));
     }
-    if let Some(threw) = threw(returned) {
+    if let Some(threw) = threw(returned, t) {
         return Ok(Err(threw));
     }
     Ok(Ok(returned
@@ -401,7 +403,10 @@ pub(crate) fn value_of(returned: &Value) -> Result<Result<Value, String>, Error>
 }
 
 /// What a script threw, in the engine's words, from an evaluation's answer.
-pub(crate) fn threw(answer: &Value) -> Option<String> {
+///
+/// The first line only, cut after the run's secrets are redacted: a cut
+/// before would leave a line of a secret of several.
+pub(crate) fn threw(answer: &Value, t: &Transport) -> Option<String> {
     let details = answer.get("exceptionDetails")?;
     let said = details
         .pointer("/exception/description")
@@ -409,7 +414,11 @@ pub(crate) fn threw(answer: &Value) -> Option<String> {
         .or_else(|| details.get("text"))
         .and_then(Value::as_str)
         .unwrap_or("an unnamed exception");
-    Some(said.lines().next().unwrap_or_default().to_owned())
+    Some(first_line(&t.redacted(said)))
+}
+
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or_default().to_owned()
 }
 
 /// Where a new target opens.

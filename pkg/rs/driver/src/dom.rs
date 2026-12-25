@@ -133,7 +133,7 @@ impl CdpPage {
                 page.patience(),
             )
             .map_err(PageError::Backend)?;
-        thrown(&out, "the element expression")?;
+        thrown(&out, "the element expression", page.transport())?;
         Ok(out
             .pointer("/result/objectId")
             .and_then(Json::as_str)
@@ -162,7 +162,7 @@ impl CdpPage {
                 }),
             )
             .map_err(PageError::Backend)?;
-        thrown(&out, "the containment read")?;
+        thrown(&out, "the containment read", self.session()?.transport())?;
         Ok(out
             .pointer("/result/objectId")
             .and_then(Json::as_str)
@@ -360,8 +360,8 @@ impl CdpPage {
 }
 
 /// The exception a call answered, as the protocol fault it names.
-fn thrown(out: &Json, what: &str) -> Result<(), PageError> {
-    crate::session::threw(out).map_or(Ok(()), |threw| {
+fn thrown(out: &Json, what: &str, t: &crate::transport::Transport) -> Result<(), PageError> {
+    crate::session::threw(out, t).map_or(Ok(()), |threw| {
         Err(PageError::PageThrew(format!("{threw} ({what})")))
     })
 }

@@ -1094,7 +1094,9 @@ pub(crate) fn error_code(page: &crate::session::Session) -> Option<String> {
     let look = "document.querySelector('.error-code')?.textContent??''";
     let params = json!({ "expression": look, "returnByValue": true });
     let answer = page.evaluate_in_world(params, CALL_TIMEOUT).ok()?;
-    let code = crate::session::value_of(&answer).ok()?.ok()?;
+    let code = crate::session::value_of(&answer, page.transport())
+        .ok()?
+        .ok()?;
     let code = code.as_str()?.trim().replace("HTTP ERROR ", "HTTP ");
     (!code.is_empty()).then_some(code)
 }
@@ -2179,7 +2181,7 @@ impl CdpPage {
                     "returnByValue": true,
                 }),
             )?;
-            if let Some(threw) = crate::session::threw(&out) {
+            if let Some(threw) = crate::session::threw(&out, page.transport()) {
                 return Err(PageError::PageThrew(threw));
             }
             let text = out.pointer("/result/value").and_then(Json::as_str);
@@ -2245,7 +2247,7 @@ impl CdpPage {
                 }),
             )
             .map_err(PageError::Backend)?;
-        if let Some(threw) = crate::session::threw(&out) {
+        if let Some(threw) = crate::session::threw(&out, self.session()?.transport()) {
             return Err(PageError::PageThrew(threw));
         }
         match out.pointer("/result/value") {
@@ -2589,7 +2591,9 @@ impl CdpPage {
         let read = |script: &str| -> Option<Json> {
             let params = json!({ "expression": script, "returnByValue": true });
             let answer = page.evaluate_in_world(params, CALL_TIMEOUT).ok()?;
-            crate::session::value_of(&answer).ok()?.ok()
+            crate::session::value_of(&answer, page.transport())
+                .ok()?
+                .ok()
         };
         // A point of the top document itself: a frame there would hear the
         // move in its stead.
@@ -3003,7 +3007,7 @@ pub(crate) const COVER: &str = concat!(
      const own=!h||flat(h,e)||flat(e,h)||hosts(h)||wl&&wl.control===e;\
      const wg=above(x,y)||(own?null:h);if(!wg)return JSON.stringify({done:1});\
      const wc=P(wg,'classList');return JSON.stringify({o:P(wg,'tagName').toLowerCase()+\
-     (P(wg,'id')?'#'+P(wg,'id').slice(0,200):wc.length?'.'+wc[0].slice(0,200):'')});"
+     (P(wg,'id')?(P(wg,'id').length>200?'':'#'+P(wg,'id')):wc.length&&wc[0].length<=200?'.'+wc[0]:'')});"
 );
 
 /// Whether an element holds a password, which an attached browser may
