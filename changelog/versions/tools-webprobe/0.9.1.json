@@ -1,0 +1,53 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "patch",
+  "changes": [
+    {
+      "commits": [
+        "b469591606df4af806a8bd7a25ee9898ff052ba9",
+        "ca7a19e529634f21b364b189402369e996d207c6",
+        "e34c03d4cf6bca7c355a75922c2a207a3cada050"
+      ],
+      "id": "set-fields-on-firefox-and-webkit",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:16b36ba5aa8c3501ddd26709100b9349a0911ab5ce04157a03ddbf2712c3c3b7",
+  "heads": [
+    "ca7a19e529634f21b364b189402369e996d207c6"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:7bb108dc71c2db9d47d8c01882971e9147fdd6e4c088fa0f6143224e41777d36",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "ca7a19e529634f21b364b189402369e996d207c6",
+  "release": "changelog/releases/2026/12/25/webprobe-0.9.1.kdl",
+  "schema": 2,
+  "version": "0.9.1"
+}
