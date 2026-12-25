@@ -1,0 +1,10 @@
+release webprobe version="0.9.3" channel=stable {
+    summary "Fail eight older ways a probe passed wrongly"
+    paragraph """
+        Engine keys, frame clicks, several pages and webkit dialogs work as written, \
+        and fill, cls and stability fail where they answered without having done it. \
+        Probes that passed can now fail.
+        """
+    includes fail-the-older-passes-on-engines
+    sealed at="011437723073129babb4a11a01a831f9cee0de47"
+}
