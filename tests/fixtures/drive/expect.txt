@@ -1756,3 +1756,9 @@ exec-fill-focus-heard-firefox mode=exec doc=fill-focus class=full page=fill-focu
 exec-fill-focus-shut-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=shut,--set,text=hello,--engine,webkit exit=3 codes=action-no-effect
 exec-fill-focus-heard-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=heard,--set,text=hello,--engine,webkit exit=0
 exec-fill-focus-shut-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=shut,--set,text=hello exit=3 codes=action-no-effect
+exec-click-last-dead-full mode=exec doc=click-last class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead] exit=3 codes=navigation-failed
+exec-click-unloaded-tel-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel] exit=0
+exec-click-last-dead-firefox mode=exec doc=click-last class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead],--engine,firefox exit=3 codes=navigation-failed
+exec-click-unloaded-tel-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel],--engine,firefox exit=0
+exec-click-last-dead-webkit mode=exec doc=click-last class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead],--engine,webkit exit=3 codes=navigation-failed
+exec-click-unloaded-tel-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel],--engine,webkit exit=0

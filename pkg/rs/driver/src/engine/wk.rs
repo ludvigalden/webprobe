@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::Error;
-use crate::engine::{Arrival, CALL};
+use crate::engine::{Arrival, CALL, loads};
 use crate::transport::Transport;
 use webprobe_kdl::types::LoadState;
 
@@ -556,6 +556,9 @@ impl Wk {
         }) else {
             return Arrival::Stands;
         };
+        if !at(asked, "/params/request/url").is_some_and(|url| loads(&url)) {
+            return Arrival::Stands;
+        }
         let request = at(asked, "/params/requestId");
         let load = at(asked, "/params/loaderId");
         for event in self.heard.iter().filter(own) {

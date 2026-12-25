@@ -250,3 +250,11 @@ impl Drop for EngineDriver {
         let _ = self.child.wait();
     }
 }
+
+/// Whether a load of `url` is one the browser says the end of. Of a `tel:`,
+/// an `ftp:` or a scheme of an app's, neither engine says a thing.
+pub(crate) fn loads(url: &str) -> bool {
+    ["http:", "https:", "file:"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
+}

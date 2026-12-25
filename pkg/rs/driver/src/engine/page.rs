@@ -263,8 +263,10 @@ impl EnginePage {
         // Firefox starts a link's navigation on a later turn than the
         // input's: one turn of the page's own loop lets it begin. A page
         // already gone answers nothing, which says as much.
-        if matches!(self.adapter, Adapter::Firefox(_)) {
-            let _ = self.evaluate_text("new Promise(r=>setTimeout(r,0)).then(()=>'')");
+        if matches!(self.adapter, Adapter::Firefox(_))
+            && let Ok(page) = self.page().map(str::to_owned)
+        {
+            Bidi::turn(&self.driver.transport, &page);
         }
         match self.arrived(OPENING)? {
             Arrival::Failed(why) => Err(PageError::NavigationFailed(unloaded(&why))),

@@ -4,12 +4,13 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::Error;
-use crate::engine::{Arrival, CALL};
+use crate::engine::{Arrival, CALL, loads};
 use crate::transport::{Event, Transport};
 use webprobe_kdl::types::LoadState;
 
@@ -23,7 +24,9 @@ const READ: &str = "browsingContext.domContentLoaded";
 const STARTED: &str = "browsingContext.navigationStarted";
 
 /// What ends a navigation that began, however it went.
-const ENDED: [&str; 5] = [
+const ENDED: [&str; 6] = [
+    // An image shown on its own says this and no more.
+    "browsingContext.load",
     READ,
     "network.fetchError",
     "browsingContext.navigationFailed",
@@ -47,6 +50,8 @@ pub(crate) struct Bidi {
     status: Option<u64>,
     /// The navigation each page is in the middle of.
     coming: HashMap<String, String>,
+    /// The navigations that failed, until the context starts another.
+    failed: HashMap<String, String>,
 }
 
 /// One string-answering evaluate: the page layer's bodies answer JSON
@@ -86,6 +91,7 @@ impl Bidi {
             answers: t.subscribe_all(&events()),
             status: None,
             coming: HashMap::new(),
+            failed: HashMap::new(),
         }
     }
 
@@ -110,12 +116,24 @@ impl Bidi {
                 Some(204 | 205)
             );
             if event.method == STARTED {
-                self.coming
-                    .insert(context.to_owned(), navigation.to_owned());
+                if text("url").is_none_or(loads) {
+                    self.failed.remove(context);
+                    self.coming
+                        .insert(context.to_owned(), navigation.to_owned());
+                }
             } else if (empty || ENDED.contains(&event.method.as_str()))
                 && self.coming.get(context).is_some_and(|at| at == navigation)
             {
                 self.coming.remove(context);
+                // Told before the browser's error page stands, so the
+                // page still reads as the one before it.
+                let why = text("errorText").unwrap_or_default();
+                if event.method == "network.fetchError" && !why.contains("ABORT") {
+                    let url = event.params.pointer("/request/url");
+                    let url = url.and_then(Value::as_str).unwrap_or_default();
+                    self.failed
+                        .insert(context.to_owned(), format!("{why} ({url})"));
+                }
             }
         }
         if event.method == ANSWER
@@ -134,6 +152,7 @@ impl Bidi {
         self.answers.try_iter().for_each(drop);
         self.status = None;
         self.coming.clear();
+        self.failed.clear();
     }
 
     fn call(t: &Transport, method: &str, params: Value) -> Result<Value, Error> {
@@ -289,6 +308,19 @@ impl Bidi {
         if self.coming.contains_key(page) {
             return Arrival::Coming;
         }
+        if let Some(why) = self.failed.get(page).cloned() {
+            // A navigation sent into an error page on its way is refused.
+            let until = Instant::now() + Duration::from_secs(2);
+            let standing = "String(document.documentURI.startsWith('about:'))";
+            while Instant::now() < until
+                && self
+                    .evaluate(t, page, standing)
+                    .is_ok_and(|at| at != "true")
+            {
+                thread::sleep(Duration::from_millis(20));
+            }
+            return Arrival::Failed(why);
+        }
         let asked = "/^about:(neterror|certerror)/.test(document.documentURI)\
                      ?location.href:''";
         let shown = self.evaluate(t, page, asked);
@@ -296,6 +328,20 @@ impl Bidi {
             Ok(at) if !at.is_empty() => Arrival::Failed(at),
             _ => Arrival::Stands,
         }
+    }
+
+    /// One turn of the page's loop, waited for in a realm of webprobe's
+    /// own: the page may have replaced its `setTimeout`.
+    pub(crate) fn turn(t: &Transport, page: &str) {
+        let _ = Self::call(
+            t,
+            "script.evaluate",
+            json!({
+                "expression": "new Promise(r=>setTimeout(r,0))",
+                "target": { "context": page, "sandbox": "webprobe" },
+                "awaitPromise": true,
+            }),
+        );
     }
 
     pub(crate) fn evaluate(
