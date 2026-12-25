@@ -175,7 +175,26 @@ impl EnginePage {
             Adapter::Firefox(bidi) => bidi.evaluate(&self.driver.transport, &page, script),
             Adapter::Webkit(wk) => wk.evaluate(&self.driver.transport, &page, script),
         };
-        outcome.map_err(PageError::Backend)
+        outcome.map_err(|error| match error {
+            Error::Threw(why) => self.threw(&why),
+            other => PageError::Backend(other),
+        })
+    }
+
+    /// What a read threw, said as chromium's is: a selector the engine
+    /// refused, or what a script of the page threw.
+    fn threw(&self, why: &str) -> PageError {
+        let why = self.driver.transport.redacted(why);
+        let why = why.lines().next().unwrap_or_default();
+        match why.strip_prefix("SyntaxError: ") {
+            Some(refused)
+                if refused.contains("is not a valid selector")
+                    || refused.contains("did not match the expected pattern") =>
+            {
+                PageError::Backend(Error::Selector(refused.to_owned()))
+            }
+            _ => PageError::PageThrew(why.to_owned()),
+        }
     }
 
     /// A script that binds `e` to the one element a css=/testid=
@@ -390,6 +409,11 @@ fn raw_key(spelling: &str) -> Result<String, PageError> {
         "ArrowDown" | "down" => "\u{E015}",
         "ArrowLeft" | "left" => "\u{E012}",
         "ArrowRight" | "right" => "\u{E014}",
+        "PageUp" => "\u{E00E}",
+        "PageDown" => "\u{E00F}",
+        "End" => "\u{E010}",
+        "Home" => "\u{E011}",
+        "Space" => " ",
         other => return Ok(other.to_owned()),
     };
     Ok(raw.to_owned())

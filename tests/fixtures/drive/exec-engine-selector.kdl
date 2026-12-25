@@ -1,0 +1,10 @@
+// A selector an engine refuses is the document's fault, not the run's.
+probe "engine-selector" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        value "css=[" as=a
+        expect "1" eq 1
+    }
+}

@@ -1,0 +1,19 @@
+<!doctype html><title>t</title><textarea id=t></textarea><x-v id=c>c</x-v>
+<script>
+const how = location.search.slice(1);
+customElements.define('x-v', class extends HTMLElement {
+  get value() {
+    const s = t.value;
+    if (how === 'json') JSON.parse(s);
+    if (how === 'eval') (0, eval)(s);
+    if (how === 'ref') (0, eval)(s.split('-')[0]);
+    if (how === 'fn') new Function(s.replace('-', ' '));
+    if (how === 're') new RegExp('(' + s);
+    if (how === 'prop') (void 0)[s.split('-')[1]];
+    if (how === 'call') ({})[s.split('-')[1]]();
+    if (how === 'url') new URL(s);
+    if (how === 'throw') throw new Error(s);
+    return 'v';
+  }
+});
+</script>

@@ -488,6 +488,7 @@ impl Secrets {
                 found.extend(at.map(|(start, part)| (start, start + part.len())));
             }
             found.extend(self.cut_quotes(text));
+            found.extend(self.named_in_errors(text));
             if found.is_empty() {
                 return Ok(());
             }
@@ -555,6 +556,30 @@ impl Secrets {
                 if let Some(end) = longest {
                     found.push((from + start, from + end));
                 }
+            }
+        }
+        found
+    }
+
+    /// The words of a secret an engine's error names: what it says of
+    /// source text it read, as `Unexpected identifier "madeup"` or
+    /// `madeup is not defined`, in a wording of its own.
+    fn named_in_errors(&self, text: &str) -> Vec<(usize, usize)> {
+        let part = |c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'));
+        let mut found = Vec::new();
+        for (at, mark) in text.match_indices("Error: ") {
+            let mut from = at + mark.len();
+            let mut to = text.len().min(from + SAID);
+            while !text.is_char_boundary(to) {
+                to -= 1;
+            }
+            let line = text[from..to].lines().next().unwrap_or_default();
+            for piece in line.split_inclusive(part) {
+                let word = piece.trim_end_matches(part);
+                if word.len() >= FLOOR && self.forms.iter().any(|f| f.text.contains(word)) {
+                    found.push((from, from + word.len()));
+                }
+                from += piece.len();
             }
         }
         found
@@ -1021,6 +1046,9 @@ fn redact_capture_entry(
 /// What is left of a value must still be long enough to be no chance
 /// match.
 const FLOOR: usize = 6;
+
+/// How far into an engine's message its words are looked at.
+const SAID: usize = 256;
 
 /// The longest quote an engine cuts a source text to, with room.
 const QUOTED: usize = 64;

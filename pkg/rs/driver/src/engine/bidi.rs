@@ -369,7 +369,7 @@ impl Bidi {
             }),
         )?;
         if let Some(why) = thrown(&answer) {
-            return Err(Error::Protocol(format!("the page read threw: {why}")));
+            return Err(Error::Threw(why));
         }
         string_of(&answer)
     }

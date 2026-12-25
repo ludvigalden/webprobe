@@ -1841,3 +1841,15 @@ exec-thrown-spaced-full mode=exec doc=thrown-spaced class=full page=throws.html 
 exec-thrown-quoted-full mode=exec doc=thrown-quoted class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-har
 exec-thrown-tail-full mode=exec doc=thrown-tail class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=line-two
 exec-thrown-key-full mode=exec doc=thrown-key class=full page=throws.html args=--set,v=still-water-line-two exit=3 codes=eval-failed secret=quiet-harbour-line-one
+exec-named-parsed-full mode=exec doc=named-parsed class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo exit=3 codes=eval-failed secret=madeupone
+exec-named-run-full mode=exec doc=named-run class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo exit=3 codes=eval-failed secret=madeupone
+exec-engine-named-keys-full mode=exec doc=engine-named-keys class=full page=named-keys.html exit=0
+exec-engine-selector-full mode=exec doc=engine-selector class=full page=named-keys.html exit=3 codes=operand-invalid
+exec-named-parsed-firefox mode=exec doc=named-parsed class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,firefox exit=3 codes=eval-failed secret=madeupone
+exec-named-run-firefox mode=exec doc=named-run class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,firefox exit=3 codes=eval-failed secret=madeupone
+exec-engine-named-keys-firefox mode=exec doc=engine-named-keys class=full page=named-keys.html args=--engine,firefox exit=0
+exec-engine-selector-firefox mode=exec doc=engine-selector class=full page=named-keys.html args=--engine,firefox exit=3 codes=operand-invalid
+exec-named-parsed-webkit mode=exec doc=named-parsed class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,webkit exit=3 codes=eval-failed secret=madeupone
+exec-named-run-webkit mode=exec doc=named-run class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo,--engine,webkit exit=3 codes=eval-failed secret=madeupone
+exec-engine-named-keys-webkit mode=exec doc=engine-named-keys class=full page=named-keys.html args=--engine,webkit exit=0
+exec-engine-selector-webkit mode=exec doc=engine-selector class=full page=named-keys.html args=--engine,webkit exit=3 codes=operand-invalid
