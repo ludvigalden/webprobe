@@ -10,9 +10,9 @@ use webprobe_plan::Capability;
 use webprobe_plan::ElementKind;
 
 use crate::Error;
-use crate::engine::EngineDriver;
 use crate::engine::bidi::Bidi;
 use crate::engine::wk::Wk;
+use crate::engine::{Arrival, EngineDriver};
 use crate::launch::Teardown;
 use crate::page::{
     AxeViolation, BrowserDriver, ContextPolicy, ListField, OWN, Overflow, PageError, Scroll,
@@ -44,6 +44,32 @@ pub struct EnginePage {
     /// The armed cancellation cell; untripped until a session abort
     /// source trips it. One-shot runs keep the fresh cell.
     cancel: crate::cancel::Cancel,
+}
+
+/// Set a custom element that has its own `value` as that says, as the
+/// chromium classes do: typing into what it hides writes something else.
+/// `v` of one that only answers a value, which is typed into.
+const SET_OWN: &str = "\
+     let o=e,d;while(o&&!(d=Object.getOwnPropertyDescriptor(o,'value')))o=Object.getPrototypeOf(o);\
+     if(d&&d.get&&!d.set)return JSON.stringify({v:1});\
+     e.value=VALUE;\
+     const held=String(e.value);\
+     e.dispatchEvent(new Event('input',{bubbles:true}));\
+     e.dispatchEvent(new Event('change',{bubbles:true}));\
+     return JSON.stringify({s:held});";
+
+/// Focus the field and select what it holds; `gone` when the page put
+/// another in its place as it did.
+const SELECTED: &str = "e.focus();\
+     if(!P(e,'isConnected'))return JSON.stringify({gone:1});\
+     e.select&&e.select();return JSON.stringify({v:1});";
+
+/// How long an action is followed into the page it opens. A read that
+/// comes while the page is still on its way waits on.
+const OPENING: Duration = Duration::from_secs(5);
+
+fn unloaded(why: &str) -> String {
+    format!("the page it opened did not load: {why}")
 }
 
 /// Set a field that takes no typed text with the input's own setter,
@@ -200,6 +226,45 @@ impl EnginePage {
             let y = read.get("y").and_then(Json::as_f64).unwrap_or_default();
             Ok((x.round() as i64, y.round() as i64))
         })
+    }
+
+    fn arrival(&mut self) -> Arrival {
+        let Ok(page) = self.page().map(str::to_owned) else {
+            return Arrival::Stands;
+        };
+        match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.arrival(&self.driver.transport, &page),
+            Adapter::Webkit(wk) => wk.arrival(&self.driver.transport, &page),
+        }
+    }
+
+    /// The arrival once it is no longer on its way, or after `bound`.
+    fn arrived(&mut self, bound: Duration) -> Result<Arrival, PageError> {
+        let waited = Instant::now();
+        loop {
+            let now = self.arrival();
+            if !matches!(now, Arrival::Coming) || waited.elapsed() >= bound {
+                return Ok(now);
+            }
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// An action whose page could not be loaded fails.
+    fn opened(&mut self) -> Result<(), PageError> {
+        // Firefox starts a link's navigation on a later turn than the
+        // input's: one turn of the page's own loop lets it begin. A page
+        // already gone answers nothing, which says as much.
+        if matches!(self.adapter, Adapter::Firefox(_)) {
+            let _ = self.evaluate_text("new Promise(r=>setTimeout(r,0)).then(()=>'')");
+        }
+        match self.arrived(OPENING)? {
+            Arrival::Failed(why) => Err(PageError::NavigationFailed(unloaded(&why))),
+            _ => Ok(()),
+        }
     }
 
     fn click_at(&mut self, x: i64, y: i64) -> Result<(), PageError> {
@@ -550,6 +615,27 @@ impl BrowserDriver for EnginePage {
     fn wait_load(&mut self, state: LoadState, timeout: Duration) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
         self.wait_ready(state, timeout)
+    }
+
+    fn await_arrival(&mut self, timeout: Duration) -> Result<(), PageError> {
+        // One still coming after a step's whole bound is not waited for
+        // again: the document that stands is what there is to read.
+        if matches!(self.arrived(timeout)?, Arrival::Coming)
+            && let Ok(page) = self.page().map(str::to_owned)
+        {
+            match &mut self.adapter {
+                Adapter::Firefox(bidi) => bidi.forget(&page),
+                Adapter::Webkit(wk) => wk.forget(&page),
+            }
+        }
+        Ok(())
+    }
+
+    fn error_page(&mut self) -> Result<Option<String>, PageError> {
+        Ok(match self.arrival() {
+            Arrival::Failed(why) => Some(unloaded(&why)),
+            _ => None,
+        })
     }
 
     fn page_url(&mut self) -> Result<String, PageError> {
@@ -912,6 +998,7 @@ impl BrowserDriver for EnginePage {
             std::thread::sleep(Duration::from_millis(50));
         };
         self.click_at(x, y)?;
+        self.opened()?;
         Ok(format!("clicked {target} at {x},{y}"))
     }
 
@@ -921,9 +1008,8 @@ impl BrowserDriver for EnginePage {
             let at = self
                 .act_checked(target, crate::page::CLICKED)
                 .unwrap_or_default();
-            let field = self
-                .act_checked(target, crate::page::FIELD_STATE)
-                .unwrap_or_default();
+            let script = format!("{}{}", crate::page::UNLOCK, crate::page::FIELD_STATE);
+            let field = self.act_checked(target, &script).unwrap_or_default();
             crate::page::unsettable(target, &at, Some(&field))
         });
         let read = self.act_checked(target, crate::page::FIELD_STATE)?;
@@ -939,10 +1025,19 @@ impl BrowserDriver for EnginePage {
         // The focus comes first, and the field is found again after it: a
         // page may give it its type then, or put another in its place.
         self.act_checked(target, "e.focus();return JSON.stringify({v:1});")?;
-        let set = self.act_checked(
-            target,
-            &SET_UNTYPED.replace("VALUE", &crate::interact::quote(value)?),
-        )?;
+        let quoted = crate::interact::quote(value)?;
+        if read.get("c").and_then(Json::as_bool) == Some(true) {
+            let set = self.act_checked(target, &SET_OWN.replace("VALUE", &quoted))?;
+            if let Some(held) = set.get("s").and_then(Json::as_str) {
+                if held.is_empty() && !value.is_empty() {
+                    return Err(PageError::NoEffect(format!(
+                        "{target} did not take the value"
+                    )));
+                }
+                return Ok(format!("filled {target}"));
+            }
+        }
+        let set = self.act_checked(target, &SET_UNTYPED.replace("VALUE", &quoted))?;
         if let Some(held) = set.get("s").and_then(Json::as_str) {
             let taken = set.get("w").and_then(Json::as_str);
             if taken != Some(held) || (held.is_empty() && !value.is_empty()) {
@@ -954,10 +1049,8 @@ impl BrowserDriver for EnginePage {
             // nothing masks, and the page may have changed it since.
             return Ok(format!("filled {target}"));
         }
-        self.act_checked(
-            target,
-            "e.focus();e.select&&e.select();return JSON.stringify({v:1});",
-        )?;
+        let selected = self.act_checked(target, SELECTED)?;
+        crate::page::still_there(target, &selected)?;
         self.insert_text(value)?;
         let read = self.act_checked(target, "return JSON.stringify({v:e.value});")?;
         Ok(read
@@ -979,6 +1072,7 @@ impl BrowserDriver for EnginePage {
             }
             self.key_raw(&raw)?;
         }
+        self.opened()?;
         Ok(format!("pressed {}", keys.join("+")))
     }
 

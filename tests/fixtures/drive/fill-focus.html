@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><title>fill focus</title></head><body>
+<wrapped-date id="wrapped"></wrapped-date>
+<input id="locked" readonly onfocus="this.removeAttribute('readonly')">
+<span><input id="swapped" onfocus="swap(this)"></span>
+<span><input id="restless"></span>
+<script>
+function swap(field) {
+  if (field.dataset.swapped) return;
+  const next = field.cloneNode();
+  next.dataset.swapped = 1;
+  field.replaceWith(next);
+}
+function again(event) {
+  const next = event.target.cloneNode();
+  next.onfocus = again;
+  event.target.replaceWith(next);
+}
+document.getElementById('restless').onfocus = again;
+customElements.define('wrapped-date', class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input type="date">';
+  }
+  get value() { return this.shadowRoot.firstChild.value; }
+  set value(text) { this.shadowRoot.firstChild.value = text; }
+});
+</script>
+</body></html>

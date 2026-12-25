@@ -518,7 +518,11 @@ acts — a `click`, a `press`, a sent form — fails `navigation-failed` too
 where the page it opens cannot be loaded at all (no server, no such name,
 an error status with no body), unless the run's own route or guard
 refused the address. A page such a step opens that does load is not judged
-by its status, a 404 among them: check what it shows. A page that sends
+by its status, a 404 among them: check what it shows. On firefox and
+webkit a `click` or `press` follows the page it opens for 5 s and a read
+waits on for it within its own bound; an error status with no body is
+judged on chromium only, and where webkit tells of no end to a load (seen
+for a name that does not resolve) the page it had stays and is read. A page that sends
 itself on to an address that does not load fails the `goto` it happens
 under, and any read after it, `url` and `wait-url` among them: the browser's own error page is never read as
 the site's. A document that starts to arrive and breaks off is different:
@@ -848,8 +852,12 @@ read-only, not shown (`type=hidden` too), inert or behind an open modal
 dialog is waited for as a `click` waits, then ends as `action-no-effect`
 and keeps what it held, and so does a `select` of a disabled option
 (where two match, the first one enabled is chosen). So it is on every
-engine. A field that is read-only until it takes the focus is filled on
-light and chromium. Firefox and webkit set a range, colour, date or time
+engine. A field that is read-only until it takes the focus is filled,
+save a read-only date field on firefox, which takes no focus from a script
+and ends `action-no-effect`. A field its page replaces as it takes the
+focus is found again; one replaced every time ends `action-no-effect`. On
+firefox and webkit a custom element with a `value` setter is set through
+it, as on chromium, not typed into. Firefox and webkit set a range, colour, date or time
 field rather than typing into it, and end `action-no-effect` where the
 field does not take the value; what the page's own handlers change after
 that is the page's. A text longer than the field's `maxlength` or
@@ -863,6 +871,10 @@ mask with `press`. `fill "css=#q" ""` clears a field.
 
 `select "css=#country" "SE"` chooses by the option's value; `by=label`
 by the text a reader sees.
+
+`cls`, `stability-arm` and `stability` are full-class reads of the page's
+movement. `cls` and `stability` let the page draw a frame first, so what
+a step just before moved is counted.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. A key is a letter or

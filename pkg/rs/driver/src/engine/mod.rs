@@ -25,6 +25,16 @@ use crate::transport::{CLOSE_BOUND, Transport};
 /// connection.
 const READY_CAP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(200);
+
+/// How the last page a page's own navigation asked for stands.
+pub(crate) enum Arrival {
+    /// Still on its way.
+    Coming,
+    /// A document stands, or none was asked for.
+    Stands,
+    /// It did not load, and what the page shows is not it.
+    Failed(String),
+}
 /// How long one protocol command may take.
 pub(crate) const CALL: Duration = Duration::from_secs(10);
 
