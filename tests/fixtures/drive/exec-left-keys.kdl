@@ -1,0 +1,18 @@
+// A named key is the key it names.
+probe "left-keys" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        press "Enter" on="css=[id=name]"
+        wait-at-least 300 reason="the form to be sent"
+        text "css=[id=heard]" as=sent
+        expect "${sent}" eq "sent"
+        press "Tab" on="css=[id=more]"
+        text "css=[id=heard]" as=tab
+        expect "${tab}" eq "Tab:9"
+        press "Escape" on="css=[id=more]"
+        text "css=[id=heard]" as=escape
+        expect "${escape}" eq "Escape:27"
+    }
+}

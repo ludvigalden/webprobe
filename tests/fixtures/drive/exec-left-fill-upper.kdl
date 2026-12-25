@@ -1,0 +1,10 @@
+// A value the element already holds, in its own spelling, is held.
+probe "left-fill-upper" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        fill "css=[id=upper]" "abc"
+        expect "1" eq 1
+    }
+}

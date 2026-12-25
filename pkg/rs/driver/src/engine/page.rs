@@ -56,18 +56,31 @@ const SET_OWN: &str = "\
      return JSON.stringify({v:1});\
      let o=e,d;while(o&&!(d=Object.getOwnPropertyDescriptor(o,'value')))o=Object.getPrototypeOf(o);\
      if(!(d&&d.set))return JSON.stringify({t:1});\
-     try{e.value=VALUE;\
-     if(VALUE!==''&&!e.value&&!(e.value===0&&Number(VALUE)===0))return JSON.stringify({t:1});\
+     try{const b=e.value;e.value=VALUE;\
+     if(VALUE!==''&&((!e.value&&!(e.value===0&&Number(VALUE)===0))\
+     ||(e.value===b&&Number(VALUE)!==b\
+     &&String(b).toLowerCase()!==VALUE.toLowerCase())))return JSON.stringify({t:1});\
      e.dispatchEvent(new Event('input',{bubbles:true}));\
      e.dispatchEvent(new Event('change',{bubbles:true}));}\
      catch(_e){return JSON.stringify({t:1});}\
      return JSON.stringify({s:1});";
 
+/// What the typed field holds; `n` where nothing came to it.
+const TYPED: &str = "\
+     const h=e.value===undefined?e.textContent:e.value,\
+     N=s=>String(s).toLowerCase().replace(/[\\s()]/g,'')\
+     .replace(/(?<=[\\p{L}\\p{N}])[-\\/](?=[\\p{L}\\p{N}])/gu,'');\
+     if(VALUE!==''&&!window.__webprobeTyped&&h===window.__webprobeHeld&&h!==VALUE\
+     &&N(h)!==N(VALUE))\
+     return JSON.stringify({n:1});return JSON.stringify({v:e.value});";
+
 /// Focus the field and select what it holds; `gone` when the page put
 /// another in its place as it did.
 const SELECTED: &str = "e.focus();\
      if(!P(e,'isConnected'))return JSON.stringify({gone:1});\
-     e.select&&e.select();return JSON.stringify({v:1});";
+     e.select&&e.select();\
+     window.__webprobeTyped=0;e.addEventListener('input',()=>{window.__webprobeTyped=1},true);\
+     window.__webprobeHeld=e.value===undefined?e.textContent:e.value;return JSON.stringify({v:1});";
 
 /// How long an action is followed into the page it opens. A read that
 /// comes while the page is still on its way waits on.
@@ -222,7 +235,11 @@ impl EnginePage {
             "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
              else e.scrollIntoView({block:'center'});\
              if(!e.getClientRects().length)return JSON.stringify({b:0});\
-             const r=e.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2});",
+             const r=e.getBoundingClientRect();let x=r.x+r.width/2,y=r.y+r.height/2;\
+             for(let w=e.ownerDocument.defaultView;w!==window&&w.frameElement;w=w.parent){\
+             const f=w.frameElement,b=f.getBoundingClientRect(),s=f.ownerDocument.defaultView\
+             .getComputedStyle(f);x+=b.x+f.clientLeft+parseFloat(s.paddingLeft);\
+             y+=b.y+f.clientTop+parseFloat(s.paddingTop);}return JSON.stringify({x:x,y:y});",
         )
         .and_then(|read| {
             self.resolved(target, &read)?;
@@ -365,7 +382,7 @@ impl EnginePage {
 fn raw_key(spelling: &str) -> Result<String, PageError> {
     let raw = match spelling {
         "Enter" | "enter" => "\u{E006}",
-        "Tab" | "tab" => "\u{E007}",
+        "Tab" | "tab" => "\u{E004}",
         "Escape" | "esc" => "\u{E00C}",
         "Backspace" | "backspace" => "\u{E003}",
         "Delete" | "delete" => "\u{E017}",
@@ -379,6 +396,10 @@ fn raw_key(spelling: &str) -> Result<String, PageError> {
 }
 
 impl BrowserDriver for EnginePage {
+    fn arm_redaction(&mut self, redact: crate::transport::Redact) {
+        self.driver.transport.redact_with(redact);
+    }
+
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
         self.driver.transport.cancel_with(cancel.clone());
         self.cancel = cancel;
@@ -1068,7 +1089,14 @@ impl BrowserDriver for EnginePage {
         let selected = self.act_checked(target, SELECTED)?;
         crate::page::still_there(target, &selected)?;
         self.insert_text(value)?;
-        let read = self.act_checked(target, "return JSON.stringify({v:e.value});")?;
+        // Text that went elsewhere, or that the page cancelled, leaves the
+        // field as it was and tells it of no input.
+        let read = self.act_checked(target, &TYPED.replace("VALUE", &quoted))?;
+        if read.get("n").is_some() {
+            return Err(PageError::NoEffect(format!(
+                "{target} did not take the value"
+            )));
+        }
         Ok(read
             .get("v")
             .and_then(Json::as_str)
@@ -1090,6 +1118,11 @@ impl BrowserDriver for EnginePage {
         }
         self.opened()?;
         Ok(format!("pressed {}", keys.join("+")))
+    }
+
+    fn take_refused(&mut self) -> Option<String> {
+        let page = self.current.as_deref()?;
+        self.driver.transport.take_refused(page)
     }
 
     fn hover(&mut self, _target: &str) -> Result<String, PageError> {

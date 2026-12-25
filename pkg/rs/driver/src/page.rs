@@ -4462,14 +4462,42 @@ impl BrowserDriver for CdpPage {
             // React-style frameworks shadow `value` with a tracker and
             // drop an input whose value the tracker holds, so a plain
             // assignment is deduped before the framework sees it.
-            let body = "M(e,'focus');\
+            let set = "M(e,'focus');window.__webprobeHeld=e.value;\
                  const p=Object.getOwnPropertyDescriptor(\
                  Object.getPrototypeOf(e),'value');\
-                 if(p&&p.set)p.set.call(e,VALUE);else e.value=VALUE;\
-                 e.dispatchEvent(new Event('input',{bubbles:true}));\
+                 if(p&&p.set)p.set.call(e,VALUE);else e.value=VALUE;";
+            let told = "e.dispatchEvent(new Event('input',{bubbles:true}));\
                  e.dispatchEvent(new Event('change',{bubbles:true}));\
                  return JSON.stringify({v:VALUE});";
-            act(self, target, &body.replace("VALUE", &quoted))?;
+            // A custom element's setter may keep or drop what it is given.
+            // Asked in a second read, a turn later, and before the page
+            // hears of it and may empty the field itself.
+            if read.get("c").and_then(Json::as_bool) == Some(true) {
+                let set = format!("{set}return JSON.stringify({{v:1}});");
+                act(self, target, &set.replace("VALUE", &quoted))?;
+                let told = format!(
+                    "const b=window.__webprobeHeld,h=e.value,\
+                     N=s=>String(s).toLowerCase().replace(/[\\s()]/g,'')\
+                     .replace(/(?<=[\\p{{L}}\\p{{N}}])[-\\/](?=[\\p{{L}}\\p{{N}}])/gu,'');\
+                     if(VALUE!==''&&(h==null||(h===b&&Number(VALUE)!==b\
+                     &&N(b)!==N(VALUE))))\
+                     return JSON.stringify({{n:1}});{told}"
+                );
+                if act(self, target, &told.replace("VALUE", &quoted))?
+                    .get("n")
+                    .is_some()
+                {
+                    return Err(PageError::NoEffect(format!(
+                        "{target} did not take the value"
+                    )));
+                }
+            } else {
+                act(
+                    self,
+                    target,
+                    &format!("{set}{told}").replace("VALUE", &quoted),
+                )?;
+            }
             let longer = longer(&read, value);
             let why = cancelled.then_some("the page cancels typing it (beforeinput)");
             self.doubtful = why.is_some() || longer.is_some();

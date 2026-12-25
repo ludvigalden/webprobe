@@ -3,7 +3,7 @@
 //! WPE build 2.55.0 (2026-11-08): browser `Playwright.*`, page
 //! proxies by envelope, page domains tunneled.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -34,16 +34,91 @@ pub(crate) struct Wk {
     swapped: Receiver<crate::transport::Event>,
     /// The tunneled replies, in arrival order.
     inbox: Receiver<crate::transport::Event>,
-    /// The navigations that failed before any document came.
+    /// The navigations that failed before any document came, and what
+    /// was told of them: page, load and why.
     refused: Receiver<crate::transport::Event>,
+    refusals: Vec<(String, Option<String>, String)>,
     next_inner: u64,
     /// What the network told of documents since the last navigation
     /// began, kept as the tunnel's replies are read.
     heard: Vec<Value>,
     /// The request the page's own document came by.
     document: Option<String>,
-    /// The load a step has waited out, not to be waited for again.
-    waited_out: Option<String>,
+    /// The loads a step has waited out, not to be waited for again.
+    waited_out: HashSet<String>,
+}
+
+/// Answer what holds a page still until someone does, on a thread of the
+/// transport's own, since the call that raised it is still waiting: a
+/// dialog, answered as chromium's are (`alert` and `beforeunload` taken,
+/// `confirm` and `prompt` told no), and a popup, which opens paused.
+fn answer(t: &Transport) {
+    let t = t.clone();
+    let told = t.subscribe_all(&[
+        "Dialog.javascriptDialogOpening",
+        "Playwright.pageProxyCreated",
+        "Target.targetCreated",
+    ]);
+    std::thread::spawn(move || {
+        let mut popups = HashSet::new();
+        while let Ok(event) = told.recv() {
+            let text = |at: &str| event.params.pointer(at).and_then(Value::as_str);
+            let page = event
+                .page_proxy_id
+                .as_deref()
+                .or_else(|| text("/pageProxyId"));
+            let Some(page) = page else {
+                continue;
+            };
+            match event.method.as_str() {
+                "Playwright.pageProxyCreated" => {
+                    if text("/openerId").is_some() {
+                        popups.insert(page.to_owned());
+                    }
+                }
+                "Target.targetCreated" => {
+                    if popups.contains(page)
+                        && let Some(target) = text("/targetInfo/targetId")
+                    {
+                        let resume = json!({ "targetId": target });
+                        let _ = t.call_routed("Target.resume", resume, None, Some(page), CALL);
+                    }
+                }
+                _ => {
+                    let kind = text("/type").unwrap_or_default();
+                    let accept = matches!(kind, "alert" | "beforeunload");
+                    if !accept {
+                        let asked = t.brief(text("/message").unwrap_or_default());
+                        t.refuse(
+                            page,
+                            format!("; the page asked {kind} {asked:?} and was told no"),
+                        );
+                    }
+                    let _ = t.call_routed(
+                        "Dialog.handleJavaScriptDialog",
+                        json!({ "accept": accept }),
+                        None,
+                        Some(page),
+                        CALL,
+                    );
+                }
+            }
+        }
+    });
+}
+
+/// Whether a load WebKit gave up on was one that brings no page: stopped
+/// or superseded, an answer that is no document (a 204, a file), or a
+/// scheme it does not show (`tel:`, `ftp:`).
+fn brings_no_page(why: &str) -> bool {
+    [
+        "cancel",
+        "Frame load interrupted",
+        "can\u{2019}t be shown",
+        "FTP URLs",
+    ]
+    .iter()
+    .any(|of| why.contains(of))
 }
 
 /// What a page stood on when a navigation began.
@@ -84,6 +159,7 @@ impl Wk {
     /// Subscribe the two channels before any page exists, so no
     /// announcement is missed.
     pub(crate) fn new(t: &Transport) -> Self {
+        answer(t);
         Self {
             targets: HashMap::new(),
             created: t.subscribe("Target.targetCreated"),
@@ -93,7 +169,8 @@ impl Wk {
             next_inner: 0,
             heard: Vec::new(),
             document: None,
-            waited_out: None,
+            refusals: Vec::new(),
+            waited_out: HashSet::new(),
         }
     }
 
@@ -253,8 +330,10 @@ impl Wk {
                         }
                         return Ok(Some(parsed.get("result").cloned().unwrap_or(Value::Null)));
                     }
-                    if event.page_proxy_id.as_deref() == Some(page) {
-                        self.hear(page, parsed);
+                    // Another page's too: what is told of its load while
+                    // this one is driven is not said again.
+                    if let Some(of) = event.page_proxy_id.as_deref() {
+                        self.hear(of, parsed);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -378,7 +457,9 @@ impl Wk {
             let landed = self.landed(t, page)?;
             let request = self.document.as_deref();
             let ended = self.heard.iter().any(|event| {
-                event.get("method").and_then(Value::as_str) == Some("Network.loadingFinished")
+                event["pageProxy"] == page
+                    && event.get("method").and_then(Value::as_str)
+                        == Some("Network.loadingFinished")
                     && event.pointer("/params/requestId").and_then(Value::as_str) == request
             });
             if ended {
@@ -439,7 +520,7 @@ impl Wk {
             .heard
             .iter()
             .rev()
-            .filter(|event| said(event, "/params/type").is_some())
+            .filter(|event| event["pageProxy"] == page && said(event, "/params/type").is_some())
             .find(|event| said(event, "/params/frameId").as_deref() == main)
             .and_then(|event| said(event, "/params/requestId"))
         else {
@@ -447,7 +528,10 @@ impl Wk {
             return Ok(None);
         };
         self.document = Some(request.clone());
-        let own = |event: &&Value| said(event, "/params/requestId").as_ref() == Some(&request);
+        let own = |event: &&Value| {
+            event["pageProxy"] == page
+                && said(event, "/params/requestId").as_ref() == Some(&request)
+        };
         if let Some(why) = self
             .heard
             .iter()
@@ -535,8 +619,10 @@ impl Wk {
     /// earlier ones is forgotten.
     fn start(&mut self, t: &Transport, page: &str) -> Result<Standing, Error> {
         let standing = self.standing(t, page)?;
-        self.heard.clear();
-        self.refused.try_iter().for_each(drop);
+        // Only of this page: another's load is still its own to judge.
+        self.gather();
+        self.heard.retain(|event| event["pageProxy"] != page);
+        self.refusals.retain(|(of, ..)| of != page);
         Ok(standing)
     }
 
@@ -549,6 +635,7 @@ impl Wk {
         };
         let at =
             |event: &Value, at: &str| event.pointer(at).and_then(Value::as_str).map(str::to_owned);
+        self.gather();
         let own = |event: &&Value| at(event, "/pageProxy").as_deref() == Some(page);
         let Some(asked) = self.heard.iter().filter(own).rev().find(|event| {
             at(event, "/method").as_deref() == Some("Network.requestWillBeSent")
@@ -561,6 +648,16 @@ impl Wk {
         }
         let request = at(asked, "/params/requestId");
         let load = at(asked, "/params/loaderId");
+        // A name that does not resolve is told of here alone. Only for the
+        // load the page asked for: a frame's is told of the same way.
+        if let Some((.., why)) = self
+            .refusals
+            .iter()
+            .find(|(of, lost, why)| of == page && *lost == load && !brings_no_page(why))
+        {
+            let to = at(asked, "/params/request/url").unwrap_or_default();
+            return Arrival::Failed(format!("{why} ({to})"));
+        }
         for event in self.heard.iter().filter(own) {
             match at(event, "/method").as_deref() {
                 Some("Page.frameNavigated") if at(event, "/params/frame/loaderId") == load => {
@@ -582,7 +679,7 @@ impl Wk {
                 _ => {}
             }
         }
-        if load == self.waited_out {
+        if load.is_some_and(|load| self.waited_out.contains(&load)) {
             return Arrival::Stands;
         }
         Arrival::Coming
@@ -593,24 +690,27 @@ impl Wk {
         let asked = self.heard.iter().rev().find(|event| {
             event["method"] == "Network.requestWillBeSent" && event["pageProxy"] == page
         });
-        self.waited_out = asked
-            .and_then(|event| event.pointer("/params/loaderId")?.as_str())
-            .map(str::to_owned);
+        let load = asked.and_then(|event| event.pointer("/params/loaderId")?.as_str());
+        self.waited_out.extend(load.map(str::to_owned));
     }
 
     /// Why the page's navigation failed before a document came.
-    fn refusal(&self, page: &str) -> Option<String> {
-        self.refused
-            .try_iter()
-            .filter(|event| {
-                let named = event.params.get("pageProxyId").and_then(Value::as_str);
-                named.or(event.page_proxy_id.as_deref()) == Some(page)
-            })
-            .last()
-            .map(|event| {
-                let why = event.params.get("error").and_then(Value::as_str);
-                why.unwrap_or("no document came").to_owned()
-            })
+    fn gather(&mut self) {
+        for event in self.refused.try_iter() {
+            let text = |key: &str| event.params.get(key).and_then(Value::as_str);
+            let page = text("pageProxyId").or(event.page_proxy_id.as_deref());
+            let why = text("error").unwrap_or("no document came").to_owned();
+            if let Some(page) = page {
+                let load = text("loaderId").map(str::to_owned);
+                self.refusals.push((page.to_owned(), load, why));
+            }
+        }
+    }
+
+    fn refusal(&mut self, page: &str) -> Option<String> {
+        self.gather();
+        let last = self.refusals.iter().rev().find(|(of, ..)| of == page);
+        last.map(|(.., why)| why.clone())
     }
 
     /// Wait until the page moved on from where it stood: to the document
@@ -631,7 +731,8 @@ impl Wk {
             }
             let told = |method: &str, frame: &str, own: bool| {
                 self.heard.iter().any(|event| {
-                    event.get("method").and_then(Value::as_str) == Some(method)
+                    event["pageProxy"] == page
+                        && event.get("method").and_then(Value::as_str) == Some(method)
                         && (event.pointer(frame).and_then(Value::as_str) == now.frame.as_deref())
                             == own
                 })
@@ -744,21 +845,42 @@ impl Wk {
         Ok(())
     }
 
-    /// One key press: `key` is the mapped character; the event pair
-    /// carries it as text, the channel playwright uses for printable
-    /// keys.
+    /// One key press: `key` is the WebDriver raw character. WebKit takes
+    /// the key's name and code; the character alone reaches the page as a
+    /// key with neither, and a named one does nothing.
     pub(crate) fn key(&mut self, t: &Transport, page: &str, key: &str) -> Result<(), Error> {
+        let (name, code, text) = match key {
+            "\u{E006}" => ("Enter", 13, "\r"),
+            "\u{E004}" => ("Tab", 9, "\t"),
+            "\u{E00C}" => ("Escape", 27, ""),
+            "\u{E003}" => ("Backspace", 8, ""),
+            "\u{E017}" => ("Delete", 46, ""),
+            "\u{E012}" => ("ArrowLeft", 37, ""),
+            "\u{E013}" => ("ArrowUp", 38, ""),
+            "\u{E014}" => ("ArrowRight", 39, ""),
+            "\u{E015}" => ("ArrowDown", 40, ""),
+            other => {
+                let letter = other.chars().next().filter(char::is_ascii_alphanumeric);
+                let code = letter.map_or(0, |c| u32::from(c.to_ascii_uppercase()));
+                (other, code, other)
+            }
+        };
+        let mut down = json!({
+            "type": "keyDown",
+            "key": name,
+            "code": if name.len() > 1 { name } else { "" },
+            "windowsVirtualKeyCode": code,
+        });
+        if !text.is_empty() {
+            down["text"] = Value::from(text);
+            down["unmodifiedText"] = Value::from(text);
+        }
+        Self::proxy(t, page, "Input.dispatchKeyEvent", down)?;
         Self::proxy(
             t,
             page,
             "Input.dispatchKeyEvent",
-            json!({ "type": "keyDown", "text": key }),
-        )?;
-        Self::proxy(
-            t,
-            page,
-            "Input.dispatchKeyEvent",
-            json!({ "type": "keyUp" }),
+            json!({ "type": "keyUp", "key": name, "windowsVirtualKeyCode": code }),
         )?;
         Ok(())
     }

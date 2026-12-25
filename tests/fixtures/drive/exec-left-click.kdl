@@ -1,0 +1,12 @@
+// What a click opens or raises is answered, and the page goes on.
+probe "left-click" {
+    class full
+    base "{{BASE}}"
+    param sel
+    page {
+        goto "index.html"
+        click "${sel}"
+        text "css=[id=heard]" as=heard
+        expect "${heard}" contains "done"
+    }
+}

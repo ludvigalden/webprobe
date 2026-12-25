@@ -1,0 +1,10 @@
+probe "left-fill" {
+    class full
+    base "{{BASE}}"
+    param field
+    page {
+        goto "index.html"
+        fill "css=[id=${field}]" "hello"
+        expect "1" eq 1
+    }
+}

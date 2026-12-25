@@ -1,0 +1,19 @@
+// Another page's goto does not make this one forget its load.
+probe "left-other-page" {
+    class full
+    base "{{BASE}}"
+    context {
+        page "a" {
+            goto "index.html"
+            click "css=[id=later]"
+        }
+        page "b" {
+            goto "index.html"
+            wait-at-least 800 reason="the answer to come"
+        }
+        page "a" {
+            title as=t
+            expect "${t}" eq "unloaded"
+        }
+    }
+}

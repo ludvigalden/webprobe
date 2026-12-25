@@ -521,8 +521,15 @@ refused the address. A page such a step opens that does load is not judged
 by its status, a 404 among them: check what it shows. On firefox and
 webkit a `click` or `press` follows the page it opens for 5 s and a read
 waits on for it within its own bound; an error status with no body is
-judged on chromium only, and where webkit tells of no end to a load (seen
-for a name that does not resolve) the page it had stays and is read. A page that sends
+judged on chromium only. Three limits of the engines: webkit says nothing that ties a
+refused port (`http://127.0.0.1:9/`) to the page, so the old page stays and
+is read; webkit can tell of a
+name that does not resolve after those 5 s, when a read behind the click
+still fails but a click that is the last step has passed; and firefox
+tries a server that resets the connection again, so one that resets after
+some seconds passes the click the same way. Put a read behind a click
+whose page matters. A dialog a step raises is answered on every browser
+(`alert` and `beforeunload` taken, `confirm` and `prompt` told no). A page that sends
 itself on to an address that does not load fails the `goto` it happens
 under, and any read after it, `url` and `wait-url` among them: the browser's own error page is never read as
 the site's. A document that starts to arrive and breaks off is different:
@@ -858,7 +865,14 @@ and ends `action-no-effect`. A field its page replaces as it takes the
 focus is found again; one replaced every time ends `action-no-effect`. On
 firefox and webkit a custom element that hides a date, time, colour or
 range input in its open shadow root is set through its own `value` setter,
-and ends `action-no-effect` where it has none or takes nothing. Firefox and webkit set a range, colour, date or time
+and ends `action-no-effect` where it has none or takes nothing. A custom
+element whose setter keeps the value it had, or gives back none, ends
+`action-no-effect`; one that makes another value of it passes, and so does
+a field the page replaces on a timer after the focus, which webprobe
+cannot tell from the page's own later doing: read the field back where
+that matters. On firefox and webkit, text that lands nowhere (the page
+moves the focus on, or cancels `beforeinput`) ends `action-no-effect`.
+Firefox and webkit set a range, colour, date or time
 field rather than typing into it, and end `action-no-effect` where the
 field does not take the value; what the page's own handlers change after
 that is the page's. A text longer than the field's `maxlength` or
@@ -876,8 +890,8 @@ by the text a reader sees.
 `cls`, `stability-arm` and `stability` are full-class reads of the page's
 movement. `cls` and `stability` let the page draw a frame first, so what
 moved just before them is counted; `cls` leaves out a shift right after
-input, as the browser marks it. Inside `in-frame` both read the outer
-page's record only.
+input, as the browser marks it. The record holds nothing of a frame's, so
+inside `in-frame` all three are refused.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. A key is a letter or

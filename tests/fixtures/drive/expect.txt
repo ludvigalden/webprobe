@@ -1772,3 +1772,44 @@ exec-fill-focus-busy-webkit mode=exec doc=fill-focus class=full page=fill-focus.
 exec-fill-focus-zero-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=slider,--set,text=0,--engine,webkit exit=0
 exec-fill-focus-counted-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=counted,--set,text=tomorrow,--engine,firefox exit=3 codes=action-no-effect
 exec-fill-focus-counted-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=counted,--set,text=tomorrow,--engine,webkit exit=3 codes=action-no-effect
+
+# Faults older than the engine reviews: keys, frames, dialogs, other pages, kept values.
+exec-left-click-alert-full mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=alert] exit=0
+exec-left-click-confirm-full mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=confirm] exit=0
+exec-left-click-popup-full mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=popup] exit=0
+exec-left-frame-full mode=exec doc=left-frame class=full page=leftovers.html exit=0
+exec-left-keys-full mode=exec doc=left-keys class=full page=leftovers.html exit=0
+exec-left-other-page-full mode=exec doc=left-other-page class=full page=unloaded.html hops=1 exit=3 codes=navigation-failed
+exec-left-fill-emptied-full mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=emptied exit=0
+exec-left-fill-kept-full mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=kept exit=3 codes=action-no-effect
+exec-left-click-alert-firefox mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=alert],--engine,firefox exit=0
+exec-left-click-confirm-firefox mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=confirm],--engine,firefox exit=0
+exec-left-click-popup-firefox mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=popup],--engine,firefox exit=0
+exec-left-frame-firefox mode=exec doc=left-frame class=full page=leftovers.html args=--engine,firefox exit=0
+exec-left-keys-firefox mode=exec doc=left-keys class=full page=leftovers.html args=--engine,firefox exit=0
+exec-left-other-page-firefox mode=exec doc=left-other-page class=full page=unloaded.html hops=1 args=--engine,firefox exit=3 codes=navigation-failed
+exec-left-fill-emptied-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=emptied,--engine,firefox exit=0
+exec-left-fill-kept-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=kept,--engine,firefox exit=3 codes=action-no-effect
+exec-left-click-alert-webkit mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=alert],--engine,webkit exit=0
+exec-left-click-confirm-webkit mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=confirm],--engine,webkit exit=0
+exec-left-click-popup-webkit mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=popup],--engine,webkit exit=0
+exec-left-frame-webkit mode=exec doc=left-frame class=full page=leftovers.html args=--engine,webkit exit=0
+exec-left-keys-webkit mode=exec doc=left-keys class=full page=leftovers.html args=--engine,webkit exit=0
+exec-left-other-page-webkit mode=exec doc=left-other-page class=full page=unloaded.html hops=1 args=--engine,webkit exit=3 codes=navigation-failed
+exec-left-fill-emptied-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=emptied,--engine,webkit exit=0
+exec-left-fill-kept-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=kept,--engine,webkit exit=3 codes=action-no-effect
+exec-left-fill-moved-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=moved,--engine,firefox exit=3 codes=action-no-effect
+exec-left-fill-cancelled-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=cancelled,--engine,firefox exit=3 codes=action-no-effect
+exec-left-fill-moved-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=moved,--engine,webkit exit=3 codes=action-no-effect
+exec-left-fill-cancelled-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=cancelled,--engine,webkit exit=3 codes=action-no-effect
+exec-left-blocked-webkit mode=exec doc=left-blocked class=full page=leftovers.html args=--engine,webkit exit=0
+exec-left-movement mode=exec doc=left-movement class=full page=leftovers.html exit=3 codes=driver-capability-refused
+
+exec-left-click-framed-full mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed] exit=0
+exec-left-fill-upper-full mode=exec doc=left-fill-upper class=full page=leftovers.html exit=0
+exec-left-click-framed-firefox mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed],--engine,firefox exit=0
+exec-left-fill-editor-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,firefox exit=0
+exec-left-click-framed-webkit mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed],--engine,webkit exit=0
+exec-left-fill-editor-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,webkit exit=0
+exec-left-fill-signed-firefox mode=exec doc=left-fill-signed class=full page=leftovers.html args=--engine,firefox exit=3 codes=action-no-effect
+exec-left-fill-signed-webkit mode=exec doc=left-fill-signed class=full page=leftovers.html args=--engine,webkit exit=3 codes=action-no-effect
