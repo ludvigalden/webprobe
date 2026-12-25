@@ -6,4 +6,5 @@ release webprobe version="0.9.5" channel=stable {
         script that throws fails its step.
         """
     includes mask-engine-words-and-type-named-keys
+    sealed at="65c094699250496cc445cadfea47fe7a12b0c5fb"
 }
