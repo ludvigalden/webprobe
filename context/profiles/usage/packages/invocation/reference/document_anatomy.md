@@ -145,7 +145,11 @@ document declares (whose place the network proxy would take), the
 router alone guards, so a request it never sees is not stopped;
 WebRTC's UDP, which takes no proxy, on either class; a name in the
 list that resolves to a private address (the list judges names, not
-addresses); and what an allowed host fetches or proxies itself. At
+addresses); and what an allowed host fetches or proxies itself. A
+window the page opens that no `popup` block wraps is kept by the network
+alone: a refused request of its own, its document included, fails no
+check, and where it has an address of its own prints no
+`guard/allow-hosts` line. At
 the network the list is a little wider than at the router, for the
 requests the router never sees: a bypass rule takes `*.` at any depth
 (`*.a.test` also admits `b.c.a.test`) and any scheme on its port (an
@@ -844,8 +848,11 @@ read-only, not shown (`type=hidden` too), inert or behind an open modal
 dialog is waited for as a `click` waits, then ends as `action-no-effect`
 and keeps what it held, and so does a `select` of a disabled option
 (where two match, the first one enabled is chosen). So it is on every
-engine; the range refusal is light's and chromium's. A field that is
-read-only until it takes the focus is filled. A text longer than the field's `maxlength` or
+engine. A field that is read-only until it takes the focus is filled on
+light and chromium. Firefox and webkit set a range, colour, date or time
+field rather than typing into it, and end `action-no-effect` where the
+field does not take the value; what the page's own handlers change after
+that is the page's. A text longer than the field's `maxlength` or
 shorter than its `minlength` is set, and the step says that a person
 could not (the browser holds a form back only after a person's typing,
 so a form a person could not send is sent). `fill` asks the page's `beforeinput` for each

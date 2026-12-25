@@ -1,0 +1,15 @@
+change set-fields-on-firefox-and-webkit {
+    summary "Set range, date and colour fields on firefox and webkit"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "b469591606df4af806a8bd7a25ee9898ff052ba9"
+    commit "e34c03d4cf6bca7c355a75922c2a207a3cada050"
+    commit "ca7a19e529634f21b364b189402369e996d207c6"
+    detail """
+        `fill` answered ok there and set nothing, or a wrong value. It now sets these \
+        fields, or fails `action-no-effect`, and names no value for them. A date in \
+        the browser's own format (`03/04/2026`) is no longer taken: write it as \
+        `2026-03-04`.
+        """
+}

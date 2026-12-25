@@ -46,6 +46,19 @@ pub struct EnginePage {
     cancel: crate::cancel::Cancel,
 }
 
+/// Set a field that takes no typed text with the input's own setter,
+/// and answer what it then holds (`s`) beside what a copy makes of the
+/// value (`w`); `v` of any other field, which is typed into.
+const SET_UNTYPED: &str = "\
+     if(!(e.tagName==='INPUT'&&/^(range|color|date|time|datetime-local|month|week)$/.test(e.type)))\
+     return JSON.stringify({v:1});\
+     const c=e.cloneNode(true);c.value=VALUE;\
+     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,VALUE);\
+     const held=e.value;\
+     e.dispatchEvent(new Event('input',{bubbles:true}));\
+     e.dispatchEvent(new Event('change',{bubbles:true}));\
+     return JSON.stringify({s:held,w:c.value});";
+
 impl EnginePage {
     /// The page over a proved engine driver.
     pub fn new(driver: EngineDriver) -> Self {
@@ -921,6 +934,26 @@ impl BrowserDriver for EnginePage {
         let refuses = crate::page::FIELD_REFUSES.replace("VALUE", &crate::interact::quote(value)?);
         let asked = self.act_checked(target, &refuses)?;
         crate::page::not_refused(target, &asked)?;
+        // A slider, a colour and a date or time take no typed text here:
+        // they are set, and the step fails where that does not hold.
+        // The focus comes first, and the field is found again after it: a
+        // page may give it its type then, or put another in its place.
+        self.act_checked(target, "e.focus();return JSON.stringify({v:1});")?;
+        let set = self.act_checked(
+            target,
+            &SET_UNTYPED.replace("VALUE", &crate::interact::quote(value)?),
+        )?;
+        if let Some(held) = set.get("s").and_then(Json::as_str) {
+            let taken = set.get("w").and_then(Json::as_str);
+            if taken != Some(held) || (held.is_empty() && !value.is_empty()) {
+                return Err(PageError::NoEffect(format!(
+                    "{target} did not take the value"
+                )));
+            }
+            // No value: the field's own spelling of a secret is one
+            // nothing masks, and the page may have changed it since.
+            return Ok(format!("filled {target}"));
+        }
         self.act_checked(
             target,
             "e.focus();e.select&&e.select();return JSON.stringify({v:1});",
