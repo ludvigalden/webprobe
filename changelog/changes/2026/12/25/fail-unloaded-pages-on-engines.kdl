@@ -6,6 +6,7 @@ change fail-unloaded-pages-on-engines {
     commit "1997fd2f06e961cd808ad71ff4f2e517ad7b93e5"
     commit "a839dee60d90ba848e54b7093b6394e17d169f02"
     commit "fd0abd2666df024f5760215ccabeec809607b2df"
+    commit "fb2adf2e4148739ed4ee9421f080a3a10a1af046"
     detail """
         Probes that passed before can now fail. A `click` or `press` whose page does \
         not load fails `navigation-failed`, and no read takes the old page for it. A \
