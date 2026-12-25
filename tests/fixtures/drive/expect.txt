@@ -1762,3 +1762,11 @@ exec-click-last-dead-firefox mode=exec doc=click-last class=full page=unloaded.h
 exec-click-unloaded-tel-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel],--engine,firefox exit=0
 exec-click-last-dead-webkit mode=exec doc=click-last class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead],--engine,webkit exit=3 codes=navigation-failed
 exec-click-unloaded-tel-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel],--engine,webkit exit=0
+exec-click-unloaded-lost-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=lost] exit=0
+exec-fill-focus-busy-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=busy,--set,text=hello exit=0
+exec-click-unloaded-lost-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=lost],--engine,firefox exit=0
+exec-fill-focus-busy-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=busy,--set,text=hello,--engine,firefox exit=0
+exec-fill-focus-zero-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=slider,--set,text=0,--engine,firefox exit=0
+exec-click-unloaded-lost-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=lost],--engine,webkit exit=0
+exec-fill-focus-busy-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=busy,--set,text=hello,--engine,webkit exit=0
+exec-fill-focus-zero-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=slider,--set,text=0,--engine,webkit exit=0

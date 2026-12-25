@@ -128,7 +128,10 @@ impl Bidi {
                 // Told before the browser's error page stands, so the
                 // page still reads as the one before it.
                 let why = text("errorText").unwrap_or_default();
-                if event.method == "network.fetchError" && !why.contains("ABORT") {
+                if event.method == "network.fetchError"
+                    && !why.contains("ABORT")
+                    && !why.contains("UNKNOWN_PROTOCOL")
+                {
                     let url = event.params.pointer("/request/url");
                     let url = url.and_then(Value::as_str).unwrap_or_default();
                     self.failed
@@ -309,17 +312,21 @@ impl Bidi {
             return Arrival::Coming;
         }
         if let Some(why) = self.failed.get(page).cloned() {
-            // A navigation sent into an error page on its way is refused.
-            let until = Instant::now() + Duration::from_secs(2);
+            // A navigation sent into an error page on its way is refused,
+            // so wait for the page. A failed download, or a redirect to an
+            // app's scheme, brings none: the page was never left.
+            let until = Instant::now() + Duration::from_secs(3);
             let standing = "String(document.documentURI.startsWith('about:'))";
-            while Instant::now() < until
-                && self
+            while Instant::now() < until {
+                if !self
                     .evaluate(t, page, standing)
                     .is_ok_and(|at| at != "true")
-            {
+                {
+                    return Arrival::Failed(why);
+                }
                 thread::sleep(Duration::from_millis(20));
             }
-            return Arrival::Failed(why);
+            self.failed.remove(page);
         }
         let asked = "/^about:(neterror|certerror)/.test(document.documentURI)\
                      ?location.href:''";

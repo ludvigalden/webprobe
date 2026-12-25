@@ -57,7 +57,7 @@ const SET_OWN: &str = "\
      let o=e,d;while(o&&!(d=Object.getOwnPropertyDescriptor(o,'value')))o=Object.getPrototypeOf(o);\
      if(!(d&&d.set))return JSON.stringify({t:1});\
      try{e.value=VALUE;\
-     if(VALUE!==''&&!e.value)return JSON.stringify({t:1});\
+     if(VALUE!==''&&(e.value===''||e.value==null))return JSON.stringify({t:1});\
      e.dispatchEvent(new Event('input',{bubbles:true}));\
      e.dispatchEvent(new Event('change',{bubbles:true}));}\
      catch(_e){return JSON.stringify({t:1});}\
@@ -1033,7 +1033,13 @@ impl BrowserDriver for EnginePage {
         // page may give it its type then, or put another in its place.
         self.act_checked(target, "e.focus();return JSON.stringify({v:1});")?;
         let quoted = crate::interact::quote(value)?;
-        // What stands in the field's place may be locked.
+        // What stands in the field's place may be locked: waited out, as
+        // before the focus.
+        let _ = crate::page::kept_for(wait, || {
+            let field = self.act_checked(target, crate::page::FIELD_STATE);
+            let field = field.unwrap_or_default();
+            crate::page::unsettable(target, &Json::Null, Some(&field))
+        });
         let read = self.act_checked(target, crate::page::FIELD_STATE)?;
         crate::page::fillable(target, &read, true)?;
         if read.get("c").and_then(Json::as_bool) == Some(true) {

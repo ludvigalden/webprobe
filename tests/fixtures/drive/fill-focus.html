@@ -5,6 +5,8 @@
 <span><input id="restless"></span>
 <span><input id="shut" onfocus="this.outerHTML = '<input id=shut readonly>'"></span>
 <heard-field id="heard"></heard-field>
+<span><input id="busy" onfocus="this.readOnly = true; setTimeout(() => { this.readOnly = false; }, 300)"></span>
+<wrapped-range id="slider"></wrapped-range>
 <script>
 function swap(field) {
   if (field.dataset.swapped) return;
@@ -28,6 +30,15 @@ customElements.define('heard-field', class extends HTMLElement {
     root.firstChild.oninput = (event) => { this.heard = event.target.value; };
   }
   get value() { return this.heard; }
+  set value(text) { this.shadowRoot.firstChild.value = text; }
+});
+// Its value is a number, so nothing is `0` to it.
+customElements.define('wrapped-range', class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input type="range">';
+  }
+  get value() { return Number(this.shadowRoot.firstChild.value); }
   set value(text) { this.shadowRoot.firstChild.value = text; }
 });
 customElements.define('wrapped-date', class extends HTMLElement {

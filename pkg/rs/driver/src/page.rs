@@ -4406,7 +4406,12 @@ impl BrowserDriver for CdpPage {
         let focused = act(self, target, FOCUSED)?;
         still_there(target, &focused)?;
         // Asked of what stands there now: it may be locked, or of another
-        // type, only since it took the focus.
+        // type, only since it took the focus. A lock is waited out, as
+        // before it.
+        let _ = kept_for(wait, || {
+            let field = act(self, target, FIELD_STATE).unwrap_or_default();
+            unsettable(target, &Json::default(), Some(&field))
+        });
         let read = act(self, target, FIELD_STATE)?;
         fillable(target, &read, self.light())?;
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
