@@ -48,10 +48,8 @@ pub struct EnginePage {
 
 /// Set a field that takes no typed text with the input's own setter,
 /// and answer what it then holds (`s`) beside what a copy makes of the
-/// value (`w`); `v` of any other field, which is typed into. The focus
-/// comes first: a page may give the field its type on it.
+/// value (`w`); `v` of any other field, which is typed into.
 const SET_UNTYPED: &str = "\
-     e.focus();\
      if(!(e.tagName==='INPUT'&&/^(range|color|date|time|datetime-local|month|week)$/.test(e.type)))\
      return JSON.stringify({v:1});\
      const c=e.cloneNode(true);c.value=VALUE;\
@@ -938,6 +936,9 @@ impl BrowserDriver for EnginePage {
         crate::page::not_refused(target, &asked)?;
         // A slider, a colour and a date or time take no typed text here:
         // they are set, and the step fails where that does not hold.
+        // The focus comes first, and the field is found again after it: a
+        // page may give it its type then, or put another in its place.
+        self.act_checked(target, "e.focus();return JSON.stringify({v:1});")?;
         let set = self.act_checked(
             target,
             &SET_UNTYPED.replace("VALUE", &crate::interact::quote(value)?),
