@@ -2,7 +2,7 @@
 //! and the scan that reads text artifacts back. No public accessor
 //! returns a value, so a secret never reaches output through this type.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::event::{Event, Value, VerdictRecord};
@@ -566,10 +566,12 @@ impl Secrets {
     /// source text it read, as `Unexpected identifier "madeup"` or
     /// `madeup-one is not a valid URL`, in a wording of its own. Each
     /// word of a line that reads so is looked for once, in all the forms
-    /// at once, so a long text and a long secret cost no more than each.
+    /// at once.
     fn named_in_errors(&self, text: &str) -> Vec<(usize, usize)> {
         let mut found = Vec::new();
-        let mut held: Option<String> = None;
+        // The forms in one, and every run of six bytes of them: a word
+        // that begins with none is ruled out without a search.
+        let mut held: Option<(String, HashSet<&[u8]>)> = None;
         let mut seen: HashMap<&str, bool> = HashMap::new();
         let mut at = 0;
         for line in text.split_inclusive('\n') {
@@ -578,9 +580,10 @@ impl Secrets {
             if !ENGINE_SAYS.iter().any(|said| line.contains(said)) {
                 continue;
             }
-            let held = held.get_or_insert_with(|| {
+            let (joined, starts) = held.get_or_insert_with(|| {
                 let forms: Vec<&str> = self.forms.iter().map(|f| f.text.as_str()).collect();
-                forms.join("\n")
+                let starts = forms.iter().flat_map(|f| f.as_bytes().windows(FLOOR));
+                (forms.join("\n"), starts.collect())
             });
             let bare = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`');
             let name = |c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'));
@@ -590,7 +593,9 @@ impl Secrets {
                 let trimmed = word.trim_matches(|c: char| c.is_ascii_punctuation());
                 for part in [word, trimmed].into_iter().chain(word.split(name)) {
                     if part.len() < FLOOR
-                        || !*seen.entry(part).or_insert_with(|| held.contains(part))
+                        || !*seen.entry(part).or_insert_with(|| {
+                            starts.contains(&part.as_bytes()[..FLOOR]) && joined.contains(part)
+                        })
                     {
                         continue;
                     }
