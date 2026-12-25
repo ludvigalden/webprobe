@@ -6,4 +6,5 @@ release webprobe version="0.9.3" channel=stable {
         Probes that passed can now fail.
         """
     includes fail-the-older-passes-on-engines
+    sealed at="011437723073129babb4a11a01a831f9cee0de47"
 }
