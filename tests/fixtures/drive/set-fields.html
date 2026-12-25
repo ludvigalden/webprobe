@@ -6,14 +6,7 @@
 <input type=datetime-local id=moment>
 <input type=color id=color>
 <input type=text id=later onfocus="this.type='date'">
-<input type=time id=redrawn onfocus="redraw(this)">
 <p id=heard></p>
 <script>
-  function redraw(old) {
-    const next = old.cloneNode();
-    next.removeAttribute("onfocus");
-    old.replaceWith(next);
-    next.focus();
-  }
   addEventListener("change", (event) => { heard.textContent += event.target.id + " "; });
 </script>

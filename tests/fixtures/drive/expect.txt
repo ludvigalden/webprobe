@@ -1717,3 +1717,5 @@ exec-set-fields-webkit  mode=exec doc=set-fields page=set-fields.html class=full
 # A secret the field spells its own way is not printed.
 exec-set-fields-secret-firefox mode=exec doc=set-secret page=set-fields.html class=full exit=0 args=--engine,firefox,--set,at=rebeccapurple secret=rebeccapurple,663399
 exec-set-fields-secret-webkit  mode=exec doc=set-secret page=set-fields.html class=full exit=0 args=--engine,webkit,--set,at=rebeccapurple secret=rebeccapurple,663399
+exec-redrawn-field-firefox mode=exec doc=redrawn-field page=redrawn-field.html class=full exit=0 args=--engine,firefox
+exec-redrawn-field-webkit  mode=exec doc=redrawn-field page=redrawn-field.html class=full exit=0 args=--engine,webkit

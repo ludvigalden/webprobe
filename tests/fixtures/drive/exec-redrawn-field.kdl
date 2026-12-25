@@ -1,0 +1,12 @@
+// A field the page replaces as it takes the focus is set where it now
+// stands (firefox and webkit).
+probe "redrawn-field" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        fill "css=#time" "14:30"
+        value "css=#time" as=held
+        expect "${held}" eq "14:30"
+    }
+}

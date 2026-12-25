@@ -1,0 +1,11 @@
+<!doctype html>
+<title>redrawn field</title>
+<input type=time id=time onfocus="redraw(this)">
+<script>
+  function redraw(old) {
+    const next = old.cloneNode();
+    next.removeAttribute("onfocus");
+    old.replaceWith(next);
+    next.focus();
+  }
+</script>
