@@ -1,0 +1,13 @@
+// A blocked port fails the click or the read behind it; a later action
+// is not failed for it.
+probe "left-blocked" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        click "css=[id=port]" optional=#true
+        click "css=[id=confirm]"
+        text "css=[id=heard]" as=heard
+        expect "${heard}" contains "done"
+    }
+}

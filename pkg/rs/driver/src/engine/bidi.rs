@@ -151,11 +151,12 @@ impl Bidi {
     }
 
     /// Forget the answers before a navigation.
-    fn begin(&mut self) {
+    fn begin(&mut self, page: &str) {
         self.answers.try_iter().for_each(drop);
         self.status = None;
-        self.coming.clear();
-        self.failed.clear();
+        // Another page's load is still its own to judge.
+        self.coming.remove(page);
+        self.failed.remove(page);
     }
 
     fn call(t: &Transport, method: &str, params: Value) -> Result<Value, Error> {
@@ -223,7 +224,7 @@ impl Bidi {
         until: LoadState,
         timeout: Duration,
     ) -> Result<(), Error> {
-        self.begin();
+        self.begin(page);
         let wait = match until {
             LoadState::Load => "complete",
             LoadState::Domcontentloaded => "interactive",
@@ -250,7 +251,7 @@ impl Bidi {
         delta: i32,
         timeout: Duration,
     ) -> Result<(), Error> {
-        self.begin();
+        self.begin(page);
         let started = Instant::now();
         let gone = Self::call(
             t,
@@ -284,7 +285,7 @@ impl Bidi {
         page: &str,
         timeout: Duration,
     ) -> Result<(), Error> {
-        self.begin();
+        self.begin(page);
         // The document in front is ready already: only the browser knows
         // when the next one is.
         t.call(

@@ -135,8 +135,20 @@ impl CdpPage {
     /// observer the driver armed at page open — the timeline's own
     /// buffer answers nothing on the verified builds. Shifts whose
     /// sources intersect an `elide` locator are left out of the sum.
+    /// The record of movement is the page's own and holds nothing of a
+    /// frame's, so inside one it would answer that nothing moved.
+    fn whole_page(&self) -> Result<(), PageError> {
+        if self.frames.is_empty() {
+            return Ok(());
+        }
+        Err(PageError::CapabilityRefused(
+            "movement reads inside in-frame",
+        ))
+    }
+
     pub(crate) fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
         self.gate(Capability::Layout)?;
+        self.whole_page()?;
         // A shift is told of once the frame it happened in is drawn: a
         // read right behind what moved the page would answer without it.
         self.next_frame()?;
@@ -204,6 +216,7 @@ impl CdpPage {
     /// jumps since here.
     pub(crate) fn stability_arm(&mut self) -> Result<(), PageError> {
         self.gate(Capability::Layout)?;
+        self.whole_page()?;
         let script = "(function(){const S=window.__webprobeStability;\
              if(!S)return JSON.stringify({missing:1});\
              S.arm();return JSON.stringify({armed:1});})()";
@@ -225,6 +238,7 @@ impl CdpPage {
         elide: &[String],
     ) -> Result<Vec<crate::page::StabilityJump>, PageError> {
         self.gate(Capability::Layout)?;
+        self.whole_page()?;
         // The instrument looks once a frame.
         self.next_frame()?;
         let (selectors, matched) = self.elide_sets(elide)?;

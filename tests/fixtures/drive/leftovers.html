@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><title>leftovers</title>
+<style>iframe { margin: 60px 0 0 40px; border: 7px solid; padding: 11px }</style></head><body>
+<form id="form"><input id="name" name="q"></form><textarea id="more">abc</textarea>
+<p id="heard"></p>
+<button id="alert" onclick="alert('a'); heard.textContent = 'done'">alert</button>
+<button id="confirm" onclick="heard.textContent = 'done ' + confirm('c')">confirm</button>
+<button id="popup" onclick="window.open('about:blank'); heard.textContent = 'done'">popup</button>
+<a id="port" href="http://127.0.0.1:9/">a blocked port</a>
+<iframe id="frame" srcdoc="<button onclick='parent.heard.textContent = &quot;done&quot;'>inside</button>"></iframe>
+<input id="moved" onfocus="more.focus()"><input id="cancelled"><input id="emptied"><kept-value id="kept"></kept-value>
+<script>
+form.onsubmit = (event) => { event.preventDefault(); heard.textContent = 'sent'; };
+document.addEventListener('keydown', (event) => { if (event.target === more) heard.textContent = event.key + ':' + event.keyCode; });
+cancelled.addEventListener('beforeinput', (event) => event.preventDefault());
+// Takes each character and empties itself, as a field that adds tags does.
+emptied.oninput = () => { emptied.value = ''; };
+// Keeps the value it has whatever it is given.
+customElements.define('kept-value', class extends HTMLElement {
+  get value() { return 'old'; }
+  set value(text) {}
+});
+</script></body></html>

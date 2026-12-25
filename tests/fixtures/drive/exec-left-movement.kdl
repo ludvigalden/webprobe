@@ -1,0 +1,12 @@
+// The record of movement holds nothing of a frame's: refused inside one.
+probe "left-movement" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        in-frame "css=[id=frame]" {
+            cls as=shift
+            expect "${shift.cls}" eq 0
+        }
+    }
+}

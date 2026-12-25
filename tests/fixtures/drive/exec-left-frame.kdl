@@ -1,0 +1,13 @@
+// A click in a frame lands on what the frame shows there.
+probe "left-frame" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        in-frame "css=[id=frame]" {
+            click "css=button"
+        }
+        text "css=[id=heard]" as=heard
+        expect "${heard}" eq "done"
+    }
+}
