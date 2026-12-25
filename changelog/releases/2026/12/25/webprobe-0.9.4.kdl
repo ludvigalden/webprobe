@@ -5,4 +5,5 @@ release webprobe version="0.9.4" channel=stable {
         or cut quote of one, are masked. `press` types signs and accented letters.
         """
     includes mask-secrets-everywhere-and-type-signs
+    sealed at="ae3814037e463537a89d831643b6b1fa5a376efe"
 }
