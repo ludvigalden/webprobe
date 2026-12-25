@@ -1835,3 +1835,4 @@ exec-press-signs-editor-webkit mode=exec doc=press-signs-editor class=full page=
 exec-press-signs-keys mode=exec doc=press-signs-keys class=full page=signs.html exit=0
 
 exec-blank-secret mode=exec doc=blank-secret class=full page=blank.html args=--set,p=ab exit=0 secret=ab~cd
+exec-download-origin mode=exec doc=download-origin class=full exit=0 serves=1

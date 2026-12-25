@@ -1,0 +1,13 @@
+// A window on another origin brings its file to the `download` block.
+probe "download-origin" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "download-origin.html"
+        download as=f {
+            click "css=#get"
+        }
+        expect "1" eq 1
+    }
+}
