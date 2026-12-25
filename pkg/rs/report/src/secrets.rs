@@ -324,6 +324,18 @@ impl Secrets {
     /// redacted alike; the source is accepted so callers state it.
     pub fn bind(&mut self, name: &str, source: SecretSource, value: &str) {
         let _ = source;
+        // Ahead of the sort and the markers, which `push_forms` makes.
+        let marker = format!("{SCRUBBED} «secret:{name}»");
+        for text in lines_of(value) {
+            // A line a marker holds would fail every redaction.
+            if !marker.contains(&text) && !self.forms.iter().any(|form| form.text == text) {
+                self.forms.push(Form {
+                    name: name.to_owned(),
+                    text,
+                });
+                self.generation += 1;
+            }
+        }
         self.push_forms(name, value);
         self.bound += 1;
     }
@@ -353,15 +365,6 @@ impl Secrets {
         self.push_spellings(name, value);
         for text in respelled(value) {
             self.push_spellings(name, &text);
-        }
-        for text in lines_of(value) {
-            if !self.forms.iter().any(|form| form.text == text) {
-                self.forms.push(Form {
-                    name: name.to_owned(),
-                    text,
-                });
-                self.generation += 1;
-            }
         }
         self.forms
             .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
@@ -484,7 +487,7 @@ impl Secrets {
                 let at = text.match_indices(&form.text);
                 found.extend(at.map(|(start, part)| (start, start + part.len())));
             }
-            found.extend(self.quoted_heads(text));
+            found.extend(self.cut_quotes(text));
             if found.is_empty() {
                 return Ok(());
             }
@@ -511,26 +514,50 @@ impl Secrets {
         Ok(())
     }
 
-    /// Where a JavaScript engine quoted part of a secret and cut it
-    /// there, as `"madeup-one"... is not valid JSON` does: too short of
-    /// the value to be one of its forms.
-    fn quoted_heads(&self, text: &str) -> Vec<(usize, usize)> {
-        let mut heads = Vec::new();
-        for (end, _) in text.match_indices("\"...") {
-            let before = &text[..end];
-            let mut from = before.len().saturating_sub(QUOTED);
-            while !before.is_char_boundary(from) {
-                from -= 1;
+    /// What a JavaScript engine quotes of a secret where it cuts the
+    /// quote, as `"madeup-one"... is not valid JSON` or `..."two-three"`
+    /// does: too little of the value to be one of its forms, and maybe
+    /// beside some of the page's own text.
+    fn cut_quotes(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        let tails = text.match_indices("...\"").map(|(at, mark)| {
+            let from = at + mark.len();
+            let mut to = text.len().min(from + QUOTED);
+            while !text.is_char_boundary(to) {
+                to -= 1;
             }
-            for (quote, _) in before[from..].match_indices('"') {
-                let inner = &before[from + quote + 1..];
-                if inner.len() >= FLOOR && self.forms.iter().any(|f| f.text.contains(inner)) {
-                    heads.push((from + quote + 1, end));
-                    break;
+            (from, to)
+        });
+        let heads = text.match_indices("\"...").map(|(to, _)| {
+            let mut from = to.saturating_sub(QUOTED);
+            while !text.is_char_boundary(from) {
+                from += 1;
+            }
+            (from, to)
+        });
+        for (from, to) in tails.chain(heads) {
+            let quote = &text[from..to];
+            let ends: Vec<usize> = quote
+                .char_indices()
+                .map(|(at, c)| at + c.len_utf8())
+                .collect();
+            let held = |part: &str| self.forms.iter().any(|f| f.text.contains(part));
+            for (start, _) in quote.char_indices() {
+                // The shortest first: most places hold nothing, and say
+                // so at once.
+                let mut longest = None;
+                for end in ends.iter().filter(|end| **end >= start + FLOOR) {
+                    if !held(&quote[start..*end]) {
+                        break;
+                    }
+                    longest = Some(*end);
+                }
+                if let Some(end) = longest {
+                    found.push((from + start, from + end));
                 }
             }
         }
-        heads
+        found
     }
 
     /// See [`SecretVault::redact_marked`].
@@ -1000,18 +1027,32 @@ const QUOTED: usize = 64;
 
 /// Each line of a value of several, or of one with blanks around it, as
 /// it stands alone: a page trims it, or respaces it, and a message quotes
-/// one line of it.
+/// one line of it. A JSON value's own strings of several lines, a key in
+/// a credential file say, give theirs too.
 fn lines_of(value: &str) -> Vec<String> {
-    if !value.contains(['\n', '\r']) && value.trim() == value {
-        return Vec::new();
-    }
     let mut lines = Vec::new();
-    for line in value.lines().map(str::trim) {
-        if line.len() >= FLOOR {
-            lines.push(line.to_owned());
-            let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
-            if words != line && words.len() >= FLOOR - 2 {
-                lines.push(words);
+    let mut add = |value: &str| {
+        for line in value.lines().map(str::trim) {
+            if line.len() >= FLOOR {
+                lines.push(line.to_owned());
+                let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+                if words != line && words.len() >= FLOOR - 2 {
+                    lines.push(words);
+                }
+            }
+        }
+    };
+    if value.contains(['\n', '\r']) || value.trim() != value {
+        add(value);
+    }
+    if value.trim_start().starts_with(['{', '[']) {
+        let mut held: Vec<serde_json::Value> = serde_json::from_str(value).into_iter().collect();
+        while let Some(next) = held.pop() {
+            match next {
+                serde_json::Value::String(text) if text.contains('\n') => add(&text),
+                serde_json::Value::Array(items) => held.extend(items),
+                serde_json::Value::Object(fields) => held.extend(fields.into_values()),
+                _ => {}
             }
         }
     }
