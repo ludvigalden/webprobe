@@ -1719,3 +1719,56 @@ exec-set-fields-secret-firefox mode=exec doc=set-secret page=set-fields.html cla
 exec-set-fields-secret-webkit  mode=exec doc=set-secret page=set-fields.html class=full exit=0 args=--engine,webkit,--set,at=rebeccapurple secret=rebeccapurple,663399
 exec-redrawn-field-firefox mode=exec doc=redrawn-field page=redrawn-field.html class=full exit=0 args=--engine,firefox
 exec-redrawn-field-webkit  mode=exec doc=redrawn-field page=redrawn-field.html class=full exit=0 args=--engine,webkit
+
+# A click to a page that does not load, a fill around the focus, and a
+# shift read at once.
+exec-click-unloaded-dead-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead] exit=3 codes=navigation-failed
+exec-click-unloaded-later-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=later] exit=3 codes=navigation-failed
+exec-click-unloaded-empty-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=empty] exit=0
+exec-click-unloaded-saved-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=saved] exit=0
+exec-fill-focus-locked-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=locked,--set,text=hello exit=0
+exec-fill-focus-swapped-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=swapped,--set,text=hello exit=0
+exec-fill-focus-wrapped-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=wrapped,--set,text=2026-03-04 exit=0
+exec-fill-focus-restless-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=restless,--set,text=hello exit=3 codes=action-no-effect
+exec-click-unloaded-dead-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead],--engine,firefox exit=3 codes=navigation-failed
+exec-click-unloaded-later-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=later],--engine,firefox exit=3 codes=navigation-failed
+exec-click-unloaded-empty-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=empty],--engine,firefox exit=0
+exec-click-unloaded-saved-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=saved],--engine,firefox exit=0
+exec-fill-focus-locked-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=locked,--set,text=hello,--engine,firefox exit=0
+exec-fill-focus-swapped-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=swapped,--set,text=hello,--engine,firefox exit=0
+exec-fill-focus-wrapped-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=wrapped,--set,text=2026-03-04,--engine,firefox exit=0
+exec-fill-focus-restless-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=restless,--set,text=hello,--engine,firefox exit=3 codes=action-no-effect
+exec-click-unloaded-dead-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead],--engine,webkit exit=3 codes=navigation-failed
+exec-click-unloaded-later-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=later],--engine,webkit exit=3 codes=navigation-failed
+exec-click-unloaded-empty-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=empty],--engine,webkit exit=0
+exec-click-unloaded-saved-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=saved],--engine,webkit exit=0
+exec-fill-focus-locked-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=locked,--set,text=hello,--engine,webkit exit=0
+exec-fill-focus-swapped-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=swapped,--set,text=hello,--engine,webkit exit=0
+exec-fill-focus-wrapped-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=wrapped,--set,text=2026-03-04,--engine,webkit exit=0
+exec-fill-focus-restless-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=restless,--set,text=hello,--engine,webkit exit=3 codes=action-no-effect
+exec-shift-now mode=exec doc=shift-now class=full page=shift-now.html exit=0
+exec-fill-focus-locked-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=locked,--set,text=hello exit=0
+exec-fill-focus-swapped-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=swapped,--set,text=hello exit=0
+exec-fill-focus-restless-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=restless,--set,text=hello exit=3 codes=action-no-effect
+exec-fill-focus-shut-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=shut,--set,text=hello exit=3 codes=action-no-effect
+exec-fill-focus-shut-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=shut,--set,text=hello,--engine,firefox exit=3 codes=action-no-effect
+exec-fill-focus-heard-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=heard,--set,text=hello,--engine,firefox exit=0
+exec-fill-focus-shut-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=shut,--set,text=hello,--engine,webkit exit=3 codes=action-no-effect
+exec-fill-focus-heard-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=heard,--set,text=hello,--engine,webkit exit=0
+exec-fill-focus-shut-light mode=exec doc=fill-focus-light class=light page=fill-focus.html args=--set,field=shut,--set,text=hello exit=3 codes=action-no-effect
+exec-click-last-dead-full mode=exec doc=click-last class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead] exit=3 codes=navigation-failed
+exec-click-unloaded-tel-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel] exit=0
+exec-click-last-dead-firefox mode=exec doc=click-last class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead],--engine,firefox exit=3 codes=navigation-failed
+exec-click-unloaded-tel-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel],--engine,firefox exit=0
+exec-click-last-dead-webkit mode=exec doc=click-last class=full page=unloaded.html hops=1 args=--set,sel=css=[id=dead],--engine,webkit exit=3 codes=navigation-failed
+exec-click-unloaded-tel-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=tel],--engine,webkit exit=0
+exec-click-unloaded-lost-full mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=lost] exit=0
+exec-fill-focus-busy-full mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=busy,--set,text=hello exit=0
+exec-click-unloaded-lost-firefox mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=lost],--engine,firefox exit=0
+exec-fill-focus-busy-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=busy,--set,text=hello,--engine,firefox exit=0
+exec-fill-focus-zero-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=slider,--set,text=0,--engine,firefox exit=0
+exec-click-unloaded-lost-webkit mode=exec doc=click-unloaded class=full page=unloaded.html hops=1 args=--set,sel=css=[id=lost],--engine,webkit exit=0
+exec-fill-focus-busy-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=busy,--set,text=hello,--engine,webkit exit=0
+exec-fill-focus-zero-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=slider,--set,text=0,--engine,webkit exit=0
+exec-fill-focus-counted-firefox mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=counted,--set,text=tomorrow,--engine,firefox exit=3 codes=action-no-effect
+exec-fill-focus-counted-webkit mode=exec doc=fill-focus class=full page=fill-focus.html args=--set,field=counted,--set,text=tomorrow,--engine,webkit exit=3 codes=action-no-effect

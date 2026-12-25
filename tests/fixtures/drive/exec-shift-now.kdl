@@ -1,0 +1,15 @@
+// A read right behind what moved the page counts the move.
+probe "shift-now" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        wait-at-least 500 reason="the first frame"
+        stability as=before show=value
+        eval reason="shift" "document.body.insertBefore(document.createElement('div'), late); 1"
+        cls as=shift
+        stability as=jumps show=value
+        expect "${shift.cls}" gt 0
+        expect "${jumps.count}" ne 0
+    }
+}

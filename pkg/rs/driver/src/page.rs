@@ -3028,7 +3028,7 @@ fn password_refused(locator: &str) -> PageError {
 
 /// Focus a read-only field, as a person who clicks it does: a page may
 /// hold one read-only until then, against autofill.
-const UNLOCK: &str = "if(e.readOnly===true&&!M(e,'matches',':disabled'))M(e,'focus');";
+pub(crate) const UNLOCK: &str = "if(e.readOnly===true&&!M(e,'matches',':disabled'))M(e,'focus');";
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
@@ -3098,6 +3098,21 @@ pub(crate) fn selected(target: &str, read: &Json, option: &str) -> Result<String
     let value = read.get("v").and_then(Json::as_str).unwrap_or(option);
     Ok(value.to_owned())
 }
+
+/// A page may put another field in a field's place as it takes the focus:
+/// a value set on the one it took away reaches nothing.
+pub(crate) fn still_there(target: &str, asked: &Json) -> Result<(), PageError> {
+    match asked.get("gone").and_then(Json::as_u64) {
+        Some(1) => Err(PageError::NoEffect(format!(
+            "{target} took none of it: the page replaces the field as it takes the focus"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Focus the field; `gone` when the page took it away as it did.
+const FOCUSED: &str = "M(e,'focus');\
+     return JSON.stringify(P(e,'isConnected')?{v:1}:{gone:1});";
 
 /// Turn a [`FIELD_REFUSES`] answer into its error.
 pub(crate) fn not_refused(target: &str, asked: &Json) -> Result<(), PageError> {
@@ -4384,6 +4399,21 @@ impl BrowserDriver for CdpPage {
             return Err(not_set(&why));
         }
         let quoted = quote(value)?;
+        // The focus comes first, and what follows finds the field again: a
+        // page may put another in its place then. One put there again is
+        // one no value reaches.
+        act(self, target, FOCUSED)?;
+        let focused = act(self, target, FOCUSED)?;
+        still_there(target, &focused)?;
+        // Asked of what stands there now: it may be locked, or of another
+        // type, only since it took the focus. A lock is waited out, as
+        // before it.
+        let _ = kept_for(wait, || {
+            let field = act(self, target, FIELD_STATE).unwrap_or_default();
+            unsettable(target, &Json::default(), Some(&field))
+        });
+        let read = act(self, target, FIELD_STATE)?;
+        fillable(target, &read, self.light())?;
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
         // Typing asks the page first, and a page that says no to a

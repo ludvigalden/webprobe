@@ -2,13 +2,15 @@
 //! transport, probed live against the pinned build 159.0 (2026-11-08).
 //! The proof (`session.new`) happened at the connect.
 
+use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::Error;
-use crate::engine::CALL;
+use crate::engine::{Arrival, CALL, loads};
 use crate::transport::{Event, Transport};
 use webprobe_kdl::types::LoadState;
 
@@ -17,6 +19,24 @@ const ANSWER: &str = "network.responseStarted";
 
 /// The page stands on a document it has read whole.
 const READ: &str = "browsingContext.domContentLoaded";
+
+/// A page began to navigate.
+const STARTED: &str = "browsingContext.navigationStarted";
+
+/// What ends a navigation that began, however it went.
+const ENDED: [&str; 6] = [
+    // An image shown on its own says this and no more.
+    "browsingContext.load",
+    READ,
+    "network.fetchError",
+    "browsingContext.navigationFailed",
+    "browsingContext.fragmentNavigated",
+    "browsingContext.downloadWillBegin",
+];
+
+fn events() -> Vec<&'static str> {
+    [ANSWER, STARTED].into_iter().chain(ENDED).collect()
+}
 
 /// The firefox adapter: the documents' answers its one channel of
 /// events carries, and no other state of its own — contexts and pages are
@@ -28,6 +48,10 @@ pub(crate) struct Bidi {
     answers: Receiver<Event>,
     /// The status of the last document heard of.
     status: Option<u64>,
+    /// The navigation each page is in the middle of.
+    coming: HashMap<String, String>,
+    /// The navigations that failed, until the context starts another.
+    failed: HashMap<String, String>,
 }
 
 /// One string-answering evaluate: the page layer's bodies answer JSON
@@ -64,8 +88,10 @@ impl Bidi {
     /// Subscribed before any page exists, so no answer is missed.
     pub(crate) fn new(t: &Transport) -> Self {
         Self {
-            answers: t.subscribe_all(&[ANSWER, READ]),
+            answers: t.subscribe_all(&events()),
             status: None,
+            coming: HashMap::new(),
+            failed: HashMap::new(),
         }
     }
 
@@ -79,6 +105,40 @@ impl Bidi {
     }
 
     fn hear(&mut self, page: &str, event: &Event) {
+        let text = |key: &str| event.params.get(key).and_then(Value::as_str);
+        if let (Some(context), Some(navigation)) = (text("context"), text("navigation")) {
+            // An answer that carries no document ends it too.
+            let empty = matches!(
+                event
+                    .params
+                    .pointer("/response/status")
+                    .and_then(Value::as_u64),
+                Some(204 | 205)
+            );
+            if event.method == STARTED {
+                if text("url").is_none_or(loads) {
+                    self.failed.remove(context);
+                    self.coming
+                        .insert(context.to_owned(), navigation.to_owned());
+                }
+            } else if (empty || ENDED.contains(&event.method.as_str()))
+                && self.coming.get(context).is_some_and(|at| at == navigation)
+            {
+                self.coming.remove(context);
+                // Told before the browser's error page stands, so the
+                // page still reads as the one before it.
+                let why = text("errorText").unwrap_or_default();
+                if event.method == "network.fetchError"
+                    && !why.contains("ABORT")
+                    && !why.contains("UNKNOWN_PROTOCOL")
+                {
+                    let url = event.params.pointer("/request/url");
+                    let url = url.and_then(Value::as_str).unwrap_or_default();
+                    self.failed
+                        .insert(context.to_owned(), format!("{why} ({url})"));
+                }
+            }
+        }
         if event.method == ANSWER
             && event.params.get("context").and_then(Value::as_str) == Some(page)
             && event.params.get("navigation").is_some_and(Value::is_string)
@@ -94,6 +154,8 @@ impl Bidi {
     fn begin(&mut self) {
         self.answers.try_iter().for_each(drop);
         self.status = None;
+        self.coming.clear();
+        self.failed.clear();
     }
 
     fn call(t: &Transport, method: &str, params: Value) -> Result<Value, Error> {
@@ -114,7 +176,7 @@ impl Bidi {
     }
 
     pub(crate) fn new_context(&mut self, t: &Transport) -> Result<String, Error> {
-        Self::call(t, "session.subscribe", json!({ "events": [ANSWER, READ] }))?;
+        Self::call(t, "session.subscribe", json!({ "events": events() }))?;
         let answer = Self::call(t, "browser.createUserContext", json!({}))?;
         answer
             .get("userContext")
@@ -232,6 +294,61 @@ impl Bidi {
             timeout,
         )?;
         Ok(())
+    }
+
+    /// Stop waiting for a navigation the browser told no end of.
+    pub(crate) fn forget(&mut self, page: &str) {
+        self.coming.remove(page);
+    }
+
+    /// How the page's last navigation stands. A page that did not load
+    /// shows the browser's own error page, which only it can tell.
+    pub(crate) fn arrival(&mut self, t: &Transport, page: &str) -> Arrival {
+        // Asking first also reads what the browser said before it answered.
+        // Not of the document: a script sent into one on its way is held.
+        let _ = Self::call(t, "browsingContext.getTree", json!({ "root": page }));
+        self.landed(page);
+        if self.coming.contains_key(page) {
+            return Arrival::Coming;
+        }
+        if let Some(why) = self.failed.get(page).cloned() {
+            // A navigation sent into an error page on its way is refused,
+            // so wait for the page. A failed download, or a redirect to an
+            // app's scheme, brings none: the page was never left.
+            let until = Instant::now() + Duration::from_secs(3);
+            let standing = "String(document.documentURI.startsWith('about:'))";
+            while Instant::now() < until {
+                if !self
+                    .evaluate(t, page, standing)
+                    .is_ok_and(|at| at != "true")
+                {
+                    return Arrival::Failed(why);
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            self.failed.remove(page);
+        }
+        let asked = "/^about:(neterror|certerror)/.test(document.documentURI)\
+                     ?location.href:''";
+        let shown = self.evaluate(t, page, asked);
+        match shown {
+            Ok(at) if !at.is_empty() => Arrival::Failed(at),
+            _ => Arrival::Stands,
+        }
+    }
+
+    /// One turn of the page's loop, waited for in a realm of webprobe's
+    /// own: the page may have replaced its `setTimeout`.
+    pub(crate) fn turn(t: &Transport, page: &str) {
+        let _ = Self::call(
+            t,
+            "script.evaluate",
+            json!({
+                "expression": "new Promise(r=>setTimeout(r,0))",
+                "target": { "context": page, "sandbox": "webprobe" },
+                "awaitPromise": true,
+            }),
+        );
     }
 
     pub(crate) fn evaluate(

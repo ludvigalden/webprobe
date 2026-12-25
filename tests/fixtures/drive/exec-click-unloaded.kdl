@@ -1,0 +1,14 @@
+// A click to a page that does not load fails on every engine; one that
+// brings no page, as a 204 or a file, leaves the page to be read.
+probe "click-unloaded" {
+    class full
+    base "{{BASE}}"
+    param sel
+    page {
+        goto "index.html"
+        click "${sel}"
+        wait-at-least 800 reason="the answer to come"
+        title as=t
+        expect "${t}" eq "unloaded"
+    }
+}

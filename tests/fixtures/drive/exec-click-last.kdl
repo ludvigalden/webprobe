@@ -1,0 +1,12 @@
+// The click itself fails: no step after it is there to fail in its place.
+probe "click-last" {
+    class full
+    base "{{BASE}}"
+    param sel
+    page {
+        goto "index.html"
+        title as=t
+        expect "${t}" ne "nothing"
+        click "${sel}"
+    }
+}

@@ -1,0 +1,14 @@
+// A date a custom element holds in its shadow, a field read-only until it
+// takes the focus, and one its page replaces then: each holds the value.
+probe "fill-focus-light" {
+    class light
+    base "{{BASE}}"
+    param field
+    param text
+    page {
+        goto "index.html"
+        fill "css=#${field}" "${text}"
+        value "css=#${field}" as=held
+        expect "${held}" eq "${text}"
+    }
+}

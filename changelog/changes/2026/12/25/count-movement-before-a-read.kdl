@@ -1,0 +1,11 @@
+change count-movement-before-a-read {
+    summary "Count a shift made just before cls or stability is read"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "67eeb175a62d90c285810ec138bea7835902e824"
+    detail """
+        Both let the page draw a frame first. A probe that expects no movement can now \
+        fail where it passed.
+        """
+}

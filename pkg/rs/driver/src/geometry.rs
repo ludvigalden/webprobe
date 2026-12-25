@@ -137,11 +137,15 @@ impl CdpPage {
     /// sources intersect an `elide` locator are left out of the sum.
     pub(crate) fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
         self.gate(Capability::Layout)?;
+        // A shift is told of once the frame it happened in is drawn: a
+        // read right behind what moved the page would answer without it.
+        self.next_frame()?;
         let (selectors, matched) = self.elide_sets(elide)?;
         let sum = "const skip=new Set();\
              for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip.add(e);}}\
              for(const e of matched){skip.add(e);}\
              let sum=0;const shifts=window.__webprobeShifts||[];\
+             if(window.__webprobeShiftsDue)window.__webprobeShiftsDue();\
              for(const entry of shifts){\
              if(entry.h)continue;\
              let elided=false;\
@@ -221,6 +225,8 @@ impl CdpPage {
         elide: &[String],
     ) -> Result<Vec<crate::page::StabilityJump>, PageError> {
         self.gate(Capability::Layout)?;
+        // The instrument looks once a frame.
+        self.next_frame()?;
         let (selectors, matched) = self.elide_sets(elide)?;
         let drain = "const S=window.__webprobeStability;\
              if(!S)return JSON.stringify({missing:1});\
@@ -630,11 +636,13 @@ const ASYNC_ON_LIGHT: &str = "__webprobeAsyncOnLight__";
 const LAYOUT_SHIFT_OBSERVER: &str = "(function(){\
              if(Object.hasOwn(window,'__webprobeShifts'))return;\
              const shifts=[];\
-             try{new PerformanceObserver(function(list){\
-             for(const e of list.getEntries()){\
+             const take=function(entries){for(const e of entries){\
              shifts.push({v:e.value,h:e.hadRecentInput,\
-             s:(e.sources||[]).map(function(x){return x.node;})});}\
-             }).observe({type:'layout-shift',buffered:true});\
+             s:(e.sources||[]).map(function(x){return x.node;})});}};\
+             try{const o=new PerformanceObserver(function(list){take(list.getEntries());});\
+             o.observe({type:'layout-shift',buffered:true});\
+             Object.defineProperty(window,'__webprobeShiftsDue',\
+             {value:function(){take(o.takeRecords());}});\
              }catch(_e){}\
              Object.defineProperty(window,'__webprobeShifts',{value:shifts});})();";
 

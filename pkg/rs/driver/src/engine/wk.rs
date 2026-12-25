@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::Error;
-use crate::engine::CALL;
+use crate::engine::{Arrival, CALL, loads};
 use crate::transport::Transport;
 use webprobe_kdl::types::LoadState;
 
@@ -42,6 +42,8 @@ pub(crate) struct Wk {
     heard: Vec<Value>,
     /// The request the page's own document came by.
     document: Option<String>,
+    /// The load a step has waited out, not to be waited for again.
+    waited_out: Option<String>,
 }
 
 /// What a page stood on when a navigation began.
@@ -91,6 +93,7 @@ impl Wk {
             next_inner: 0,
             heard: Vec::new(),
             document: None,
+            waited_out: None,
         }
     }
 
@@ -251,7 +254,7 @@ impl Wk {
                         return Ok(Some(parsed.get("result").cloned().unwrap_or(Value::Null)));
                     }
                     if event.page_proxy_id.as_deref() == Some(page) {
-                        self.hear(parsed);
+                        self.hear(page, parsed);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -344,7 +347,7 @@ impl Wk {
     }
 
     /// Keep what tells how a document's load went.
-    fn hear(&mut self, event: Value) {
+    fn hear(&mut self, page: &str, mut event: Value) {
         let kept = match event.get("method").and_then(Value::as_str) {
             Some("Network.requestWillBeSent" | "Network.responseReceived") => {
                 event.pointer("/params/type").and_then(Value::as_str) == Some("Document")
@@ -358,6 +361,7 @@ impl Wk {
             _ => false,
         };
         if kept {
+            event["pageProxy"] = Value::from(page);
             self.heard.push(event);
         }
     }
@@ -534,6 +538,64 @@ impl Wk {
         self.heard.clear();
         self.refused.try_iter().for_each(drop);
         Ok(standing)
+    }
+
+    /// How the last document the page's main frame asked for stands. One
+    /// that never came leaves the earlier document where it was.
+    pub(crate) fn arrival(&mut self, t: &Transport, page: &str) -> Arrival {
+        // Asking also reads what the browser said before it answered.
+        let Ok(standing) = self.standing(t, page) else {
+            return Arrival::Stands;
+        };
+        let at =
+            |event: &Value, at: &str| event.pointer(at).and_then(Value::as_str).map(str::to_owned);
+        let own = |event: &&Value| at(event, "/pageProxy").as_deref() == Some(page);
+        let Some(asked) = self.heard.iter().filter(own).rev().find(|event| {
+            at(event, "/method").as_deref() == Some("Network.requestWillBeSent")
+                && at(event, "/params/frameId") == standing.frame
+        }) else {
+            return Arrival::Stands;
+        };
+        if !at(asked, "/params/request/url").is_some_and(|url| loads(&url)) {
+            return Arrival::Stands;
+        }
+        let request = at(asked, "/params/requestId");
+        let load = at(asked, "/params/loaderId");
+        for event in self.heard.iter().filter(own) {
+            match at(event, "/method").as_deref() {
+                Some("Page.frameNavigated") if at(event, "/params/frame/loaderId") == load => {
+                    return Arrival::Stands;
+                }
+                Some("Network.loadingFinished") if at(event, "/params/requestId") == request => {
+                    return Arrival::Stands;
+                }
+                // A canceled one was given up on purpose: an answer with
+                // no document, a download, a stop, another navigation.
+                Some("Network.loadingFailed") if at(event, "/params/requestId") == request => {
+                    if event.pointer("/params/canceled") == Some(&Value::Bool(true)) {
+                        return Arrival::Stands;
+                    }
+                    let why = at(event, "/params/errorText").unwrap_or_default();
+                    let to = at(asked, "/params/request/url").unwrap_or_default();
+                    return Arrival::Failed(format!("{why} ({to})"));
+                }
+                _ => {}
+            }
+        }
+        if load == self.waited_out {
+            return Arrival::Stands;
+        }
+        Arrival::Coming
+    }
+
+    /// Stop waiting for the load the page is in.
+    pub(crate) fn forget(&mut self, page: &str) {
+        let asked = self.heard.iter().rev().find(|event| {
+            event["method"] == "Network.requestWillBeSent" && event["pageProxy"] == page
+        });
+        self.waited_out = asked
+            .and_then(|event| event.pointer("/params/loaderId")?.as_str())
+            .map(str::to_owned);
     }
 
     /// Why the page's navigation failed before a document came.
