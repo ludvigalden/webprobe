@@ -1,0 +1,56 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "patch",
+  "changes": [
+    {
+      "commits": [
+        "16c1aeb5013451bae64d99f8131b957a00b74fe5",
+        "1a0741eeb3c0379f92d450bb69ffd23c893abdd5",
+        "3ce09b62ff6c1e7be35c072cb4aca78d35e9189e",
+        "46147991944f9386bf5cecdcbd2397484105d8fc",
+        "63b97316d6576eb5b1a83e301dc1d86747d7fc83",
+        "97ceb1d4b37828aca6832acadd55378b15331f80",
+        "a3c1f5d4552eed8fabb15cb9a8f82936c3351b19",
+        "d76175c1a39e8de01c58c28f46102ce5b3f60731"
+      ],
+      "id": "mask-secrets-everywhere-and-type-signs",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:2112b058ed2bc9eb910d1c4ebc146c8b188d5cff641ccedcbf2050d860d7cbf5",
+  "heads": [
+    "a3c1f5d4552eed8fabb15cb9a8f82936c3351b19"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:8aac6e1b8f48e517523ad54d023bd5aebb1957b5330e0821bbcb099d017d425a",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "a3c1f5d4552eed8fabb15cb9a8f82936c3351b19",
+  "release": "changelog/releases/2026/12/25/webprobe-0.9.4.kdl",
+  "schema": 2,
+  "version": "0.9.4"
+}

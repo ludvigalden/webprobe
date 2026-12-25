@@ -1,0 +1,9 @@
+release webprobe version="0.9.4" channel=stable {
+    summary "Mask secrets that were printed, type signs"
+    paragraph """
+        Secrets reaching stderr on firefox and webkit, or left in a line, trimmed form \
+        or cut quote of one, are masked. `press` types signs and accented letters.
+        """
+    includes mask-secrets-everywhere-and-type-signs
+    sealed at="ae3814037e463537a89d831643b6b1fa5a376efe"
+}
