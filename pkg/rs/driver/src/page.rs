@@ -4476,10 +4476,11 @@ impl BrowserDriver for CdpPage {
                 let set = format!("{set}return JSON.stringify({{v:1}});");
                 act(self, target, &set.replace("VALUE", &quoted))?;
                 let told = format!(
-                    "const b=window.__webprobeHeld,h=e.value;\
+                    "const b=window.__webprobeHeld,h=e.value,\
+                     N=s=>String(s).toLowerCase().replace(/[\\s()]/g,'')\
+                     .replace(/(?<=[\\p{{L}}\\p{{N}}])[-\\/](?=[\\p{{L}}\\p{{N}}])/gu,'');\
                      if(VALUE!==''&&(h==null||(h===b&&Number(VALUE)!==b\
-                     &&String(b).replace(/[^\\p{{L}}\\p{{N}}]/gu,'').toLowerCase()\
-                     !==VALUE.replace(/[^\\p{{L}}\\p{{N}}]/gu,'').toLowerCase())))\
+                     &&N(b)!==N(VALUE))))\
                      return JSON.stringify({{n:1}});{told}"
                 );
                 if act(self, target, &told.replace("VALUE", &quoted))?

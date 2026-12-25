@@ -68,9 +68,10 @@ const SET_OWN: &str = "\
 /// What the typed field holds; `n` where nothing came to it.
 const TYPED: &str = "\
      const h=e.value===undefined?e.textContent:e.value,\
-     N=s=>String(s).toLowerCase().replace(/[^\\p{L}\\p{N}]/gu,'');\
+     N=s=>String(s).toLowerCase().replace(/[\\s()]/g,'')\
+     .replace(/(?<=[\\p{L}\\p{N}])[-\\/](?=[\\p{L}\\p{N}])/gu,'');\
      if(VALUE!==''&&!window.__webprobeTyped&&h===window.__webprobeHeld&&h!==VALUE\
-     &&!(N(VALUE)!==''&&N(h)===N(VALUE)))\
+     &&N(h)!==N(VALUE))\
      return JSON.stringify({n:1});return JSON.stringify({v:e.value});";
 
 /// Focus the field and select what it holds; `gone` when the page put

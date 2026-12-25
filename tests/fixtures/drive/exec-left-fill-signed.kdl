@@ -1,0 +1,10 @@
+// A held value that differs by its sign is another value.
+probe "left-fill-signed" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        fill "css=[id=signed]" "50"
+        expect "1" eq 1
+    }
+}

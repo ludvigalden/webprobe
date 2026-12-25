@@ -1811,3 +1811,5 @@ exec-left-click-framed-firefox mode=exec doc=left-click class=full page=leftover
 exec-left-fill-editor-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,firefox exit=0
 exec-left-click-framed-webkit mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed],--engine,webkit exit=0
 exec-left-fill-editor-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,webkit exit=0
+exec-left-fill-signed-firefox mode=exec doc=left-fill-signed class=full page=leftovers.html args=--engine,firefox exit=3 codes=action-no-effect
+exec-left-fill-signed-webkit mode=exec doc=left-fill-signed class=full page=leftovers.html args=--engine,webkit exit=3 codes=action-no-effect

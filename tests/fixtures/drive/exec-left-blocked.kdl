@@ -1,5 +1,4 @@
-// A blocked port fails the click or the read behind it; a later action
-// is not failed for it.
+// A click to a blocked port does not fail a later action.
 probe "left-blocked" {
     class full
     base "{{BASE}}"
