@@ -69,6 +69,17 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.9.4 (2026-12-25)
+
+Mask secrets that were printed, type signs
+
+Secrets reaching stderr on firefox and webkit, or left in a line, trimmed form
+or cut quote of one, are masked. `press` types signs and accented letters.
+
+#### Fixed
+
+- Mask secrets that were printed, and type signs
+
 ### 0.9.3 (2026-12-25)
 
 Fail eight older ways a probe passed wrongly
@@ -97,11 +108,6 @@ made just before. Probes that passed can now fail.
 ### 0.9.1 (2026-12-25)
 
 Set the fields firefox and webkit left empty
-
-fill on a range, date, time or colour field on firefox and webkit sets it or
-fails; write a date as 2026-03-04, not in the browser's own format.
-
-#### Fixed
 
 - Set range, date and colour fields on firefox and webkit
 
@@ -272,60 +278,8 @@ Fetch to file, secrets by reference, more checks
 - Name a secret by reference: from op, the environment or a command
 - Solve challenges and CAPTCHAs by default when a CapSolver key is set
 
-### 0.3.0 (2026-12-09)
-
-Schema v2 (breaking), cookie jars, HTML capture
-
-- Refuse a scalar compare of a record or list read under schema version 2
-- Save captures as files with digests, listed in a manifest
-- Capture the rendered document, element parts or the source as html
-- Accept a capture-only document that declares purpose extract
-- Keep an until loop's captures after it; reusing their names is refused
-- Accumulate a paginated list across loop iterations with append-to
-- Carry a cookie jar between runs with cookies save= and load-cookies
-- Stamp saved cookie jars and record them as artifacts
-- Declare a context identity and a process proxy with secret credentials
-- Bind a param from the environment with --set-env, off the command line
-- Apply a declared page identity and an http proxy on the light class
-- Read page source, shadow roots and the net meter on the light class
-- Emulate a declared time zone on the light class
-- Report the browser classes a host can offer, and warm them before a run
-- Run on the pinned build relmap serves when relmap is found
-- Name the resolved browser's engine and version in the result summary
-- Keep the browser's own output as a redacted logs/browser.log
-- Report time, CPU and network meters per run and per command
-- Give each result a cache_key for hosts that memoize runs
-- Say in verdict.retryable whether a failed run is worth retrying
-- Add notes to a vet refusal: a near miss, or the members of an enum
-- Choose the run tree with --runs-dir and remove one run with runs rm
-- Print, write and digest the schema; hello's digest is now sha256:<hex>
-- Vet probe documents through the webprobe-vet library, also on WASI
-- Let a long-lived host reset, cancel and time-bound session commands
-- Report a session's run directory as run_dir in ready
-- Keep a session's redacted wire log; a secret it showed fails the command
-- Publish the session protocol as a JSON Schema in contracts/
-- Number the document schema; within one version it only grows
-- Run the light class on lightpanda 1.0.7, up from 1.0.4
-- Refuse out-of-range session time bounds instead of defaulting them
-- Name the git commit a webprobe build was made from in --version
-- Name why a browser install's version probe failed
-- Fail goto on an HTTP error page that carries a body, on the full class
-- Read an element's html as its inner markup on the light class too
-- Scroll a target into view, and a container to its end, on both classes
-- Resolve *.localhost names to loopback in the http step
-- Apply a declared identity to a worker before its first request
-- Report a browser that exits at once as a failed launch
-- Wait for chromium's whole DevToolsActivePort file before connecting
-- Launch lightpanda with its usage telemetry disabled
-- Install browsers behind a TLS-re-signing proxy via SSL_CERT_FILE or _DIR
-- Resolve the axe and lighthouse packages through the host proxy and CA
-- Redact every line a session writes against its secrets
-- Redact a session's saved command documents against every secret
-- Stop a session hanging on an event its level keeps off the wire
-- Read stdin documents in memory; run.json drops read_copy
-- Redact a number equal to a secret in every record a run writes
-
 ### Older releases
 
+- 0.3.0 (2026-12-09): Schema v2 (breaking), cookie jars, HTML capture
 - 0.2.0 (2026-11-24): Hostname mapping, TLS fronts, cgroup v1 hosts
 - 0.1.0 (2026-11-15): Baseline of the webprobe command line
