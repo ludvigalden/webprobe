@@ -330,6 +330,7 @@ impl Secrets {
         for text in lines_of(value) {
             // A line a marker holds would fail every redaction.
             if !marker.contains(&text) && !self.forms.iter().any(|form| form.text == text) {
+                self.push_letters(name, &text);
                 self.forms.push(Form {
                     name: name.to_owned(),
                     text,
@@ -395,15 +396,7 @@ impl Secrets {
         let bare = encoded.trim_end_matches('=').to_owned();
         let safe = |text: &str| text.replace('+', "-").replace('/', "_");
         texts.extend([safe(&encoded), safe(&bare), encoded, bare]);
-        let letters = spelling::letters(value);
-        if !letters.is_empty() && !self.values.iter().any(|known| known.letters == letters) {
-            self.values.push(Spelled {
-                name: name.to_owned(),
-                letters,
-            });
-            self.values
-                .sort_by_key(|known| std::cmp::Reverse(known.letters.len()));
-        }
+        self.push_letters(name, value);
         for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
@@ -412,6 +405,19 @@ impl Secrets {
                 });
                 self.generation += 1;
             }
+        }
+    }
+
+    /// `value` to be found however its characters are escaped.
+    fn push_letters(&mut self, name: &str, value: &str) {
+        let letters = spelling::letters(value);
+        if !letters.is_empty() && !self.values.iter().any(|known| known.letters == letters) {
+            self.values.push(Spelled {
+                name: name.to_owned(),
+                letters,
+            });
+            self.values
+                .sort_by_key(|known| std::cmp::Reverse(known.letters.len()));
         }
     }
 

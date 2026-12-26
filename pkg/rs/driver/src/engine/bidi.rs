@@ -405,6 +405,19 @@ impl Bidi {
         Self::perform(t, page, actions)
     }
 
+    /// Shift+Enter: a new line, where Enter alone may send a message.
+    pub(crate) fn new_line(&mut self, t: &Transport, page: &str) -> Result<(), Error> {
+        let keys = [
+            ("keyDown", "\u{E008}"),
+            ("keyDown", "\u{E006}"),
+            ("keyUp", "\u{E006}"),
+            ("keyUp", "\u{E008}"),
+        ]
+        .map(|(kind, value)| json!({ "type": kind, "value": value }));
+        let actions = json!([{ "type": "key", "id": "webprobe", "actions": keys }]);
+        Self::perform(t, page, actions)
+    }
+
     /// Typing a string: one key sequence per character — firefox's BiDi
     /// has no insert-text command.
     pub(crate) fn insert_text(

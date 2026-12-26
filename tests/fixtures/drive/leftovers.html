@@ -22,7 +22,7 @@ customElements.define('kept-value', class extends HTMLElement {
   set value(text) {}
 });
 // Writes what is typed itself, as a rich text editor does.
-editor.addEventListener('beforeinput', (event) => { event.preventDefault(); editor.textContent = event.data; });
+editor.addEventListener('beforeinput', (event) => { event.preventDefault(); editor.textContent = (getSelection().isCollapsed ? editor.textContent : '') + event.data; });
 signed.addEventListener('beforeinput', (event) => event.preventDefault());
 // Holds its value in capitals.
 customElements.define('upper-value', class extends HTMLElement {

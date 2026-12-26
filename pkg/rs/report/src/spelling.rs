@@ -2,7 +2,9 @@
 //! may stand as itself or behind any of the usual escapes (an address's,
 //! a form's, HTML's, JSON's, a quoted string's), whatever its neighbours
 //! do: which ones an encoder escapes is its own choice, so a list of
-//! whole spellings is never complete.
+//! whole spellings is never complete. An editor also sets a character as
+//! another that reads the same (a blank that does not break, a curved
+//! quote), and puts elements of its own between them.
 
 use std::collections::BTreeMap;
 
@@ -40,6 +42,51 @@ pub(crate) fn occurs(text: &str, value: &[char]) -> bool {
     found
 }
 
+/// The characters a browser or an editor sets in place of one typed, and
+/// the one typed: blanks at an end or in a row, curved quotes, long dashes.
+const ALIKE: &[(char, &[char])] = &[
+    (' ', &['\u{a0}']),
+    ('\'', &['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']),
+    ('"', &['\u{201c}', '\u{201d}', '\u{201e}', '\u{201f}']),
+    (
+        '-',
+        &[
+            '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2212}',
+        ],
+    ),
+];
+
+/// The characters that read as `letter` does, itself left out.
+fn alike(letter: char) -> impl Iterator<Item = char> {
+    ALIKE
+        .iter()
+        .filter(move |(typed, set)| *typed == letter || set.contains(&letter))
+        .flat_map(|(typed, set)| std::iter::once(*typed).chain(set.iter().copied()))
+        .filter(move |other| *other != letter)
+}
+
+/// The longest tag that is passed over between two characters.
+const TAG: usize = 2048;
+
+/// Where the tag that `text` begins with at `at` ends, if one stands there.
+fn tag_end(text: &[u8], at: usize) -> Option<usize> {
+    let tag = &text[at..text.len().min(at + TAG)];
+    if !matches!(tag.get(1), Some(byte) if byte.is_ascii_alphabetic() || matches!(byte, b'/' | b'!'))
+    {
+        return None;
+    }
+    let mut quote = None;
+    for (length, byte) in tag.iter().enumerate() {
+        match (quote, byte) {
+            (Some(open), byte) if open == *byte => quote = None,
+            (None, b'"' | b'\'') => quote = Some(*byte),
+            (None, b'>') => return Some(at + length + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Read `text` once, following every spelling begun: how many letters
 /// are read by a place, and where the first of them began. Each such
 /// state is met once, however many ways lead to it. `told` says whether
@@ -48,10 +95,13 @@ fn follow(text: &str, value: &[char], told: &mut dyn FnMut(usize, usize) -> bool
     let Some(first) = value.first() else {
         return;
     };
-    let lead = first.encode_utf8(&mut [0; 4]).as_bytes()[0];
+    let leads: Vec<u8> = std::iter::once(*first)
+        .chain(alike(*first))
+        .map(|letter| letter.encode_utf8(&mut [0; 4]).as_bytes()[0])
+        .collect();
     let bytes = text.as_bytes();
     let begins = |byte: u8| {
-        byte == lead
+        leads.contains(&byte)
             || matches!(byte, b'%' | b'\\' | b'&')
             || (byte == b'+' && *first == ' ')
             || (byte == b'\r' && *first == '\n')
@@ -68,6 +118,7 @@ fn follow(text: &str, value: &[char], told: &mut dyn FnMut(usize, usize) -> bool
         if bytes.get(at).is_some_and(|byte| begins(*byte)) {
             begun.insert((at, 0), at);
         }
+        let mut tag = None;
         while let Some(state) = begun.first_entry() {
             let (place, read) = *state.key();
             if place > at {
@@ -80,12 +131,26 @@ fn follow(text: &str, value: &[char], told: &mut dyn FnMut(usize, usize) -> bool
                 }
                 continue;
             };
-            spelled(&bytes[at..], *letter, &mut |length| {
+            let mut go = |place: usize, read: usize| {
                 begun
-                    .entry((at + length, read + 1))
+                    .entry((place, read))
                     .and_modify(|known| *known = start.min(*known))
                     .or_insert(start);
+            };
+            spelled(&bytes[at..], *letter, &mut |length| {
+                go(at + length, read + 1);
             });
+            // An element an editor put inside the value, or one that is
+            // its line's.
+            if read > 0
+                && bytes.get(at) == Some(&b'<')
+                && let Some(end) = *tag.get_or_insert_with(|| tag_end(bytes, at))
+            {
+                go(end, read);
+                if *letter == '\n' {
+                    go(end, read + 1);
+                }
+            }
         }
         at += 1;
         if at > bytes.len() {
@@ -125,6 +190,9 @@ fn end_of(text: &str, at: usize, value: &[char]) -> Option<usize> {
 /// starts with; a line break is LF, CR or both.
 fn spelled(text: &[u8], letter: char, ends: &mut dyn FnMut(usize)) {
     spelled_alone(text, letter, ends);
+    for other in alike(letter) {
+        spelled_alone(text, other, ends);
+    }
     if letter == '\n' {
         spelled_alone(text, '\r', &mut |length| {
             ends(length);

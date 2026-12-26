@@ -11,6 +11,7 @@ mod challenge;
 mod context;
 mod declare;
 mod dom;
+mod editable;
 pub mod engine;
 mod error;
 mod files;

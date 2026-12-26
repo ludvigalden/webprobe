@@ -1808,6 +1808,7 @@ exec-left-movement mode=exec doc=left-movement class=full page=leftovers.html ex
 exec-left-click-framed-full mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed] exit=0
 exec-left-fill-upper-full mode=exec doc=left-fill-upper class=full page=leftovers.html exit=0
 exec-left-click-framed-firefox mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed],--engine,firefox exit=0
+exec-left-fill-editor-full mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor exit=0
 exec-left-fill-editor-firefox mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,firefox exit=0
 exec-left-click-framed-webkit mode=exec doc=left-click class=full page=leftovers.html args=--set,sel=css=[id=framed],--engine,webkit exit=0
 exec-left-fill-editor-webkit mode=exec doc=left-fill class=full page=leftovers.html args=--set,field=editor,--engine,webkit exit=0
@@ -1859,3 +1860,48 @@ exec-named-flags-full mode=exec doc=named-flags class=full page=named.html hops=
 exec-named-dashed-firefox mode=exec doc=named-dashed class=full page=named.html hops=1 args=--set,v=ab-cd-ef-gh|zz,--engine,firefox exit=3 codes=eval-failed secret=ab-cd-ef
 exec-named-dashed-webkit mode=exec doc=named-dashed class=full page=named.html hops=1 args=--set,v=ab-cd-ef-gh|zz,--engine,webkit exit=3 codes=eval-failed secret=ab-cd-ef
 exec-named-logged-full mode=exec doc=named-logged class=full page=named.html hops=1 args=--set,v=madeupone-madeuptwo exit=1 secret=madeupone
+
+# An editable element takes a `fill` on every browser alike, and one that does not hold the text fails.
+exec-editors-full mode=exec doc=editors class=full page=editors.html exit=0
+exec-editors-framed-full mode=exec doc=editors-framed class=full page=editors.html exit=0
+exec-editor-refuses-cancels-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels exit=3 codes=action-no-effect
+exec-editor-refuses-drops-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=drops exit=3 codes=action-no-effect
+exec-editor-refuses-adds-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=adds exit=3 codes=action-no-effect
+exec-editor-refuses-away-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=away exit=3 codes=action-no-effect
+exec-editor-refuses-inert-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=inert exit=3 codes=action-no-effect
+exec-editor-refuses-keeps-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=keeps exit=3 codes=action-no-effect
+exec-editor-refuses-disabled-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=disabled exit=3 codes=action-no-effect
+exec-editor-refuses-hidden-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=hidden exit=3 codes=action-no-effect
+exec-editor-refuses-part-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=part exit=3 codes=action-no-effect
+exec-editor-secret-plain-full mode=exec doc=editor-secret class=full page=editors.html args=--set,field=plain exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-rewrites-full mode=exec doc=editor-secret class=full page=editors.html args=--set,field=rewrites exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editors-light mode=exec doc=editors class=light page=editors.html exit=0
+exec-editor-refuses-cancels-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=cancels exit=3 codes=action-no-effect
+exec-editor-refuses-drops-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=drops exit=3 codes=action-no-effect
+exec-editor-refuses-adds-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=adds exit=3 codes=action-no-effect
+exec-editor-refuses-away-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=away exit=3 codes=action-no-effect
+exec-editor-refuses-inert-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=inert exit=3 codes=action-no-effect
+exec-editor-refuses-keeps-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=keeps exit=3 codes=action-no-effect
+exec-editor-refuses-disabled-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=disabled exit=3 codes=action-no-effect
+exec-editor-refuses-hidden-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=hidden exit=3 codes=action-no-effect
+exec-editor-refuses-part-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=part exit=3 codes=action-no-effect
+exec-editor-secret-plain-light mode=exec doc=editor-secret class=light page=editors.html args=--set,field=plain exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-rewrites-light mode=exec doc=editor-secret class=light page=editors.html args=--set,field=rewrites exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editors-firefox mode=exec doc=editors class=full page=editors.html args=--engine,firefox exit=0
+exec-editors-framed-firefox mode=exec doc=editors-framed class=full page=editors.html args=--engine,firefox exit=0
+exec-editor-refuses-cancels-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--engine,firefox exit=3 codes=action-no-effect
+exec-editor-refuses-drops-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=drops,--engine,firefox exit=3 codes=action-no-effect
+exec-editor-refuses-adds-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=adds,--engine,firefox exit=3 codes=action-no-effect
+exec-editor-refuses-away-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=away,--engine,firefox exit=3 codes=action-no-effect
+exec-editor-refuses-inert-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=inert,--engine,firefox exit=3 codes=action-no-effect
+exec-editor-secret-plain-firefox mode=exec doc=editor-secret class=full page=editors.html args=--set,field=plain,--engine,firefox exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-rewrites-firefox mode=exec doc=editor-secret class=full page=editors.html args=--set,field=rewrites,--engine,firefox exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editors-webkit mode=exec doc=editors class=full page=editors.html args=--engine,webkit exit=0
+exec-editors-framed-webkit mode=exec doc=editors-framed class=full page=editors.html args=--engine,webkit exit=0
+exec-editor-refuses-cancels-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--engine,webkit exit=3 codes=action-no-effect
+exec-editor-refuses-drops-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=drops,--engine,webkit exit=3 codes=action-no-effect
+exec-editor-refuses-adds-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=adds,--engine,webkit exit=3 codes=action-no-effect
+exec-editor-refuses-away-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=away,--engine,webkit exit=3 codes=action-no-effect
+exec-editor-refuses-inert-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=inert,--engine,webkit exit=3 codes=action-no-effect
+exec-editor-secret-plain-webkit mode=exec doc=editor-secret class=full page=editors.html args=--set,field=plain,--engine,webkit exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-rewrites-webkit mode=exec doc=editor-secret class=full page=editors.html args=--set,field=rewrites,--engine,webkit exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
