@@ -1,0 +1,20 @@
+// The document a block entered is the one it works in: once that is gone,
+// covered or hidden, the next step fails and nothing else gets the click.
+probe "frame-abroad-gone" {
+    class full
+    guard console=fail
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    param act
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            click "css=#${act}"
+            wait-at-least 400 reason="the page answers the frame's message"
+            click "css=#go"
+        }
+        expect 1 eq 1
+    }
+}

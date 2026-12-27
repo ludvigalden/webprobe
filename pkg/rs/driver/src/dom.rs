@@ -126,7 +126,7 @@ impl CdpPage {
     /// The objectId one element expression names, or none when it
     /// answered null — no element there.
     pub(crate) fn object_of(&mut self, expression: &str) -> Result<Option<String>, PageError> {
-        let page = self.session()?;
+        let page = self.here()?;
         let out = page
             .evaluate_in_world(
                 json!({ "expression": expression, "returnByValue": false }),
@@ -145,8 +145,8 @@ impl CdpPage {
     /// never a scope the container's own resolution would lose.
     fn contained_active(&mut self, container: &str) -> Result<Option<String>, PageError> {
         let doc = self.doc_expr();
-        let out = self
-            .session()?
+        let page = self.here()?;
+        let out = page
             .call(
                 "Runtime.callFunctionOn",
                 json!({
@@ -162,7 +162,7 @@ impl CdpPage {
                 }),
             )
             .map_err(PageError::Backend)?;
-        thrown(&out, "the containment read", self.session()?.transport())?;
+        thrown(&out, "the containment read", page.transport())?;
         Ok(out
             .pointer("/result/objectId")
             .and_then(Json::as_str)

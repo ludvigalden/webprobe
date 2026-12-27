@@ -2,7 +2,7 @@
 //! domains enabled by name, its commands wrapped in the session id
 //! (flat demux over one websocket).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,6 +43,9 @@ pub struct Session {
     pub(crate) kin: Arc<Mutex<BTreeSet<String>>>,
     /// Those of them that are frames, and what each is given.
     pub(crate) frames: Arc<Mutex<Frames>>,
+    /// Of a frame of another origin a block entered: how its steps say that
+    /// the one document it was entered on is gone.
+    pinned: Option<Arc<str>>,
 }
 
 /// The name of the world webprobe's own scripts run in: it shares the
@@ -62,7 +65,8 @@ const WORLD_PAUSE: Duration = Duration::from_millis(10);
 #[derive(Default)]
 pub(crate) struct Frames {
     pub(crate) setup: Vec<(&'static str, Value)>,
-    pub(crate) sessions: BTreeSet<String>,
+    /// Each frame's session, and the frame.
+    pub(crate) sessions: BTreeMap<String, String>,
 }
 
 struct World {
@@ -85,6 +89,7 @@ impl Session {
             routed: Arc::new(AtomicBool::new(false)),
             kin: Arc::default(),
             frames: Arc::default(),
+            pinned: None,
             world: Arc::new(World {
                 context: Mutex::new(None),
                 mark: format!("webprobe-{}", crate::netcount::own_token()),
@@ -93,6 +98,58 @@ impl Session {
                     RandomState::new().hash_one(crate::netcount::own_token())
                 ),
             }),
+        }
+    }
+
+    /// A frame of another origin as a page of its own, served by `session`:
+    /// its world is made once, in the document that stands then, and what is
+    /// asked of it later ends with `gone` where that document went.
+    pub(crate) fn of_frame(&self, session: String, frame: String, gone: String) -> Self {
+        Self {
+            pinned: Some(gone.into()),
+            ..Self::new(self.transport.clone(), session, frame)
+        }
+    }
+
+    /// Make the world of a frame [`Session::of_frame`] names.
+    pub(crate) fn open_world(&self, deadline: Duration) -> Result<(), Error> {
+        let id = self.world_of(&self.target_id, deadline)?;
+        *self.world.context.lock().unwrap() = Some(id);
+        Ok(())
+    }
+
+    /// The session of the page's own that serves `frame`, where the browser
+    /// runs that apart.
+    pub(crate) fn serving(&self, frame: &str) -> Option<String> {
+        let frames = self.frames.lock().unwrap();
+        let served = frames.sessions.iter().find(|(_, of)| *of == frame);
+        served.map(|(session, _)| session.clone())
+    }
+
+    /// That the document a block entered is there no more.
+    pub(crate) fn gone(&self) -> Error {
+        Error::Protocol(self.pinned.as_deref().unwrap_or_default().to_owned())
+    }
+
+    /// An answer of a frame's session, where the document entered may have
+    /// gone, with its world and the objects of it.
+    fn settled(&self, answer: Result<Value, Error>) -> Result<Value, Error> {
+        const GONE: [&str; 7] = [
+            "Cannot find context",
+            "Execution context was destroyed",
+            "Inspected target navigated or closed",
+            "Could not find object with given id",
+            "Session with given id not found",
+            "No frame",
+            "Target crashed",
+        ];
+        match answer {
+            Err(Error::Protocol(why))
+                if self.pinned.is_some() && GONE.iter().any(|gone| why.contains(gone)) =>
+            {
+                Err(self.gone())
+            }
+            answer => answer,
         }
     }
 
@@ -116,7 +173,7 @@ impl Session {
             frames.setup.retain(|(given, _)| *given != method);
         }
         frames.setup.push((method, params.clone()));
-        for frame in &frames.sessions {
+        for frame in frames.sessions.keys() {
             let _ = self.transport.send(method, params.clone(), Some(frame));
         }
     }
@@ -156,8 +213,7 @@ impl Session {
 
     /// One session-scoped command with the default deadline.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
-        self.transport
-            .call(method, params, Some(&self.session_id), self.patience())
+        self.call_within(method, params, self.patience())
     }
 
     /// How long the page may take over one answer.
@@ -172,8 +228,10 @@ impl Session {
         params: Value,
         deadline: Duration,
     ) -> Result<Value, Error> {
-        self.transport
-            .call(method, params, Some(&self.session_id), deadline)
+        self.settled(
+            self.transport
+                .call(method, params, Some(&self.session_id), deadline),
+        )
     }
 
     /// The execution context of webprobe's own scripts in the document that
@@ -182,6 +240,9 @@ impl Session {
         let mut context = self.world.context.lock().unwrap();
         if let Some(id) = *context {
             return Ok(id);
+        }
+        if self.pinned.is_some() {
+            return Err(self.gone());
         }
         let id = self.world_of(&self.target_id, deadline)?;
         *context = Some(id);
@@ -237,8 +298,12 @@ impl Session {
         Ok(answer.pointer("/result/value") == Some(&Value::Bool(true)))
     }
 
-    /// Forget the world a document took with it.
+    /// Forget the world a document took with it, unless it is the only one
+    /// there may be.
     pub(crate) fn leave_world(&self) {
+        if self.pinned.is_some() {
+            return;
+        }
         *self.world.context.lock().unwrap() = None;
     }
 
@@ -287,6 +352,9 @@ impl Session {
             };
             if !elsewhere {
                 return answer;
+            }
+            if self.pinned.is_some() && frame.is_none() {
+                return Err(self.gone());
             }
             self.leave_world();
             if tried >= WORLD_TRIES {

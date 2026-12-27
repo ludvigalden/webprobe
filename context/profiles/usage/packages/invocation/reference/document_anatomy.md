@@ -1334,8 +1334,24 @@ Steps that name an element read the frame's; so do `expect-focused`,
 one. A `screenshot target=` and a `mask` find the element where the frame
 shows it. `title`, `url`, `eval`, `hit-test`, `console` and a `screenshot`
 of no target are the page's there too.
-A frame whose document is of another origin (a payment form, say) is not
-entered: `goto` its own address where that is enough.
+A frame whose document is of another origin (a payment form, say) is entered
+on chromium as one of the page's own is, and so are the frames within it.
+Every guard holds there: `allow-hosts`, `external=block`, routes,
+`expect-no-request`, the console and error guards, popups and redaction. A
+frame of another origin differs in this:
+
+- The block works in the document it entered and in no other. Once the frame
+  goes to another page, even of its own accord, or is removed, the next step
+  ends `locator-zero` and does nothing: a new `in-frame` enters what is there.
+- `press` without `on=` sends no key unless the frame has the focus
+  (`action-no-effect`), so that none reaches the page around it.
+- A click whose point something in a page around the frame lies over is not
+  made, as on the page.
+- A frame that shows the browser's own error page is not entered.
+
+firefox and webkit enter no frame of another origin (`locator-zero`, which
+names the engine): webprobe's scripts run there among the page's own, which
+could answer for them.
 
 ## Variables
 

@@ -9390,9 +9390,10 @@ impl Flood {
 fn step_error(error: &PageError) -> Option<(Code, String)> {
     let message = error.to_string();
     let code = match error {
-        PageError::LocatorZero(_) | PageError::NotAFrame(_) | PageError::FrameElsewhere(_) => {
-            Code::LocatorZero
-        }
+        PageError::LocatorZero(_)
+        | PageError::NotAFrame(_)
+        | PageError::FrameElsewhere(_)
+        | PageError::FrameAbroad(_, _) => Code::LocatorZero,
         PageError::LocatorAmbiguous(_, _) => Code::LocatorAmbiguous,
         PageError::LocatorOrdinalRange(_, _, _) => Code::LocatorOrdinalRange,
         PageError::LocatorAxScope(_, _) => Code::LocatorAxScope,
@@ -9411,8 +9412,8 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
             return Some((
                 Code::LocatorZero,
                 format!(
-                    "the frame {frame:?} the block entered is gone, or shows a page of another \
-                     origin by now"
+                    "the frame {frame:?} the block entered is gone, or shows another document by \
+                     now: a new `in-frame` enters what is there"
                 ),
             ));
         }

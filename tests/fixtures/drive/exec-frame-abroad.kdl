@@ -1,0 +1,56 @@
+// A block in a frame of another origin, of another site or of the same,
+// reads, acts and waits there as on the page, in the frames within it too.
+probe "frame-abroad" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            wait "css=#go" stable
+            text "css=#head" as=head
+            count "css=.row" as=rows
+            box "css=#head" as=box
+            fill "css=#field" "words"
+            press "ArrowLeft" "x" on="css=#field"
+            expect-focused "css=#field"
+            value "css=#field" as=field
+            check "css=#box"
+            select "css=#pick" "two"
+            upload "css=#file" "tests/fixtures/drive/site/marker.txt"
+            fill "css=#note" "new words"
+            text "css=#note" as=note
+            click "css=#go"
+            hover "css=#over"
+            tap "css=#go"
+            click "css=#tell"
+            text "css=#log" as=log
+            screenshot as=shot target="css=#head" { mask "css=#head" }
+            in-frame "css=#same" {
+                click "css=#go"
+                text "css=#go" as=same
+            }
+            in-frame "css=#back" {
+                fill "css=#field" "deep"
+                click "css=#go"
+                text "css=#go" as=back
+                value "css=#field" as=deep
+            }
+            click "css=#forge"
+            text "css=#head" as=true-head
+            value "css=#field" as=true-field
+            title as=title
+        }
+        text "css=#said" as=said
+        expect "${head} ${rows} ${true-head}" eq "In the frame 2 In the frame"
+        expect "${box.width}" gt 100
+        expect "${field} ${true-field}" eq "wordxs wordxs"
+        expect "${note}" eq "new words"
+        expect "${log}" eq "marker.txt;went;over;went;"
+        expect "${same}, ${back}, ${deep}" eq "went true, went true, deep"
+        expect "${said}" eq "tell;"
+        expect "${title}" eq "Frames of other origins"
+    }
+}

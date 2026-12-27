@@ -420,6 +420,19 @@ impl CdpPage {
     /// target re-resolves the tree each poll; a DOM kind re-reads its
     /// inventory — an element that appears later is found either way.
     fn state_probe(&mut self, target: &str) -> Result<Json, PageError> {
+        let mut read = self.state_here(target)?;
+        // A frame of another origin tells nothing of its own element.
+        if read.get("v").and_then(Json::as_i64) == Some(1)
+            && !self.shown_outside(Self::STATE_BODY)?
+        {
+            read["v"] = json!(0);
+        }
+        Ok(read)
+    }
+
+    /// The same, as far as the current document and those of its origin
+    /// around it say.
+    fn state_here(&mut self, target: &str) -> Result<Json, PageError> {
         if self.is_ax(target) {
             // The tree read and the object it names can straddle a
             // navigation commit — the form-POST redirect lands mid-poll —

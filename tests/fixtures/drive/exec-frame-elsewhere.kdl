@@ -1,4 +1,4 @@
-// A frame of another origin is there, and out of reach.
+// A sandboxed frame is of an origin of its own, whatever its address.
 probe "frame-elsewhere" {
     class full
     base "{{BASE}}"

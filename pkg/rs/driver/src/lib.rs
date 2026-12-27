@@ -15,6 +15,7 @@ mod editable;
 pub mod engine;
 mod error;
 mod files;
+mod frames;
 mod geometry;
 mod har;
 pub mod hostguard;

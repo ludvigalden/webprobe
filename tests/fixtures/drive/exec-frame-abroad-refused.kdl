@@ -1,0 +1,14 @@
+// An engine that cannot keep a frame of another origin apart from its page
+// refuses to enter one, and says which does.
+probe "frame-abroad-refused" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" { text "css=#head" as=head }
+        expect "${head}" eq "In the frame"
+    }
+}

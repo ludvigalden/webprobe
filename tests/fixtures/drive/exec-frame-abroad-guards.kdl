@@ -1,0 +1,20 @@
+// The guards hold in the frame: what it says, throws and requests.
+probe "frame-abroad-guards" {
+    class full
+    guard console=fail page-error=fail
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    param act
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            click "css=#${act}"
+            wait-at-least 400 reason="the frame speaks on a later turn"
+            text "css=#log" as=log
+        }
+        print "log=${log}"
+        expect 1 eq 1
+    }
+}

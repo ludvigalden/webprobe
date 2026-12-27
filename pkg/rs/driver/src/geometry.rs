@@ -113,7 +113,7 @@ impl CdpPage {
              return JSON.stringify({{tag:P(e,'tagName').toLowerCase(),\
              id:P(e,'id')||\"\",testid:M(e,'getAttribute','data-testid')||\"\",text:t}});}})()"
         );
-        let read = self.evaluate_json(&script)?;
+        let read = self.on_page(|page| page.evaluate_json(&script))?;
         if read.get("z").is_some() {
             return Err(PageError::HitTestEmpty(x, y));
         }
@@ -330,7 +330,9 @@ impl CdpPage {
     fn in_window(&mut self, x: f64, y: f64, width: f64, height: f64) -> bool {
         let script = "JSON.stringify([window.scrollX,window.scrollY,\
                       document.documentElement.clientWidth,window.innerHeight])";
-        let read = self.evaluate_json(script).unwrap_or_default();
+        let read = self
+            .on_page(|page| page.evaluate_json(script))
+            .unwrap_or_default();
         let at = |index: usize| read.get(index).and_then(Json::as_f64);
         let (Some(left), Some(top), Some(wide), Some(high)) = (at(0), at(1), at(2), at(3)) else {
             return false;
@@ -452,9 +454,9 @@ impl CdpPage {
                     const x=by(r.left,r.right,b.left+P(c,'clientLeft'),P(c,'clientWidth')),\
                     y=by(r.top,r.bottom,b.top+P(c,'clientTop'),P(c,'clientHeight'));\
                     if(x||y)M(c,'scrollBy',{left:x,top:y,behavior:'instant'});}\
-                    const k=w!==w.parent&&w.frameElement;if(!k)break;const r=M(n,'getBoundingClientRect');\
+                    if(w===w.parent)break;const k=w.frameElement,r=M(n,'getBoundingClientRect');\
                     w.scrollBy({left:by(r.left,r.right,0,P(s||d.documentElement,'clientWidth')),\
-                    top:by(r.top,r.bottom,0,P(s||d.documentElement,'clientHeight')),behavior:'instant'});n=k;}";
+                    top:by(r.top,r.bottom,0,P(s||d.documentElement,'clientHeight')),behavior:'instant'});if(!k)break;n=k;}";
         let show = if all { "" } else { show };
         // A frame counts from its own content: its place, border, padding and
         // scale are added up the frame chain.
@@ -467,12 +469,20 @@ impl CdpPage {
                      c=w.parent.getComputedStyle(k),sx=f.width/k.offsetWidth||1,sy=f.height/k.offsetHeight||1;\
                      x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*sx;\
                      y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*sy;W*=sx;H*=sy;w=w.parent;}";
-        let end = if from_window {
+        let abroad = self.is_abroad();
+        let end = if from_window || abroad {
             "return [x,y,W,H];"
         } else {
             "return [x+(window.scrollX||0),y+(window.scrollY||0),W,H];"
         };
-        self.over_matches(target, &format!("{show}{place}{end}"), all)
+        let found = self.over_matches(target, &format!("{show}{place}{end}"), all)?;
+        if !abroad {
+            return Ok(found);
+        }
+        found
+            .into_iter()
+            .map(|found| self.box_outside(found, !all, !from_window))
+            .collect()
     }
 
     /// `eval`: run one script and answer its JSON text. The size bound
