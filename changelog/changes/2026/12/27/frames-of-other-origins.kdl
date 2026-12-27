@@ -8,6 +8,7 @@ change frames-of-other-origins {
     commit "a87d7eaa9e47f27f64de09e3ac76265caad9a0d9"
     commit "eea379b6f8979f503b6ff447dbdf503744c7d95d"
     commit "bfe7a5241979e6778ed6820b1d19150b3c85b067"
+    commit "98ef6ed4db8c50aaf3c5c50f342ac577fc810b8a"
     detail """
         Reads, waits, actions and click coordinates go to the frame, nested ones too, \
         under the guards the page has. A frame that navigates, is removed or turns \
