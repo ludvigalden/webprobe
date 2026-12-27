@@ -12,6 +12,13 @@ repo webprobe {
     import "$relmap/profiles/rust/tools.kdl"
     import "$relmap/profiles/security/tools.kdl"
 
+    // The kdlith that generates the reader crate is the release of the
+    // kdlith crates Cargo.lock holds, not relmap's own pin: move both
+    // together, then `relmap fix` regenerates pkg/rs/webprobe-kdl.
+    configure core.kdlith {
+        pin "0.14.0"
+    }
+
     area "."
     area "tests/fixtures" role=fixture
 
