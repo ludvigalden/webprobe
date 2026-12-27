@@ -223,3 +223,5 @@ extract-append-optional.kdl          2    extract-no-capture,optional-not-applic
 bare-operand.kdl                     2    interpolation-malformed              stderr="${err}"
 pattern-hash.kdl                     2    pattern-invalid                      stderr="without the `#` part"
 locator-kind.kdl                     2    KDLITH-BND003                        stderr="starts with its kind"
+value-cut-by-comment.kdl            2    value-cut-by-comment
+value-cut-by-comment-property.kdl   2    value-cut-by-comment

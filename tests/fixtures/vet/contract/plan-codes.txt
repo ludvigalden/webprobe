@@ -104,3 +104,4 @@ allow-hosts-pattern
 operand-locator
 field-argument
 locator-scope
+value-cut-by-comment

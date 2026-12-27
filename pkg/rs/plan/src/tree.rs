@@ -87,6 +87,8 @@ pub(crate) struct Document<'r> {
     pub(crate) path: String,
     pub(crate) nodes: Vec<Node<'r>>,
     pub(crate) roots: Vec<usize>,
+    /// The unquoted values a `//` cuts short, each with what is left.
+    pub(crate) cut: Vec<(Site, String)>,
 }
 
 /// A node of the reading: its document's position and its index there.
@@ -169,6 +171,7 @@ fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String
     let locator = Locator::new(text);
     let mut nodes: Vec<Node<'r>> = Vec::new();
     let mut roots = Vec::new();
+    let mut cut = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     loop {
         let event = parser
@@ -197,6 +200,13 @@ fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String
                 let Some(current) = open.last() else {
                     return Err(format!("{path}: an entry outside any node"));
                 };
+                if let Value::String(left) = &entry.value
+                    && is_cut(text, event.span.end as usize, left)
+                {
+                    let span = locator.locate(event.span);
+                    let site = Site::new(path, span.start.line, span.start.column);
+                    cut.push((site, left.to_string()));
+                }
                 let value = match entry.value {
                     Value::String(text) => Scalar::String(text.into_owned()),
                     Value::Number(number) => Scalar::Number(plain_number(number.text())),
@@ -219,5 +229,16 @@ fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String
         path: path.to_owned(),
         nodes,
         roots,
+        cut,
     })
+}
+
+/// Whether the entry ending at byte `end` wrote the value `left` without
+/// quotes and a `//` follows it at once: `goto http://host` reads as the
+/// value `http:` and a comment. A quoted value ends in its quote.
+fn is_cut(text: &str, end: usize, left: &str) -> bool {
+    let (Some(read), Some(rest)) = (text.get(..end), text.get(end..)) else {
+        return false;
+    };
+    left.ends_with(':') && read.ends_with(left) && rest.starts_with("//")
 }

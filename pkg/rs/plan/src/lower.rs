@@ -314,6 +314,13 @@ fn lower_document(
         refusals: Refusals::default(),
         segment,
     };
+    for (site, left) in forest.docs.iter().flat_map(|doc| &doc.cut) {
+        lowering.refusals.push(
+            Code::ValueCutByComment,
+            site,
+            format!("`//` begins a comment, so the value here is only `{left}`: quote it"),
+        );
+    }
     let mut header = lowering.header();
     if let Some(class) = command_line {
         // Raising a light document to full is the supported way to run

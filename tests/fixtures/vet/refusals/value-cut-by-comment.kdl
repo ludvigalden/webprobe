@@ -1,0 +1,7 @@
+// `//` begins a comment, so the step's value is `http:`.
+probe "value-cut-by-comment" {
+    page {
+        goto http://a.test/
+        expect "1" eq 1
+    }
+}

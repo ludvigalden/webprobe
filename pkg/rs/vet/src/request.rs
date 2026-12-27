@@ -510,7 +510,26 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
                     diagnostic
                         .labels
                         .iter()
-                        .map(|label| place.say(&label.message))
+                        .map(|label| {
+                            let note = place.say(&label.message);
+                            // A note about another place says which, as
+                            // the `{` of a block no `}` closes.
+                            let elsewhere = label.source_path != diagnostic.source_path
+                                || (label.line, label.col) != (diagnostic.line, diagnostic.col);
+                            match (label.line, label.col) {
+                                (Some(line), Some(column)) if elsewhere => {
+                                    let path = label.source_path.as_deref();
+                                    let (line, column) = place.at(path, line, column);
+                                    let file = if label.source_path == diagnostic.source_path {
+                                        String::new()
+                                    } else {
+                                        format!("{}:", place.path(path))
+                                    };
+                                    format!("{note} (at {file}{line}:{column})")
+                                }
+                                _ => note,
+                            }
+                        })
                         .chain(
                             shape(diagnostic.message.as_deref().unwrap_or("")).map(str::to_owned),
                         ),

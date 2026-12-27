@@ -2184,29 +2184,40 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 
 /// A refused read's diagnostics, one line each.
 fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32, lines: u32) -> Vec<String> {
+    // A line of the reading as the line of the file it names. A block the
+    // segment leaves open, or closes once too often, is told at the
+    // wrapper's own line, so the segment's own lines bound it.
+    let told = |path: Option<&str>, line: u32| match path {
+        Some(path) if path != segment => line,
+        _ => line.saturating_sub(wrap_lines).clamp(1, lines.max(1)),
+    };
     reading
         .diagnostics()
         .iter()
         .map(|diagnostic| {
             format!(
                 "{}:{}: {}: {}{}",
-                match diagnostic.source_path.as_deref() {
-                    Some(path) if path != segment => diagnostic.line.unwrap_or(0),
-                    // A block the segment leaves open, or closes once too
-                    // often, is told at the wrapper's own line.
-                    _ => diagnostic
-                        .line
-                        .unwrap_or(0)
-                        .saturating_sub(wrap_lines)
-                        .clamp(1, lines.max(1)),
-                },
+                told(
+                    diagnostic.source_path.as_deref(),
+                    diagnostic.line.unwrap_or(0)
+                ),
                 diagnostic.col.unwrap_or(0),
                 diagnostic.code.as_str(),
                 diagnostic.message.as_deref().unwrap_or(""),
                 diagnostic
                     .labels
                     .iter()
-                    .map(|label| format!(" (note: {})", label.message))
+                    .map(|label| {
+                        let elsewhere = label.source_path != diagnostic.source_path
+                            || (label.line, label.col) != (diagnostic.line, diagnostic.col);
+                        match (label.line, label.col) {
+                            (Some(line), Some(column)) if elsewhere => {
+                                let line = told(label.source_path.as_deref(), line);
+                                format!(" (note: {} (at {line}:{column}))", label.message)
+                            }
+                            _ => format!(" (note: {})", label.message),
+                        }
+                    })
                     .collect::<String>()
             )
         })

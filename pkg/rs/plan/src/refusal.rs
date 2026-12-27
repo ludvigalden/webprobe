@@ -238,6 +238,8 @@ codes! {
         "a `field` of a `list` with an argument its kind does not read, or an `attr` without its attribute's name";
     LocatorScope => "locator-scope",
         "a `role=`, `label=` or `text=` locator where it cannot resolve: a list field's `of=`, or `role=` and `label=` inside `in-frame`";
+    ValueCutByComment => "value-cut-by-comment",
+        "an unquoted value cut short at `//`, which begins a comment: a URL written without quotes";
 }
 
 impl fmt::Display for Code {

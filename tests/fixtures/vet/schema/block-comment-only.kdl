@@ -1,0 +1,8 @@
+probe "n" {
+    page {
+        wait-load {
+            // nothing to wait for yet
+        }
+        expect "1" eq 1
+    }
+}

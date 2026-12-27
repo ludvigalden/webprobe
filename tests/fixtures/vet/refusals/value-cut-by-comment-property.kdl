@@ -1,0 +1,8 @@
+// The same in a property.
+probe "value-cut-by-comment-property" {
+    page {
+        set-cookie "a" "b" url=https://a.test/
+        goto "https://a.test/"
+        expect "1" eq 1
+    }
+}

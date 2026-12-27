@@ -107,3 +107,4 @@ secret-source-undeclared       secrets/source-undeclared.kdl
 fetch-max-bytes-range          fetch/fetch-max.kdl
 secret-timeout-zero            secrets/run-op-zero.kdl
 allow-hosts-pattern            refusals/allow-hosts-pattern.kdl
+value-cut-by-comment           refusals/value-cut-by-comment.kdl

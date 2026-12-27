@@ -1,0 +1,18 @@
+// What stays accepted beside the refusal of an empty block on a step
+// that takes none: a block dropped whole with `/-`, an empty block
+// where steps may stand, a comment alone in the block of a step that
+// takes children, and a URL written in quotes.
+probe "blocks-left-empty" {
+    class light
+    page {
+        goto "https://a.test/" /-{
+            click "css=a"
+        }
+        group "nothing" {}
+        if "1" eq 1 {}
+        click "css=button" {
+            // nothing to expect yet
+        }
+        expect "https://a.test/" eq "https://a.test/"
+    }
+}

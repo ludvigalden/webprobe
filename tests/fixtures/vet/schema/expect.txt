@@ -38,3 +38,7 @@ unit-prop.kdl                        2    KDLITH-BND005
 wait-no-reason.kdl                   2    KDLITH-BND004
 append-limit-negative.kdl            2    KDLITH-BND003
 append-overflow-unknown.kdl          2    KDLITH-BND008
+block-empty.kdl                      2    KDLITH-BND005
+block-step-commented-out.kdl         2    KDLITH-BND005
+block-comment-only.kdl               2    KDLITH-BND005
+brace-unclosed.kdl                   2    KDLITH-SYN002        stderr="(at 4:23)"
