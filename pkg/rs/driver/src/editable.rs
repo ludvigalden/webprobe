@@ -34,6 +34,9 @@ pub(crate) trait Editor {
     fn new_line(&mut self) -> Result<(), PageError>;
     /// Whether the browser makes a line of each line end in a text.
     fn puts_lines(&self) -> bool;
+    /// What the editor holds now, for the run to know it as it knows what
+    /// was given.
+    fn holds(&mut self, text: String);
     /// Take the selection away, as the Delete key does.
     fn erase(&mut self) -> Result<(), PageError>;
 }
@@ -99,7 +102,8 @@ const SELECTED: &str = "\
 /// White space, letter case and the signs a rich editor sets in place of
 /// the ones typed (quotes, dashes, dots) are no difference. A text the
 /// editor rewrote is told by its letters and digits, with the signs that
-/// belong to a number.
+/// belong to a number. `t` is what the element holds, as its text nodes
+/// and as its lines have it.
 const HELD: &str = "\
      const bare=s=>s.normalize('NFKC').replace(/[\\s\\u200b-\\u200d\\u2060\\ufeff]/g,'')\
      .replace(/[\\u201c-\\u201f\\u00ab\\u00bb]/g,'\"').replace(/[\\u2018-\\u201b]/g,\"'\")\
@@ -107,21 +111,26 @@ const HELD: &str = "\
      const words=s=>bare(s).replace(/(?![-+.,]\\d)[^\\p{L}\\p{N}]/gu,'');\
      const own=Text(e,false),all=Text(e,true),want=bare(VALUE),had=bare(k.old);\
      const p=k.parts.some(x=>M(e,'contains',x))||undefined;\
+     const t=[own,Lines(e)];\
      const count=s=>s.split('\\n').filter(x=>bare(x)!=='').length;\
      const l=VALUE.includes('\\n')&&count(Lines(e))<count(VALUE)||undefined;\
      if(VALUE==='')return JSON.stringify({v:bare(own)===''||undefined,p:p});\
      const at=[own,all].map(bare).find(t=>t.includes(want));\
      if(at===undefined){const w=words(VALUE);\
-     return JSON.stringify({w:w!==''&&bare(own)!==had&&words(all).includes(w)||undefined,p:p,l:l});}\
+     return JSON.stringify({w:w!==''&&bare(own)!==had&&words(all).includes(w)||undefined,p:p,l:l,t:t});}\
      const rest=bare(own).replace(want,()=>'');\
-     return JSON.stringify({v:want!==''||own!==k.old||undefined,p:p,l:l,\
+     return JSON.stringify({v:want!==''||own!==k.old||undefined,p:p,l:l,t:t,\
      k:had!==''&&(rest===had||had.length>2&&rest.includes(had))||undefined});";
 
 /// [`HELD`] over the element the fill was of.
 fn held(value: &str) -> Result<String, PageError> {
     let look = HELD.replace("VALUE", &quote(value)?);
     // A block of its own: the script around it has names too.
-    Ok(format!("{{{PARTS}{look}}}"))
+    // Of what a page that broke the browser's own functions throws, nothing
+    // is said: it may quote the text.
+    Ok(format!(
+        "{{{PARTS}try{{{look}}}catch{{return JSON.stringify({{}})}}}}"
+    ))
 }
 
 fn told(read: &Json, key: &str) -> bool {
@@ -222,6 +231,10 @@ pub(crate) fn fill(
         }
         std::thread::sleep(LOOK);
     };
+    let texts = read.get("t").and_then(Json::as_array);
+    for text in texts.into_iter().flatten().filter_map(Json::as_str) {
+        page.holds(text.to_owned());
+    }
     if told(&read, "k") {
         return Err(none(
             target,

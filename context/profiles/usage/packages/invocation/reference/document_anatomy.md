@@ -1408,9 +1408,14 @@ under `/wiki/` whatever `title` holds (`../a@b` becomes
 
 A filtered reference always renders text, never the bound value itself,
 and any other filter name is refused at vet (`interpolation-malformed`).
-An encoded secret stays redacted like its literal form, and so does one an
-editor set with curved quotes, long dashes or `&nbsp;`, or spread over
-elements of its own. What an error
+An encoded secret stays redacted like its literal form, and so does one in
+another letter case, with curved quotes, long dashes, other blanks or
+characters no one sees, or spread over elements (one of under eight
+characters over formatting ones such as `<span>` alone: any more would hide
+numbers that merely stand beside each other). What an editable element holds
+after a `fill` with a secret is redacted from then on too, whatever the
+editor made of it. A page that spells a secret in a way of its own can still
+show it: backwards, or with other text between its letters. What an error
 names of a secret a page parsed or ran is redacted too, from six bytes
 up: a shorter part of it can show.
 

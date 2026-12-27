@@ -456,6 +456,11 @@ pub trait BrowserDriver {
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel);
     /// Take the run's secrets out of a page's words before they are cut.
     fn arm_redaction(&mut self, _redact: crate::transport::Redact) {}
+    /// What an editor made of the text the last `fill` gave it, in its own
+    /// signs: the run hides it as it hides that text.
+    fn take_held(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     /// Open the run's next browser context: the jar and the pages of
     /// the block that follows belong to it. One context at a time —
     /// a context opened while another is live is refused.
@@ -1201,6 +1206,8 @@ pub struct CdpPage {
     pub(crate) pointer: (f64, f64),
     /// Whether the last action did what a person could not have.
     doubtful: bool,
+    /// What an editor holds after a `fill`, until the run has asked.
+    held: Vec<String>,
     /// Whether a capture past the window took the page's scrollbar.
     pub(crate) beyond: bool,
     /// When the last few `download` steps began.
@@ -1365,6 +1372,7 @@ impl CdpPage {
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             doubtful: false,
+            held: Vec::new(),
             beyond: false,
             downloads: VecDeque::new(),
             unanswered: false,
@@ -3195,6 +3203,10 @@ impl crate::editable::Editor for CdpPage {
         !self.light()
     }
 
+    fn holds(&mut self, text: String) {
+        self.held.push(text);
+    }
+
     fn erase(&mut self) -> Result<(), PageError> {
         self.press(&["Delete".to_owned()], None)?;
         Ok(())
@@ -4565,6 +4577,10 @@ impl BrowserDriver for CdpPage {
 
     fn take_doubt(&mut self) -> bool {
         std::mem::take(&mut self.doubtful)
+    }
+
+    fn take_held(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.held)
     }
 
     fn take_refused(&mut self) -> Option<String> {

@@ -278,6 +278,10 @@ exec-secret-env-unmarked         mode=exec doc=secret-env-unmarked class=light e
 # A secret in any mix of an address's, HTML's, JSON's and a string's
 # escapes is withheld from stdout and from every file of the run.
 exec-secret-spellings mode=exec doc=secret-spellings page=secret-spellings.html exit=0 args=--set,tok=a+b/cd=gh&9,--set,word=one,--set,short=YStiL2 secret=a+b/cd=gh&9 stdout=«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|END|a%2Bb/cd=gh%268|«redacted»%0D%0A|«redacted»|x«redacted»y
+# So is what an editor or a page makes of it: another case, other signs,
+# elements between its letters. Numbers in two elements stay.
+exec-secret-elements-light mode=exec doc=secret-elements class=light page=secret-elements.html exit=0 args=--set,tok=harbour-Lantern-4471,--set,year=2024 secret=arbour,antern,ANTERN stdout=«redacted»|«redacted»|«redacted»|<b>«redacted»|
+exec-secret-elements-full mode=exec doc=secret-elements class=full page=secret-elements.html exit=0 args=--set,tok=harbour-Lantern-4471,--set,year=2024 secret=arbour,antern,ANTERN stdout=«redacted»|«redacted»|«redacted»|<b>«redacted»|
 # The `${name|url}` filter: the encoded term reaches the navigation on
 # both classes, and a secret encoded through it never leaves a byte —
 # literal or encoded — in any output.
@@ -1875,6 +1879,8 @@ exec-editor-refuses-hidden-full mode=exec doc=editor-refuses class=full page=edi
 exec-editor-refuses-part-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=part exit=3 codes=action-no-effect
 exec-editor-secret-plain-full mode=exec doc=editor-secret class=full page=editors.html args=--set,field=plain exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
 exec-editor-secret-rewrites-full mode=exec doc=editor-secret class=full page=editors.html args=--set,field=rewrites exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-capitals-full mode=exec doc=editor-secret class=full page=editors.html args=--set,field=capitals exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
+exec-editor-secret-parts-full mode=exec doc=editor-secret class=full page=editors.html args=--set,field=parts exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
 exec-editors-light mode=exec doc=editors class=light page=editors.html exit=0
 exec-editor-refuses-cancels-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=cancels exit=3 codes=action-no-effect
 exec-editor-refuses-drops-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=drops exit=3 codes=action-no-effect
@@ -1887,6 +1893,8 @@ exec-editor-refuses-hidden-light mode=exec doc=editor-refuses class=light page=e
 exec-editor-refuses-part-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=part exit=3 codes=action-no-effect
 exec-editor-secret-plain-light mode=exec doc=editor-secret class=light page=editors.html args=--set,field=plain exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
 exec-editor-secret-rewrites-light mode=exec doc=editor-secret class=light page=editors.html args=--set,field=rewrites exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-capitals-light mode=exec doc=editor-secret class=light page=editors.html args=--set,field=capitals exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
+exec-editor-secret-parts-light mode=exec doc=editor-secret class=light page=editors.html args=--set,field=parts exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
 exec-editors-firefox mode=exec doc=editors class=full page=editors.html args=--engine,firefox exit=0
 exec-editors-framed-firefox mode=exec doc=editors-framed class=full page=editors.html args=--engine,firefox exit=0
 exec-editor-refuses-cancels-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--engine,firefox exit=3 codes=action-no-effect
@@ -1896,6 +1904,8 @@ exec-editor-refuses-away-firefox mode=exec doc=editor-refuses class=full page=ed
 exec-editor-refuses-inert-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=inert,--engine,firefox exit=3 codes=action-no-effect
 exec-editor-secret-plain-firefox mode=exec doc=editor-secret class=full page=editors.html args=--set,field=plain,--engine,firefox exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
 exec-editor-secret-rewrites-firefox mode=exec doc=editor-secret class=full page=editors.html args=--set,field=rewrites,--engine,firefox exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-capitals-firefox mode=exec doc=editor-secret class=full page=editors.html args=--set,field=capitals,--engine,firefox exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
+exec-editor-secret-parts-firefox mode=exec doc=editor-secret class=full page=editors.html args=--set,field=parts,--engine,firefox exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
 exec-editors-webkit mode=exec doc=editors class=full page=editors.html args=--engine,webkit exit=0
 exec-editors-framed-webkit mode=exec doc=editors-framed class=full page=editors.html args=--engine,webkit exit=0
 exec-editor-refuses-cancels-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--engine,webkit exit=3 codes=action-no-effect
@@ -1905,3 +1915,5 @@ exec-editor-refuses-away-webkit mode=exec doc=editor-refuses class=full page=edi
 exec-editor-refuses-inert-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=inert,--engine,webkit exit=3 codes=action-no-effect
 exec-editor-secret-plain-webkit mode=exec doc=editor-secret class=full page=editors.html args=--set,field=plain,--engine,webkit exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
 exec-editor-secret-rewrites-webkit mode=exec doc=editor-secret class=full page=editors.html args=--set,field=rewrites,--engine,webkit exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns
+exec-editor-secret-capitals-webkit mode=exec doc=editor-secret class=full page=editors.html args=--set,field=capitals,--engine,webkit exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
+exec-editor-secret-parts-webkit mode=exec doc=editor-secret class=full page=editors.html args=--set,field=parts,--engine,webkit exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS

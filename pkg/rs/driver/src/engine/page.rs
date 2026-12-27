@@ -43,6 +43,8 @@ pub struct EnginePage {
     /// Whether the last action did what the document says and yet not all a
     /// reader would take it for.
     doubtful: bool,
+    /// What an editor holds after a `fill`, until the run has asked.
+    held: Vec<String>,
     shared_profile: bool,
     /// The armed cancellation cell; untripped until a session abort
     /// source trips it. One-shot runs keep the fresh cell.
@@ -123,6 +125,7 @@ impl EnginePage {
             frames: Vec::new(),
             viewport: None,
             doubtful: false,
+            held: Vec::new(),
             shared_profile: false,
             cancel: crate::cancel::Cancel::new(),
         }
@@ -433,6 +436,10 @@ impl crate::editable::Editor for EnginePage {
     fn puts_lines(&self) -> bool {
         // Firefox's protocol types keys, one a character.
         matches!(self.adapter, Adapter::Webkit(_))
+    }
+
+    fn holds(&mut self, text: String) {
+        self.held.push(text);
     }
 
     fn erase(&mut self) -> Result<(), PageError> {
@@ -1199,6 +1206,10 @@ impl BrowserDriver for EnginePage {
 
     fn take_doubt(&mut self) -> bool {
         std::mem::take(&mut self.doubtful)
+    }
+
+    fn take_held(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.held)
     }
 
     fn take_refused(&mut self) -> Option<String> {

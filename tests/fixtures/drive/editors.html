@@ -10,6 +10,7 @@
 <div id="rewrites" contenteditable><p>old words</p></div>
 <div id="late" contenteditable><p>old words</p></div>
 <div id="capitals" contenteditable>old words</div>
+<div id="parts" contenteditable>old words</div>
 <div id="oneline" contenteditable>old words</div>
 <div id="holder" contenteditable></div>
 <div id="cancels" contenteditable>old words</div>
@@ -64,6 +65,10 @@ model(late, (text) => {
   }, 200);
 });
 model(capitals, (text) => { capitals.textContent = text.toUpperCase().replaceAll('*', ''); });
+// A paragraph a word, and nothing between them.
+model(parts, (text) => {
+  parts.replaceChildren(...text.split(/\s+/).map((word) => Object.assign(document.createElement('p'), { textContent: word })));
+});
 model(oneline, (text) => { oneline.textContent = text.replaceAll('\n', ''); });
 model(cancels, () => {});
 model(drops, () => { drops.textContent = ''; });
