@@ -1,0 +1,17 @@
+// A page that covers the frame as the pointer comes gets no wheel in the
+// frame's stead.
+probe "frame-abroad-trap-wheel" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            click "css=#trap"
+            wheel "css=#long" 0 60
+        }
+        expect 1 eq 1
+    }
+}

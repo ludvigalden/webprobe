@@ -1,0 +1,17 @@
+// A frame of an allowed host asks another host: the request is never sent.
+probe "frame-abroad-hosts" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    allow-hosts "${site}" "${other}"
+    base "${site}"
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#guest" {
+            click "css=#leak"
+            wait-text "css=#log" eq "refused;"
+        }
+        expect 1 eq 1
+        in-frame "css=#site" { text "css=body" as=refused }
+    }
+}

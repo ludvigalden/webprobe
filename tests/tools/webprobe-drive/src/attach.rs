@@ -135,6 +135,22 @@ fn answer(mut stream: TcpStream) {
         return;
     }
     let port = stream.local_addr().map_or(0, |at| at.port());
+    // A page around one of another site.
+    if text.starts_with("GET /around") {
+        let body = format!(
+            "<!doctype html><title>around</title><div style=\"height:1500px\"></div>\
+             <iframe id=\"abroad\" src=\"http://localhost:{port}/run\"></iframe>"
+        );
+        let _ = stream.write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        );
+        return;
+    }
     let set = if text.starts_with("GET /login") {
         format!("Set-Cookie: sid={COOKIE}; Path=/; HttpOnly\r\n")
     } else {
@@ -899,6 +915,32 @@ pub(super) fn cookie_names(binary: &str, browser: &Browser, dir: &Path) -> Resul
         }
     }
     person.stands(&before, "the scripts")
+}
+
+/// A frame of another origin gets keys and the pointer in a tab nobody
+/// sees, which the browser draws and gives the focus only when told to.
+pub(super) fn frames(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let before = person.state()?;
+    let steps = "goto \"/around\"\n in-frame \"css=#abroad\" {\n \
+         fill \"css=#draft\" \"a\"\n press \"b\" \"c\" on=\"css=#draft\"\n \
+         value \"css=#draft\" as=draft\n click \"css=h1\"\n tap \"css=h1\"\n \
+         hover \"css=h1\"\n }\n expect \"${draft}\" contains \"b\"\n \
+         expect \"${draft}\" contains \"c\"";
+    let doc = document(
+        &format!("base \"{}\"", site.url),
+        &format!("page {{\n {steps}\n }}"),
+    );
+    let (exit, said) = tool.end(tool.command("run", &["--attach", &person.endpoint])?, &doc)?;
+    if exit != Some(0) || said.contains("was not seen") {
+        return Err(format!("exit {exit:?}: {said}"));
+    }
+    person.stands(&before, "the frames")
 }
 
 /// A signal ends the run and closes its tab and the popup that tab

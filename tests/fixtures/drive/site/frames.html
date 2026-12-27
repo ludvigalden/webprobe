@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8">
+<title>Frames of other origins</title>
+<!-- 127.0.0.1 is another site than the server's own name; the other server's
+     port is another origin of the same site. -->
+<style>body { margin: 0 } iframe { border: 5px solid #c33; padding: 7px; width: 420px; height: 300px }
+#origin { transform: scale(.8) } #cover { position: fixed; inset: 0; background: #fc8; display: none }</style>
+<div style="height: 1500px">Far above.</div>
+<iframe id="site"></iframe>
+<iframe id="origin"></iframe>
+<iframe id="guest"></iframe>
+<div id="cover"></div>
+<p id="said"></p>
+<script>
+  const other = new URLSearchParams(location.search).get("other");
+  const there = { guest: `${other}/site`, site: `http://127.0.0.1:${location.port}`, origin: `http://${location.hostname}:${new URL(other).port}/site` };
+  for (const id in there) document.getElementById(id).src = `${there[id]}/framed.html?id=${id}`;
+  onmessage = ({ data }) => {
+    const frame = document.getElementById(data.id);
+    said.textContent += `${data.act};`;
+    ({
+      remove: () => frame.remove(),
+      leave: () => (frame.src = `${there[data.id]}/framed-next.html`),
+      swap: () => (frame.src = "/framed-next.html"),
+      cover: () => (cover.style.display = "block"),
+      hide: () => (frame.style.display = "none"),
+    })[data.act]?.();
+  };
+</script>

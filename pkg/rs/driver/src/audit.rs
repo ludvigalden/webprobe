@@ -66,7 +66,7 @@ impl CdpPage {
             "returnByValue": true,
             "awaitPromise": true,
         });
-        let page = self.page_mut()?.clone();
+        let page = self.here()?;
         let answer = page
             .evaluate_in(frame.as_deref(), params, timeout)
             .map_err(|error| deadline(error, "the audit", timeout))?;

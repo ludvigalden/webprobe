@@ -117,7 +117,7 @@ impl Site for CdpPage {
     type Error = PageError;
 
     fn probe(&mut self) -> Result<Option<Found>, PageError> {
-        let read = match self.read_json(PROBE) {
+        let read = match self.on_page(|page| page.read_json(PROBE)) {
             // A page that goes on replacing itself holds nobody up.
             Err(error) if left_behind(&error) => return Ok(None),
             read => read?,
@@ -135,7 +135,7 @@ impl Site for CdpPage {
                 ))
             })?;
         Ok(Some(Found::new(
-            self.text("location.href")?,
+            self.on_page(|page| page.text("location.href"))?,
             kind,
             read.get("sitekey")
                 .and_then(Json::as_str)

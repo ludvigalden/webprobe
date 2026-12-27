@@ -1457,8 +1457,14 @@ impl BrowserDriver for EnginePage {
         self.gate(Capability::Dom)?;
         let read = self.act_checked(
             target,
-            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
+            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow),w:!!e.contentWindow});",
         )?;
+        if read.get("v").and_then(Json::as_bool) != Some(true)
+            && read.get("w").and_then(Json::as_bool) == Some(true)
+        {
+            let engine = self.driver.engine().spelling();
+            return Err(PageError::FrameAbroad(target.to_owned(), engine));
+        }
         if read.get("v").and_then(Json::as_bool) != Some(true) {
             return Err(PageError::NotAFrame(target.to_owned()));
         }

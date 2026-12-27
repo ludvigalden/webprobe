@@ -89,7 +89,7 @@ pub fn left_behind(error: &PageError) -> bool {
 /// How a script says that the frame an `in-frame` block entered is gone,
 /// before the locator of it. A page can throw words of its own through a
 /// script, so the mark holds what no page can know.
-fn frame_mark() -> &'static str {
+pub(crate) fn frame_mark() -> &'static str {
     use std::hash::BuildHasher as _;
     static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     MARK.get_or_init(|| {
@@ -265,9 +265,13 @@ pub enum PageError {
     )]
     OutsideWindow(String, f64, f64),
     #[error(
-        "the frame {0:?} matched shows a document of another origin or one that did not load, which `in-frame` does not enter: open its address itself"
+        "the document in the frame {0:?} did not load: the browser shows its own error page there, or nothing"
     )]
     FrameElsewhere(String),
+    #[error(
+        "the frame {0:?} matched shows a document of another origin or one that did not load: class full on chromium enters one of another origin, {1} does not"
+    )]
+    FrameAbroad(String, &'static str),
     /// An action the element did not take, and why.
     #[error("{0}")]
     NoEffect(String),
@@ -944,6 +948,14 @@ macro_rules! flat_tree {
     };
 }
 
+/// How long a frame of another origin is given to tell of the pointer.
+const HOVER_ARRIVES: Duration = Duration::from_secs(1);
+/// A tap is sent once, so a busy browser gets longer to hand it on.
+const TAP_ARRIVES: Duration = Duration::from_secs(5);
+
+/// [`flat_tree`] for the scripts of another module.
+pub(crate) const FLAT_TREE: &str = flat_tree!();
+
 /// Two JavaScript functions over an element `e`. `hit(e)` is the point a
 /// pointer aims at: the middle of its box where that is the element's own
 /// and in view, else the middle of the first of its lines or visible
@@ -962,7 +974,8 @@ macro_rules! hit_point {
          const bare=!M(e,'getClientRects').length,within=bare||P(e,'tagName')==='g'?\
          [...M(e,'querySelectorAll','*')].slice(0,100).flatMap(parts):[];\
          const found=[...(bare?[]:[whole,seen]),...parts(e),...within].find(own);if(found)return found;\
-         return bare?[-1,-1]:at(whole)?whole:seen;};"
+         return bare?[-1,-1]:at(whole)?whole:seen;};\
+         const frames=(e,p)=>{const h=at(p);return !!h&&/^i?frame$/i.test(P(h,'tagName'));};"
     };
 }
 
@@ -1201,7 +1214,7 @@ pub struct CdpPage {
     pub(crate) popup: Option<crate::popup::PopupWatch>,
     /// The documents of the `in-frame` blocks the walk is inside, each
     /// a JS expression naming a Document; the last one is current.
-    pub(crate) frames: Vec<String>,
+    pub(crate) frames: crate::frames::Nest,
     /// The pointer position the last dispatch left, viewport pixels.
     pub(crate) pointer: (f64, f64),
     /// Whether the last action did what a person could not have.
@@ -1369,7 +1382,7 @@ impl CdpPage {
             download_frame: None,
             popup_log: None,
             popup: None,
-            frames: Vec::new(),
+            frames: crate::frames::Nest::default(),
             pointer: (0.0, 0.0),
             doubtful: false,
             held: Vec::new(),
@@ -1494,7 +1507,7 @@ impl CdpPage {
 
     pub(crate) fn text(&mut self, script: &str) -> Result<String, PageError> {
         let answer = self
-            .page_mut()?
+            .here()?
             .outcome(script)?
             .map_err(PageError::PageThrew)?;
         answer.as_str().map(str::to_owned).ok_or_else(|| {
@@ -1648,7 +1661,10 @@ impl CdpPage {
             .ok()
             .is_some_and(|now| asked.is_some_and(|asked| now != asked));
         let at = moved
-            .then(|| self.read_json("JSON.stringify({u:location.href})").ok())
+            .then(|| {
+                self.on_page(|page| page.read_json("JSON.stringify({u:location.href})"))
+                    .ok()
+            })
             .flatten()
             .and_then(|read| read.get("u").and_then(Json::as_str).map(str::to_owned));
         PageError::NavigationFailed(match at {
@@ -1927,11 +1943,13 @@ impl CdpPage {
     /// status the entry does not name is the failure, never a pass;
     /// a document of another scheme has no status to read.
     fn fail_on_document_status(&mut self) -> Result<(), PageError> {
-        let read = self.read_json(
-            "(function(){const n=performance.getEntriesByType('navigation')[0];\
+        let read = self.on_page(|page| {
+            page.read_json(
+                "(function(){const n=performance.getEntriesByType('navigation')[0];\
              return JSON.stringify({s:n&&typeof n.responseStatus==='number'?n.responseStatus:0,\
              p:location.protocol});})()",
-        )?;
+            )
+        })?;
         let status = read.get("s").and_then(Json::as_u64).unwrap_or(0);
         let scheme = read.get("p").and_then(Json::as_str).unwrap_or_default();
         if status >= 400 {
@@ -2043,13 +2061,18 @@ impl CdpPage {
         if self.light() {
             return Ok(());
         }
-        let page = self.session()?;
         let frame = "new Promise(done=>{requestAnimationFrame(()=>setTimeout(done,0));\
              setTimeout(done,200);})";
-        let _ = page.evaluate_in_world(
-            json!({ "expression": frame, "awaitPromise": true }),
-            OPENING_ROUND,
-        );
+        let mut pages = vec![self.page_mut()?.clone()];
+        if self.is_abroad() {
+            pages.push(self.here()?);
+        }
+        for page in pages {
+            let _ = page.evaluate_in_world(
+                json!({ "expression": frame, "awaitPromise": true }),
+                OPENING_ROUND,
+            );
+        }
         Ok(())
     }
 
@@ -2071,7 +2094,7 @@ impl CdpPage {
 
     /// One element of webprobe's own world as the page's world has it.
     fn handed_over(&mut self, object: &str) -> Result<String, PageError> {
-        let page = self.session()?;
+        let page = self.here()?;
         let node = page
             .call("DOM.describeNode", json!({ "objectId": object }))
             .map_err(PageError::Backend)?;
@@ -2136,7 +2159,7 @@ impl CdpPage {
     /// own world has it.
     fn kept_values(&mut self) -> Result<Vec<Json>, PageError> {
         const GROUP: &str = "webprobe-list";
-        let page = self.session()?.clone();
+        let page = self.here()?;
         let read = || -> Result<Vec<Json>, PageError> {
             let kept = page.evaluate_in_world(
                 json!({
@@ -2248,8 +2271,19 @@ impl CdpPage {
         count: u64,
         body: &str,
     ) -> Result<Json, PageError> {
-        let out = self
-            .session()?
+        let page = self.here()?;
+        self.object_body_on(&page, object, count, body)
+    }
+
+    /// The same over an object of another document than the current one.
+    pub(crate) fn object_body_on(
+        &self,
+        page: &Session,
+        object: &str,
+        count: u64,
+        body: &str,
+    ) -> Result<Json, PageError> {
+        let out = page
             .call(
                 "Runtime.callFunctionOn",
                 json!({
@@ -2260,7 +2294,7 @@ impl CdpPage {
                 }),
             )
             .map_err(PageError::Backend)?;
-        if let Some(threw) = crate::session::threw(&out, self.session()?.transport()) {
+        if let Some(threw) = crate::session::threw(&out, page.transport()) {
             return Err(PageError::PageThrew(threw));
         }
         match out.pointer("/result/value") {
@@ -2273,15 +2307,16 @@ impl CdpPage {
         }
     }
 
-    /// The browser's id of the frame an `in-frame` block is in, if one.
+    /// The browser's id of the frame an `in-frame` block is in, if one
+    /// inside the page, or the frame of another origin, that serves it.
     pub(crate) fn frame_id(&mut self) -> Result<Option<String>, PageError> {
-        if self.frames.is_empty() {
+        if self.frames.is_empty() || self.frames.at_border() {
             return Ok(None);
         }
         let element = format!("{}.defaultView.frameElement", self.doc_expr());
         let object = self.object_of(&element)?;
         let node = self
-            .session()?
+            .here()?
             .call("DOM.describeNode", json!({ "objectId": object }))
             .map_err(PageError::Backend)?;
         node.pointer("/node/frameId")
@@ -2294,7 +2329,7 @@ impl CdpPage {
     /// handle a later evaluation must reach again, as an `in-frame`
     /// document expression.
     pub(crate) fn keep_object(&mut self, object: &str, index: usize) -> Result<(), PageError> {
-        self.session()?
+        self.here()?
             .call(
                 "Runtime.callFunctionOn",
                 json!({
@@ -2353,7 +2388,7 @@ impl CdpPage {
         if self.is_dom(target) {
             let (object, _) = self.dom_single_object(target)?;
             let node = self
-                .session()?
+                .here()?
                 .call("DOM.requestNode", json!({ "objectId": object }))
                 .map_err(backend)?;
             return node
@@ -2368,7 +2403,7 @@ impl CdpPage {
         }
         self.single(target)?;
         let expression = self.element_expr(target)?;
-        let page = self.session()?;
+        let page = self.here()?;
         let out = page
             .evaluate_in_world(
                 json!({ "expression": expression, "returnByValue": false }),
@@ -2428,7 +2463,7 @@ impl CdpPage {
              else M(t,'scrollIntoView',{block:'center',behavior:'instant'});\
              return JSON.stringify({done:1});",
         )?;
-        Ok(())
+        self.reveal(target, None)
     }
 
     /// What a click at the target's middle would meet in its place.
@@ -2452,17 +2487,26 @@ impl CdpPage {
              const came=v=>{if(!v.isTrusted||g.wpDown.up)return;g.wpDown.up=1;const path=v.composedPath(),h=path[0];\
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&!own(h))g.wpDown.lost=h.nodeType===1?name(h):'the page';};\
-             const down={off:()=>{w.removeEventListener('mousedown',heard,true);\
+             const down={seen:frames(e,hit(e))?1:0,off:()=>{w.removeEventListener('mousedown',heard,true);\
              w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
              Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
              w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
              const point=hit(e),h=at(point),wg=above(point[0],point[1]);\
-             if(wg)return JSON.stringify({i:false,o:name(wg)});\
+             const told=o=>JSON.stringify({...o,p:point});\
+             if(wg)return told({i:false,o:name(wg)});\
              if(!h||own(h)||hosts(h))\
-             return JSON.stringify({x:!!(h&&M(h,'closest',':disabled:not(fieldset)'))});\
-             return JSON.stringify({i:flat(e,h),o:name(h)});}"
+             return told({x:!!(h&&M(h,'closest',':disabled:not(fieldset)'))});\
+             return told({i:flat(e,h),o:name(h)});}"
             ),
         )?;
+        if self.is_abroad() {
+            let at = |index: usize| read.pointer(&format!("/p/{index}")).and_then(Json::as_f64);
+            if let (Some(x), Some(y)) = (at(0), at(1))
+                && let Some(name) = self.cover_outside(x, y)?
+            {
+                return Ok(Over::Cover(format!("{name} lies over {target}")));
+            }
+        }
         let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
         Ok(match read.get("o").and_then(Json::as_str) {
             Some(name) if holds("i") => Over::Around(format!(
@@ -2549,6 +2593,7 @@ impl CdpPage {
             self.scroll_into_view(target)?;
         } else {
             self.act_checked(target, &scrolled_on(covered))?;
+            self.reveal(target, Some(place_of(covered)))?;
         }
         let (x, y) = self.center(target)?;
         Ok((x, y, self.over(target)?))
@@ -2642,14 +2687,189 @@ impl CdpPage {
         Ok(())
     }
 
+    /// Send the pointer to a point of `target` in a frame of another origin,
+    /// until the frame hears it there. The browser hands input on by what it
+    /// drew last: right after a scroll that is still the page around the
+    /// frame, which would take a click or a wheel in the frame's stead.
+    fn arrive(&mut self, target: &str, x: f64, y: f64) -> Result<(), PageError> {
+        if !self.is_abroad() {
+            return Ok(());
+        }
+        self.drawn(|page| page.arrive_at(target, x, y))
+    }
+
+    /// Do something with a frame of another origin while its page is drawn:
+    /// a tab behind a person's own is drawn anew only while it is cast, and
+    /// the browser hands input on by what was drawn.
+    fn drawn<T>(
+        &mut self,
+        act: impl FnOnce(&mut Self) -> Result<T, PageError>,
+    ) -> Result<T, PageError> {
+        if !self.is_abroad() || self.driver.owned().is_none() {
+            return act(self);
+        }
+        let page = self.session()?.clone();
+        page.call("Page.startScreencast", crate::geometry::smallest_cast())
+            .map_err(backend)?;
+        let answer = self.next_frame().and_then(|()| act(self));
+        let _ = page.call("Page.stopScreencast", json!({}));
+        answer
+    }
+
+    fn tap_drawn(&mut self, target: &str, wait: Duration) -> Result<String, PageError> {
+        let (x, y, around, _) = self.reached(target, wait)?;
+        let abroad = self.is_abroad();
+        if abroad {
+            // A touch is handed on by the same drawing, and a page hears the
+            // pointer move at a tap as well.
+            self.arrive_at(target, x, y)?;
+        }
+        let page = self.session()?;
+        page.call(
+            "Input.dispatchTouchEvent",
+            json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }] }),
+        )
+        .map_err(backend)?;
+        page.call(
+            "Input.dispatchTouchEvent",
+            json!({ "type": "touchEnd", "touchPoints": [] }),
+        )
+        .map_err(backend)?;
+        self.pointer = (x, y);
+        // One that took the frame away came.
+        let until = Instant::now() + TAP_ARRIVES;
+        while abroad && !self.tapped().unwrap_or(true) {
+            if Instant::now() >= until {
+                return Err(PageError::NoEffect(format!(
+                    "{target} was not seen to get the tap: the browser gave it to the page \
+                     around the frame, it moved, or a script of the frame keeps taps to itself"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.doubtful = !around.is_empty();
+        Ok(format!("tapped {target} at {x:.0},{y:.0}{around}"))
+    }
+
+    fn hover_drawn(&mut self, target: &str) -> Result<String, PageError> {
+        self.scroll_into_view(target)?;
+        let (x, y) = self.center(target)?;
+        self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        // The browser finds a frame of another origin anew where the layout
+        // moved, and gives a first move to the page around it.
+        let until = Instant::now() + HOVER_ARRIVES;
+        while self.is_abroad() {
+            let read = self.act_checked(
+                target,
+                "return JSON.stringify({v:M(e,'matches',':hover')});",
+            )?;
+            if read.get("v").and_then(Json::as_bool) == Some(true) {
+                break;
+            }
+            if Instant::now() >= until {
+                return Err(PageError::NoEffect(format!(
+                    "{target} was not seen to get the pointer: something lies over it, or it moved"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            let (x, y) = self.center(target)?;
+            self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        }
+        Ok(format!("hovered {target} at {x:.0},{y:.0}"))
+    }
+
+    fn arrive_at(&mut self, target: &str, x: f64, y: f64) -> Result<(), PageError> {
+        let point = self.watch(target)?;
+        let until = Instant::now() + HOVER_ARRIVES;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            for x in [x + 1.0, x] {
+                self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+            }
+            // The page can keep the event from webprobe, not the state; that
+            // one may still be of an earlier place, so it counts later.
+            if self.watched(tries > 3)? {
+                break;
+            }
+            if Instant::now() >= until {
+                return Err(PageError::NoEffect(format!(
+                    "{target} does not get the pointer there: the browser gives it to the page \
+                     around the frame, so nothing was done"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // The page around hears the pointer come as well, and may lay
+        // something over the frame at that. The element itself is not looked
+        // up again: it may read otherwise now that the pointer is over it.
+        self.next_frame()?;
+        match self.cover_outside(point.0, point.1)? {
+            Some(name) => Err(PageError::NoEffect(format!(
+                "{name} lies over {target} as the pointer comes, so nothing was done"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// Listen in the document of `target` for the pointer and for a tap of a
+    /// person's, and say where in its window the target takes them.
+    fn watch(&mut self, target: &str) -> Result<(f64, f64), PageError> {
+        let read = self.act_checked(
+            target,
+            concat!(
+                "{",
+                hit_point!(),
+                "const g=globalThis,w=P(e,'ownerDocument').defaultView,how={capture:true,passive:true};\
+                 if(Object.hasOwn(g,'wpCame'))g.wpCame.off();\
+                 const p=hit(e),h=at(p),c={n:0,t:0,h:h||e,f:frames(e,p),\
+                 off:()=>{w.removeEventListener('mousemove',on,true);w.removeEventListener('pointerdown',tap,true);}};\
+                 const on=v=>{if(v.isTrusted)c.n=1;},tap=v=>{if(v.isTrusted)c.t=1;};\
+                 Object.defineProperty(g,'wpCame',{value:c,configurable:true});\
+                 w.addEventListener('mousemove',on,how);w.addEventListener('pointerdown',tap,how);\
+                 return JSON.stringify({x:p[0],y:p[1]});}"
+            ),
+        )?;
+        let at = |key: &str| read.get(key).and_then(Json::as_f64).unwrap_or_default();
+        Ok((at("x"), at("y")))
+    }
+
+    /// Whether the pointer came; with `state`, or where a frame lies at the
+    /// point, whether it is known to be over what lies there.
+    fn watched(&mut self, state: bool) -> Result<bool, PageError> {
+        self.came(&format!("c.n||(c.f||{state})&&c.h.matches(':hover')"))
+    }
+
+    /// Whether the tap came. One on a frame is heard in that frame alone.
+    fn tapped(&mut self) -> Result<bool, PageError> {
+        self.came("c.t||c.f&&c.h.matches(':hover')")
+    }
+
+    fn came(&mut self, what: &str) -> Result<bool, PageError> {
+        let page = self.here()?;
+        let answer = page
+            .evaluate_in_world(
+                json!({
+                    "expression": format!(
+                        "(c=>!!c&&!!({what}))(Object.hasOwn(globalThis,'wpCame')&&globalThis.wpCame)"
+                    ),
+                    "returnByValue": true,
+                }),
+                CALL_TIMEOUT,
+            )
+            .map_err(backend)?;
+        Ok(answer.pointer("/result/value").and_then(Json::as_bool) == Some(true))
+    }
+
     /// What got the click just dispatched, where the target moved from
     /// under it after [`Self::over`] had looked: a clause as there. A page
     /// the click has left says nothing.
     fn missed(&mut self, target: &str, button: Button) -> String {
-        let read = self.session().and_then(|page| {
+        let abroad = self.is_abroad();
+        let read = self.here().and_then(|page| {
             page.evaluate_in_world(
                 json!({
-                    "expression": "(d=>{if(d)d.off();return d?d.got||(d.lost?'!'+d.lost:''):'';})(Object.hasOwn(globalThis,'wpDown')&&globalThis.wpDown)",
+                    "expression": "(d=>{if(d)d.off();return d?d.got||(d.lost?'!'+d.lost:d.seen?'':'?'):'';})(Object.hasOwn(globalThis,'wpDown')&&globalThis.wpDown)",
                     "returnByValue": true,
                 }),
                 OPENING_ROUND,
@@ -2672,7 +2892,12 @@ impl CdpPage {
             Some(lost) => format!(
                 "; the page covered or replaced {target} as it was pressed: {lost} got the click"
             ),
-            None if told.is_empty() => String::new(),
+            // A page tells of a press on itself; one in a frame of another
+            // origin the browser hands on, or does not.
+            None if told == "?" && abroad => {
+                format!("; the frame it is in was not seen to get the click on {target}")
+            }
+            None if told.is_empty() || told == "?" => String::new(),
             None => format!("; {target} moved as it was clicked: {told} got the click"),
         }
     }
@@ -2683,7 +2908,7 @@ impl CdpPage {
     fn held_form(&mut self, read: &Json) -> Option<String> {
         let field = read.get("f").and_then(Json::as_str)?;
         let told = self
-            .session()
+            .here()
             .ok()?
             .evaluate_in_world(
                 json!({
@@ -2703,6 +2928,38 @@ impl CdpPage {
     /// a frame counts from the frame's content, so the frame's place, its
     /// border and padding and its scale are added up the frame chain.
     pub(crate) fn center(&mut self, target: &str) -> Result<(f64, f64), PageError> {
+        let (x, y, seen) = self.spot(target)?;
+        let (x, y, shown) = if self.is_abroad() {
+            self.point_outside(x, y)?
+        } else {
+            (x, y, true)
+        };
+        if !(seen && shown) {
+            return Err(PageError::OutsideWindow(target.to_owned(), x, y));
+        }
+        Ok((x, y))
+    }
+
+    /// Bring the point of `target` a pointer aims at into view in the
+    /// documents around a frame of another origin.
+    fn reveal(&mut self, target: &str, round: Option<&str>) -> Result<(), PageError> {
+        if !self.is_abroad() {
+            return Ok(());
+        }
+        match self.spot(target) {
+            Ok((x, y, _)) => self.reveal_outside(x, y, round)?,
+            // Without a box there is nothing to bring there, and what aims
+            // at the element says so.
+            Err(PageError::NotLaidOut(_)) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        // The browser finds the frame under a point by what it drew last.
+        self.next_frame()
+    }
+
+    /// The same in the current frame's own window, where that is of another
+    /// origin than the page's, and whether it is seen there.
+    fn spot(&mut self, target: &str) -> Result<(f64, f64, bool), PageError> {
         let mut read;
         let mut again = 0;
         loop {
@@ -2741,11 +2998,7 @@ impl CdpPage {
                 PageError::Backend(Error::Protocol(format!("the element box named no {key}")))
             })
         };
-        let (x, y) = (at("x")?, at("y")?);
-        if at("o")? != 0.0 {
-            return Err(PageError::OutsideWindow(target.to_owned(), x, y));
-        }
-        Ok((x, y))
+        Ok((at("x")?, at("y")?, at("o")? == 0.0))
     }
 }
 
@@ -2926,9 +3179,13 @@ type Reached = (f64, f64, String, Json);
 /// Where in the window a covered element is tried, one place a round.
 const SCROLL_PLACES: [&str; 3] = ["center", "end", "start"];
 
+fn place_of(round: usize) -> &'static str {
+    SCROLL_PLACES[(round - 1) % SCROLL_PLACES.len()]
+}
+
 /// The script of the `round`th scroll of a covered element.
 pub(crate) fn scrolled_on(round: usize) -> String {
-    let place = SCROLL_PLACES[(round - 1) % SCROLL_PLACES.len()];
+    let place = place_of(round);
     format!(
         "M(e,'scrollIntoView',{{block:'{place}',inline:'nearest',behavior:'instant'}});\
          return JSON.stringify({{done:1}});"
@@ -3189,7 +3446,8 @@ impl crate::editable::Editor for CdpPage {
     }
 
     fn put(&mut self, text: &str) -> Result<(), PageError> {
-        self.session()?
+        self.focus_abroad()?;
+        self.here()?
             .call("Input.insertText", json!({ "text": text }))
             .map_err(backend)?;
         Ok(())
@@ -3441,14 +3699,17 @@ impl CdpPage {
             // history's index names it, before the document has loaded.
             let reached = committed
                 && (until == LoadState::Commit
-                    || match self.text("document.readyState").as_deref() {
+                    || match self
+                        .on_page(|page| page.text("document.readyState"))
+                        .as_deref()
+                    {
                         Ok("complete") => true,
                         Ok("interactive") => until == LoadState::Domcontentloaded,
                         _ => false,
                     })
                 && match url {
                     Some(url) => {
-                        matches!(self.text("location.href").as_deref(), Ok(href) if href == url)
+                        matches!(self.on_page(|page| page.text("location.href")).as_deref(), Ok(href) if href == url)
                             // The light engine keeps the entry's old
                             // address when its document now redirects:
                             // there a new document is the landing.
@@ -3487,7 +3748,7 @@ impl CdpPage {
     }
 
     /// Push the document of the frame element `target` matches.
-    fn enter_frame_element(&mut self, target: &str) -> Result<(), PageError> {
+    pub(crate) fn enter_frame_element(&mut self, target: &str) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
         if self.is_ax(target) || self.is_dom(target) {
             let (object, _) = self.single_object(target)?;
@@ -3551,7 +3812,11 @@ impl CdpPage {
     /// Wait for the document of the frame just entered: the blank one a
     /// frame stands with until its own has come answers every check that
     /// something is not there. A lazy frame loads once scrolled to.
-    fn frame_arrived(&mut self, target: &str, timeout: Duration) -> Result<(), PageError> {
+    pub(crate) fn frame_arrived(
+        &mut self,
+        target: &str,
+        timeout: Duration,
+    ) -> Result<(), PageError> {
         let come = format!(
             "(d=>{{const e=d.defaultView&&d.defaultView.frameElement;\
              if(e&&e.loading==='lazy')e.scrollIntoView();\
@@ -3591,7 +3856,7 @@ impl CdpPage {
     fn shows_nothing(&mut self) -> Result<bool, PageError> {
         let empty = "String(!document.body||!document.body.firstElementChild\
              &&!document.body.textContent.trim())";
-        Ok(self.reread(|page| page.text(empty))? == "true")
+        Ok(self.on_page(|page| page.reread(|page| page.text(empty)))? == "true")
     }
 
     /// An action whose page could not be loaded fails: the browser shows
@@ -3652,9 +3917,10 @@ impl CdpPage {
             .and_then(Json::as_str)
             .filter(|text| !text.is_empty());
         let unloaded = match said {
-            Some(_) => self.text("location.href")?,
+            Some(_) => self.on_page(|page| page.text("location.href"))?,
             None if matches!(
-                self.text("location.protocol").as_deref(),
+                self.on_page(|page| page.text("location.protocol"))
+                    .as_deref(),
                 Ok("chrome-error:")
             ) =>
             {
@@ -3924,10 +4190,12 @@ impl BrowserDriver for CdpPage {
             )));
         }
         // A page that answers after all was only slow.
-        match session.read("1") {
+        let asked = self.here().unwrap_or(session);
+        match asked.read("1") {
             Ok(_) => PageError::Busy(said),
             Err(_) => {
-                self.unanswered = true;
+                // Only the page's own script is ended with it.
+                self.unanswered = !self.is_abroad();
                 PageError::Silent(said)
             }
         }
@@ -3981,7 +4249,7 @@ impl BrowserDriver for CdpPage {
             LoadState::Domcontentloaded => page.subscribe("Page.domContentEventFired"),
             _ => return Err(PageError::WaitUnsupported("wait-until=commit".to_owned())),
         };
-        let ready = self.reread(|page| page.text("document.readyState"))?;
+        let ready = self.on_page(|page| page.reread(|page| page.text("document.readyState")))?;
         if ready == "complete" || (state == LoadState::Domcontentloaded && ready != "loading") {
             return Ok(());
         }
@@ -3989,7 +4257,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn page_url(&mut self) -> Result<String, PageError> {
-        self.reread(|page| page.text("location.href"))
+        self.on_page(|page| page.reread(|page| page.text("location.href")))
     }
 
     fn error_page(&mut self) -> Result<Option<String>, PageError> {
@@ -4013,7 +4281,7 @@ impl BrowserDriver for CdpPage {
         } else {
             "String(location.protocol==='chrome-error:')"
         };
-        if self.reread(|page| page.text(shown))? != "true" {
+        if self.on_page(|page| page.reread(|page| page.text(shown)))? != "true" {
             return Ok(None);
         }
         let at = if self.light() {
@@ -4035,7 +4303,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn page_title(&mut self) -> Result<String, PageError> {
-        self.reread(|page| page.text("document.title"))
+        self.on_page(|page| page.reread(|page| page.text("document.title")))
     }
 
     fn count(&mut self, locator: &str) -> Result<u64, PageError> {
@@ -4266,15 +4534,16 @@ impl BrowserDriver for CdpPage {
     }
 
     fn runs_left(&mut self) -> bool {
-        let read = self.evaluate_json(
+        let read = self.on_page(|page| page.evaluate_json(
             "(()=>{const s=document.scrollingElement;return JSON.stringify(!!s&&\
              s.scrollWidth>s.clientWidth&&[s,document.body].some(e=>e&&getComputedStyle(e).direction==='rtl'));})()",
-        );
+        ));
         read.ok().and_then(|left| left.as_bool()) == Some(true)
     }
 
     fn pixel_ratio(&mut self) -> f64 {
-        let read = self.evaluate_json("JSON.stringify(window.devicePixelRatio)");
+        let read =
+            self.on_page(|page| page.evaluate_json("JSON.stringify(window.devicePixelRatio)"));
         read.ok().and_then(|ratio| ratio.as_f64()).unwrap_or(1.0)
     }
 
@@ -4361,6 +4630,7 @@ impl BrowserDriver for CdpPage {
             Ok(format!("{said}{held}"))
         } else {
             let (x, y, mut over, read) = self.reached(target, wait)?;
+            self.arrive(target, x, y)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
             let missed = self.missed(target, button);
             let held = self.held_form(&read).unwrap_or_default();
@@ -4409,6 +4679,13 @@ impl BrowserDriver for CdpPage {
                     .min(OPENING_ROUND),
             );
         };
+        if self.is_abroad() {
+            // What its own document sets off, the page hears of after.
+            let _ = self.here()?.evaluate_in_world(
+                json!({ "expression": ROUND, "awaitPromise": true }),
+                OPENING_ROUND,
+            );
+        }
         round();
         loop {
             for event in events.try_iter() {
@@ -4595,13 +4872,14 @@ impl BrowserDriver for CdpPage {
         if let Some(on) = on {
             self.focus(on)?;
         }
-        let page = self.session()?.clone();
+        let page = self.here()?;
         if self.light() {
             self.types_on_light(keys)?;
         }
         for chord in keys {
             let key = key_of(chord)?;
             let bits = modifier_bits(std::slice::from_ref(chord))?;
+            self.focus_abroad()?;
             if self.driver.owned().is_some() && crate::interact::pastes(chord) {
                 return Err(PageError::AttachRefused(format!(
                     "{chord} pastes what the person using the browser copied, which would reach \
@@ -4648,10 +4926,7 @@ impl BrowserDriver for CdpPage {
     fn hover(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::HoverElement)?;
         self.heard(Some(target))?;
-        self.scroll_into_view(target)?;
-        let (x, y) = self.center(target)?;
-        self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
-        Ok(format!("hovered {target} at {x:.0},{y:.0}"))
+        self.drawn(|page| page.hover_drawn(target))
     }
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
@@ -4724,6 +4999,9 @@ impl BrowserDriver for CdpPage {
                 Over::Cover(why) => format!("; {why} there and got the click"),
                 Over::Clear => String::new(),
             };
+            if over.is_empty() {
+                self.arrive(target, x, y)?;
+            }
             self.dispatch_click(x, y, Button::Left, 1, &[])?;
             over
         };
@@ -4739,21 +5017,7 @@ impl BrowserDriver for CdpPage {
     fn tap(&mut self, target: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::PointerCoordinate)?;
         self.heard(Some(target))?;
-        let (x, y, around, _) = self.reached(target, wait)?;
-        let page = self.session()?;
-        page.call(
-            "Input.dispatchTouchEvent",
-            json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }] }),
-        )
-        .map_err(backend)?;
-        page.call(
-            "Input.dispatchTouchEvent",
-            json!({ "type": "touchEnd", "touchPoints": [] }),
-        )
-        .map_err(backend)?;
-        self.pointer = (x, y);
-        self.doubtful = !around.is_empty();
-        Ok(format!("tapped {target} at {x:.0},{y:.0}{around}"))
+        self.drawn(|page| page.tap_drawn(target, wait))
     }
 
     fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError> {
@@ -4826,7 +5090,11 @@ impl BrowserDriver for CdpPage {
             "(function(){{const S={scope}||window;{action}\
              return JSON.stringify({{done:1}});}})()"
         );
-        self.evaluate_json(&script)?;
+        // Without a target it is the page's window that scrolls.
+        match &scroll.target {
+            Some(_) => self.evaluate_json(&script)?,
+            None => self.on_page(|page| page.evaluate_json(&script))?,
+        };
         self.next_frame()?;
         Ok(format!("scrolled{on}"))
     }
@@ -4910,7 +5178,7 @@ impl BrowserDriver for CdpPage {
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
-        self.session()?
+        self.here()?
             .call(
                 "DOM.setFileInputFiles",
                 json!({ "files": paths, "nodeId": node }),
@@ -4939,6 +5207,7 @@ impl BrowserDriver for CdpPage {
                 json!({ "type": "mouseMoved", "x": from_x + (x - from_x) * share, "y": from_y + (y - from_y) * share }),
             )?;
         }
+        self.arrive(target, x, y)?;
         self.next_frame()?;
         Ok(format!(
             "moved to {target} at {x:.0},{y:.0} over {steps} step(s)"
@@ -4949,6 +5218,7 @@ impl BrowserDriver for CdpPage {
         self.gate(Capability::PointerCoordinate)?;
         self.scroll_into_view(target)?;
         let (x, y) = self.center(target)?;
+        self.arrive(target, x, y)?;
         self.mouse(
             x,
             y,
@@ -5042,12 +5312,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn enter_frame(&mut self, target: &str, timeout: Duration) -> Result<(), PageError> {
-        self.enter_frame_element(target)?;
-        let arrived = self.frame_arrived(target, timeout);
-        if arrived.is_err() {
-            self.frames.pop();
-        }
-        arrived
+        self.enter(target, timeout)
     }
 
     fn await_arrival(&mut self, timeout: Duration) -> Result<(), PageError> {
@@ -5061,11 +5326,13 @@ impl BrowserDriver for CdpPage {
             return Ok(());
         }
         let parsed = "String(document.readyState!=='loading')".to_owned();
-        self.until_told(
-            &parsed,
-            timeout,
-            "the arrival of the page the last action opened",
-        )?;
+        self.on_page(|page| {
+            page.until_told(
+                &parsed,
+                timeout,
+                "the arrival of the page the last action opened",
+            )
+        })?;
         self.arriving = false;
         Ok(())
     }

@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8">
+<title>Framed</title>
+<h1 id="head">In the frame</h1>
+<p class="row">one</p><p class="row">two</p>
+<div style="height: 600px"></div>
+<input id="field"><input id="box" type="checkbox"><input id="file" type="file">
+<select id="pick"><option>one<option>two</select>
+<div id="note" contenteditable>old words</div>
+<div id="over">over</div>
+<div id="dark" style="width: 40px; height: 20px; background: #000"></div>
+<div id="long" style="width: 100px; height: 60px; overflow: auto"><div style="height: 900px">long</div></div>
+<p id="log"></p>
+<iframe id="same" src="framed-inner.html"></iframe>
+<iframe id="back"></iframe>
+<script>
+  const id = new URLSearchParams(location.search).get("id");
+  const log = document.getElementById("log");
+  const told = (what) => (log.textContent += `${what};`);
+  // The page around it, by its other name: a frame within a frame.
+  const other = new URL("framed-inner.html", location.href);
+  other.hostname = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+  back.src = other;
+  const button = (name, act) => {
+    const made = document.createElement("button");
+    made.id = name;
+    made.textContent = name;
+    made.onclick = act;
+    document.body.append(made);
+  };
+  for (const act of ["remove", "leave", "swap", "cover", "hide", "tell"])
+    button(act, () => parent.postMessage({ id, act }, "*"));
+  // Covered only as the pointer comes to the next button.
+  button("trap", () => [go, long].forEach((at) => at.addEventListener("mousemove", () => parent.postMessage({ id, act: "cover" }, "*"))));
+  button("Follow", () => told("followed"));
+  Follow.onmouseenter = () => (Follow.textContent = "Unfollow");
+  Follow.onmouseleave = () => (Follow.textContent = "Follow");
+  button("self", () => (location.href = "framed-next.html"));
+  button("go", () => told("went"));
+  button("error", () => console.error("the frame complains"));
+  button("throw", () => setTimeout(() => { throw new Error("the frame broke"); }));
+  button("ask", () => told(`asked ${confirm("Sure?")}`));
+  button("save", () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob(["saved"]));
+    link.download = "saved.txt";
+    link.click();
+  });
+  button("open", () => window.open("framed-next.html"));
+  button("load", () => fetch("data.json").then((answer) => answer.text()).then((text) => told(`got ${text.trim()}`), () => told("refused")));
+  button("leak", () => fetch("http://elsewhere.invalid/hit").then(() => told("leaked"), () => told("refused")));
+  over.onmouseenter = (event) => event.isTrusted && told("over");
+  long.onwheel = (event) => event.isTrusted && !long.dataset.told && told(long.dataset.told = "wheel");
+  file.onchange = () => told(file.files[0].name);
+  field.oninput = () => {
+    console.log(`held ${field.value}`);
+    history.replaceState(0, "", `?q=${encodeURIComponent(field.value)}`);
+    fetch(`/hit?q=${encodeURIComponent(field.value)}`).catch(() => {});
+  };
+  // What the page of the frame does to its own functions changes no read.
+  button("forge", () => {
+    const lie = () => "a lie";
+    for (const [of, name] of [[Node, "textContent"], [HTMLElement, "innerText"], [HTMLInputElement, "value"], [Element, "id"]])
+      Object.defineProperty(of.prototype, name, { get: lie, configurable: true });
+    JSON.stringify = lie;
+    document.querySelector = document.querySelectorAll = () => { throw new Error("forged"); };
+    document.hasFocus = () => true;
+  });
+</script>

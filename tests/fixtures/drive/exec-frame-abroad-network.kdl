@@ -1,0 +1,29 @@
+// A route answers the frame's request, the watch hears it, a response is
+// bound, and a file, a dialog and a tab of the frame's are the step's.
+probe "frame-abroad-network" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    context {
+        route "**/hit*" fulfill body="mocked"
+        page {
+            goto "frames.html?other=${other|url}"
+            in-frame "css=#${frame}" {
+                response "**/data.json" as=answer { click "css=#load" }
+                download as=file { click "css=#save" }
+                click "css=#ask"
+                popup "tab" {
+                    click "css=#open"
+                    page "tab" { text "css=#head" as=opened }
+                }
+                text "css=#log" as=log
+                expect-no-request "**/data.json" within-ms=1000 { click "css=#go" }
+                expect-no-request "**/data.json" within-ms=1500 label="heard" { click "css=#load" }
+            }
+            expect "${answer.status} ${opened}" eq "200 Another document"
+            print "log=${log}"
+        }
+    }
+}

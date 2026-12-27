@@ -1,0 +1,18 @@
+// Keys go to the frame only while it has the focus.
+probe "frame-abroad-keys" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            click "css=#forge"
+            focus "css=#field"
+        }
+        blur
+        in-frame "css=#${frame}" { press "a" }
+        expect 1 eq 1
+    }
+}

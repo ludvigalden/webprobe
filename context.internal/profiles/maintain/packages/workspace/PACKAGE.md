@@ -132,5 +132,7 @@ Under `context.internal/reference/`:
 - what webprobe takes on for loam (extraction mode, capture artifacts,
   meters, the session wire, the vet library, the schema contract) and
   the decisions that bind it — `50_loam_prerequisites.md`
+- how `in-frame` enters a frame of another origin, and which guard holds
+  there by what — `60_frames_of_other_origins.md`
 - pre-port notes on this repository's development, dated and preserved
   verbatim where the current pages supersede them — `archive/`

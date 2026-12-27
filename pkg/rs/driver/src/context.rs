@@ -94,7 +94,7 @@ pub struct RequestRecord {
 pub(crate) struct Parked {
     pub(crate) name: Option<String>,
     pub(crate) session: Session,
-    frames: Vec<String>,
+    frames: crate::frames::Nest,
     pointer: (f64, f64),
     pub(crate) watch: Vec<Receiver<Event>>,
     console: Vec<Receiver<Event>>,
@@ -1050,7 +1050,7 @@ impl CdpPage {
             "(function(){{const s={store},a=[];for(let i=0;i<s.length;i++)\
              a.push([s.key(i),s.getItem(s.key(i))]);return JSON.stringify(a);}})()"
         );
-        let read = self.evaluate_json(&script)?;
+        let read = self.on_page(|page| page.evaluate_json(&script))?;
         let mut rows = Vec::new();
         for entry in read.as_array().map(Vec::as_slice).unwrap_or(&[]) {
             let mut cells = entry.as_array().map(Vec::as_slice).unwrap_or(&[]).iter();
@@ -1807,18 +1807,29 @@ impl CdpPage {
             }
         } else {
             crate::files::Files::listen(&session).map_err(backend)?;
-            let heard = session.evaluate_in_world(
-                json!({ "expression": crate::files::LISTEN }),
-                Duration::from_secs(1),
-            );
-            // A page that is hung answers nothing, and the trigger says so.
-            if let Some(why) = heard
-                .ok()
-                .and_then(|answer| crate::session::threw(&answer, session.transport()))
-            {
-                return Err(backend(Error::Protocol(format!(
-                    "the click listener: {why}"
-                ))));
+            // The frame of another origin the step is in has its own clicks.
+            let mut pages = vec![session.clone()];
+            if self.is_abroad() {
+                let frame = self.here()?;
+                if frame.session_id != session.session_id {
+                    crate::files::Files::listen(&frame).map_err(backend)?;
+                }
+                pages.push(frame);
+            }
+            for page in pages {
+                let heard = page.evaluate_in_world(
+                    json!({ "expression": crate::files::LISTEN }),
+                    Duration::from_secs(1),
+                );
+                // A page that is hung answers nothing, and the trigger says so.
+                if let Some(why) = heard
+                    .ok()
+                    .and_then(|answer| crate::session::threw(&answer, page.transport()))
+                {
+                    return Err(backend(Error::Protocol(format!(
+                        "the click listener: {why}"
+                    ))));
+                }
             }
             DownloadWatch::Events {
                 dir,
@@ -1862,7 +1873,9 @@ impl CdpPage {
                 if let Some(owned) = self.driver.owned() {
                     let late = matches!(taken, Err(PageError::TimedOut(..)));
                     let vain = late && !coming.read() && !owned.files().coming(&owned, mark);
-                    owned.files().unmark(vain.then_some(&*coming.session));
+                    owned
+                        .files()
+                        .unmark(vain.then_some(&*coming.page.session_id));
                     owned.await_file(false);
                 }
                 if taken.is_ok() {
@@ -1912,7 +1925,7 @@ impl CdpPage {
             }
             answers.extend(answered.try_iter().filter(|event| {
                 let from = event.session_id.as_deref();
-                from.is_none_or(|id| id == coming.session)
+                from.is_none_or(|id| id == coming.page.session_id)
             }));
             let on_its_way = coming.read() | owned.files().coming(&owned, mark);
             let error = if self.cancel.tripped() {
@@ -2090,7 +2103,7 @@ impl CdpPage {
                 event
                     .session_id
                     .as_deref()
-                    .is_none_or(|id| id == coming.session)
+                    .is_none_or(|id| id == coming.page.session_id)
             }));
             if name.is_none()
                 && let Some(status) = answers.iter().find_map(|event| refused(event, &frame))
@@ -2391,7 +2404,7 @@ impl Bound {
 /// answers, and what the page's script fetches to make a file of.
 pub(crate) struct Coming {
     events: Receiver<Event>,
-    session: String,
+    page: Session,
     frame: String,
     /// The document each frame goes to.
     documents: std::collections::HashMap<String, String>,
@@ -2431,7 +2444,7 @@ impl Coming {
                 "Target.targetInfoChanged",
                 "Target.targetDestroyed",
             ]),
-            session: session.session_id.clone(),
+            page: session.clone(),
             frame: session.target_id.clone(),
             documents: Default::default(),
             requested: false,
@@ -2460,7 +2473,7 @@ impl Coming {
                 self.tab(event);
                 continue;
             }
-            if event.session_id.as_deref() != Some(&self.session) {
+            if event.session_id.is_none() || !self.page.hears(event) {
                 continue;
             }
             let Some(frame) = said("/frameId").or_else(|| said("/frame/id")) else {
@@ -2535,7 +2548,9 @@ impl Coming {
         let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
         let info = said("/targetInfo/targetId").unwrap_or_default();
         match event.method.as_str() {
-            "Target.detachedFromTarget" if said("/sessionId") == Some(&self.session) => self.gone(),
+            "Target.detachedFromTarget" if said("/sessionId") == Some(&self.page.session_id) => {
+                self.gone()
+            }
             "Target.targetCreated"
                 if said("/targetInfo/openerId") == Some(&self.frame)
                     && said("/targetInfo/type") == Some("page") =>
@@ -2558,11 +2573,10 @@ impl Coming {
     }
 
     /// Whether a download that began is the page's: its own session tells
-    /// of it, or the browser does of a tab the page opened.
+    /// of it, or that of a frame of another site, or the browser does of a tab the page opened.
     fn owns(&mut self, begun: &Event) -> bool {
         if begun.method == "Page.downloadWillBegin" {
-            let from = begun.session_id.as_deref();
-            return from.is_none_or(|id| id == self.session);
+            return self.page.hears(begun);
         }
         self.read();
         let frame = begun.params.get("frameId").and_then(Json::as_str);
@@ -3077,7 +3091,7 @@ fn follow_kin(session: &Session, identity: Option<Json>) {
             if event.method == "Target.detachedFromTarget" {
                 match said("/sessionId") {
                     Some(gone) if gone == page => return,
-                    Some(gone) => frames.lock().unwrap().sessions.remove(gone),
+                    Some(gone) => frames.lock().unwrap().sessions.remove(gone).is_some(),
                     None => false,
                 };
                 continue;
@@ -3105,7 +3119,8 @@ fn follow_kin(session: &Session, identity: Option<Json>) {
             let mut setup = Vec::new();
             if kind == "iframe" {
                 let mut frames = frames.lock().unwrap();
-                frames.sessions.insert(child.to_owned());
+                let frame = said("/targetInfo/targetId").unwrap_or_default();
+                frames.sessions.insert(child.to_owned(), frame.to_owned());
                 setup.clone_from(&frames.setup);
             }
             let child = child.to_owned();
@@ -3151,6 +3166,9 @@ fn release_kin(
     };
     for method in told {
         let _ = transport.send(method, json!({}), id);
+    }
+    if frame {
+        let _ = transport.send("Page.enable", json!({}), id);
     }
     for (method, params) in setup {
         let _ = transport.send(method, params.clone(), id);
