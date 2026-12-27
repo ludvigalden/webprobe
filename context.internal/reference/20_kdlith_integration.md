@@ -7,7 +7,7 @@ only first-party dependency.
 ## The schema and the reader
 
 - `schema/webprobe.kdl` is the entry document (`schema webprobe
-  version="2"`). It imports one document per vocabulary area (header,
+  version="3"`). It imports one document per vocabulary area (header,
   structure, values, flow, navigation, interaction, waits, reads,
   checks, capture, network, escape, providers, audit) and holds the
   shared scalars, the comparison form, the profiles, and the fragment
@@ -18,7 +18,7 @@ only first-party dependency.
   `Cargo.toml` names each kdlith crate `{ workspace = true }`, so the
   root manifest's git dependency is the one source of kdlith.
 - A schema change regenerates the reader in the same commit, with the
-  kdlith built from main, the branch the root `Cargo.toml` takes it from:
+  kdlith release `map/repo.kdl` pins, which is the one `Cargo.lock` holds:
 
   ```sh
   kdlith gen schema --root schema --out pkg/rs/webprobe-kdl \
@@ -110,6 +110,12 @@ The versions so far:
   a fresh name under 1. Version 2 is the first breaking change; the
   note `schema-compat/notes/2.md` records it. The lock and lint came after it: the first lock was
   opened at version 2, by a later change.
+- **3** (27 December 2026, with kdlith 0.14.0): vet refuses a children
+  block that holds no node on a node that takes none
+  (`KDLITH-BND005`), which kdlith has refused since 0.9.0, and an
+  unquoted value ending in `:` that `//` cuts short
+  (`value-cut-by-comment`, webprobe's own check, since kdlith reports the cut only when a reading
+  fails for another reason). The note is `schema-compat/notes/3.md`.
 
 The digest is kdlith's canonical tree digest, `sha256:<hex>` over one
 line per file, `<hex sha256 of the bytes>  <name>\n`, in the byte order
@@ -180,5 +186,8 @@ moves it to main's head. `lockcheck` fails unless every git dependency in
 the root manifest is kdlith from `main` and `Cargo.lock` holds exactly one
 git source, kdlith's main at a full commit, so a crate that links
 webprobe-vet beside kdlith (loam) builds one kdlith when it names main too.
-Moving the lock re-runs the fixture suites, and `relmap check` reports
-any drift between the reader and what kdlith main generates.
+Moving the lock re-runs the fixture suites. The generator is the kdlith
+release `map/repo.kdl` pins for `core.kdlith`, and nothing checks it
+against the lock: move both together, then `relmap fix`, and `relmap
+check` reports any drift between the reader and what that release
+generates.

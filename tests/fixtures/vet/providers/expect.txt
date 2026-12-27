@@ -14,6 +14,8 @@ provider-manifest-escape.kdl     2    provider-manifest-invalid   root=manifests
 provider-manifest-escape-exists.kdl 2 provider-manifest-invalid   root=manifests/escape-exists stderr="outside the document root"
 provider-manifest-absolute.kdl   2    provider-manifest-invalid   root=manifests/absolute
 provider-manifest-broken.kdl     2    provider-manifest-invalid   root=manifests/broken
+provider-manifest-cut.kdl        2    provider-manifest-invalid   root=manifests/cut stderr="value-cut-by-comment"
+provider-manifest-empty-block.kdl 2   provider-manifest-invalid   root=manifests/empty-block stderr="KDLITH-BND005"
 provider-optional.kdl            2    optional-not-applicable
 provider-corpus.kdl              0    -                           args="vet --providers manifests/corpus/webprobe-providers.kdl"
 providers-flag-default-name      0    -                           doc=provider-free.kdl args="vet --providers manifests/corpus/webprobe-providers.kdl"

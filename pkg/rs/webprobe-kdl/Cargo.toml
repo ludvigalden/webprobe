@@ -2,7 +2,7 @@
 
 [package]
 name = "webprobe-kdl"
-version = "0.7.0"
+version = "0.14.0"
 description = "Generated kdlith processor for the webprobe schema."
 license.workspace = true
 edition = "2024"

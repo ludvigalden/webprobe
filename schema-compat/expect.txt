@@ -89,3 +89,4 @@ identity-headers.kdl                 0    -
 identity-language-only.kdl           0    -
 proxy-secret-credentials.kdl         0    -
 proxy-plain.kdl                      0    -
+blocks-left-empty.kdl           0    -

@@ -139,6 +139,15 @@ made the breaking changes below. The lock and lint were added after
 version 2 existed, and the first lock is opened at version 2. From
 there the promise holds as far as the corpus and the code lists reach.
 
+Version 3 (27 December 2026) is breaking in two ways, and
+`schema-compat/notes/3.md` is its note. Vet refuses a children block
+that holds no node on a node that takes none, such as `goto "…" {}` or a
+block with every step commented out (`KDLITH-BND005`): remove the block,
+or drop it whole with `/-{ … }`. And it refuses an unquoted value that
+`//` cuts short after a `:`, such as `goto http://host`, which reads as
+`http:` (`value-cut-by-comment`): quote it. Both apply to provider
+manifests too.
+
 Version 2 is breaking in two ways, and `schema-compat/notes/2.md` is
 its note. Vet refuses a scalar operator over
 a bare reference to a read that always binds a record or a list
@@ -742,7 +751,7 @@ it reports firefox.
 "capabilities": {
   "schema": 1,
   "webprobe": "0.2.0",
-  "schema_version": 2,
+  "schema_version": 3,
   "schema_digest": "sha256:<the digest `webprobe schema --digest` prints>",
   "platform": "linux-x64",
   "lease": {"supported": true, "cgroup": "v2", "budget": {"mem_mib": 2735, "millicores": 1600},

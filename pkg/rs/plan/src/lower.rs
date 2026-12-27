@@ -15,6 +15,7 @@ use crate::fs::HostFs;
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
 use crate::program::{Guards, Program, Serve};
 use crate::refusal::{Code, Refusal, Refusals, Site};
+use crate::tree::VALUE_CUT;
 use crate::tree::{At, Forest, Scalar};
 
 /// What a document declared it is for: the header's `purpose`, `check`
@@ -314,6 +315,11 @@ fn lower_document(
         refusals: Refusals::default(),
         segment,
     };
+    for site in forest.docs.iter().flat_map(|doc| &doc.cut) {
+        lowering
+            .refusals
+            .push(Code::ValueCutByComment, site, VALUE_CUT.to_owned());
+    }
     let mut header = lowering.header();
     if let Some(class) = command_line {
         // Raising a light document to full is the supported way to run

@@ -1,5 +1,5 @@
 // Control flow. Every loop is bounded; there is no while.
-schema webprobe version="2" {
+schema webprobe version="3" {
     types {
         object Group {
             field label Label

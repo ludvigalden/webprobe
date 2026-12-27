@@ -98,7 +98,7 @@ loop-until-escape-outer.kdl          2    rebinding
 loop-ceiling.kdl                     2    loop-ceiling-exceeded  stderr="10001 iterations"
 loop-ceiling-include.kdl             2    loop-ceiling-exceeded  stderr="10100 iterations along `matrix` of 20 cells"
 loop-zero.kdl                        2    loop-bound-zero
-retry-until-condition.kdl           2    KDLITH-BND002,KDLITH-BND004
+retry-until-condition.kdl           2    KDLITH-BND002
 maybe-unbound.kdl                    2    unbound-variable
 navigation-only.kdl                  2    static-vacuous
 opaque-init-script.kdl               2    opaque-under-light
@@ -223,3 +223,5 @@ extract-append-optional.kdl          2    extract-no-capture,optional-not-applic
 bare-operand.kdl                     2    interpolation-malformed              stderr="${err}"
 pattern-hash.kdl                     2    pattern-invalid                      stderr="without the `#` part"
 locator-kind.kdl                     2    KDLITH-BND003                        stderr="starts with its kind"
+value-cut-by-comment.kdl            2    value-cut-by-comment
+value-cut-by-comment-property.kdl   2    value-cut-by-comment

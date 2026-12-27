@@ -112,7 +112,8 @@
       "allow-hosts-pattern",
       "operand-locator",
       "field-argument",
-      "locator-scope"
+      "locator-scope",
+      "value-cut-by-comment"
     ],
     "report-codes": [
       "locator-zero 3 final",
@@ -2507,6 +2508,7 @@
     "axis-read.kdl": "sha256:08e0815bde2423b9233903d279bd00aa0174e428619286af2e89f95a421176b3",
     "banner-conditional-check.kdl": "sha256:ce685a54af079518b0f5c61f988d4c5e5902c5fc2ff796177e72bb3fce1b0eed",
     "banner-explicit-check.kdl": "sha256:01cba62147f50005b7c7e07e0c900c227c316a9ca03b82c0849acad2eae3393e",
+    "blocks-left-empty.kdl": "sha256:0c8dcd1679068174dc9994479d698fd13be669632b2b2ba625bbdaefd758ec32",
     "capture-html-forms.kdl": "sha256:8ac8bc7be3a2582cec27a472f47df8fb8a0bde8bead3ce7108126681a171e9cd",
     "capture-save-reads.kdl": "sha256:f7a69a983c22145ce247b93aa0eb6c2717cc0b1c3644c0f0a26652840025f21c",
     "capture-storage-bounds.kdl": "sha256:3b32e5dfc12989f2c4bcb8c4bbac32c6dbe3004b6f87c2578fce82d4907a9955",
@@ -2683,8 +2685,9 @@
     "identity-headers.kdl 0 -",
     "identity-language-only.kdl 0 -",
     "proxy-secret-credentials.kdl 0 -",
-    "proxy-plain.kdl 0 -"
+    "proxy-plain.kdl 0 -",
+    "blocks-left-empty.kdl 0 -"
   ],
   "format": "webprobe-schema-compat-lock/1",
-  "schema_version": 2
+  "schema_version": 3
 }

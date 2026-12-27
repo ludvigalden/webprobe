@@ -1,0 +1,8 @@
+probe "n" {
+    page "a" {
+        goto "https://a.test/"
+        if "a" eq "a" {
+            goto "https://a.test/x"
+        expect "a" eq "a"
+    }
+}

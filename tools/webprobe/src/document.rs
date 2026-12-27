@@ -57,6 +57,17 @@ pub(crate) fn read_manifest(entry: &Path) -> Result<ManifestRead, Failure> {
             ));
         }
     }
+    // A manifest is never lowered, so its cut URLs are looked for here.
+    // A file that cannot be read was already refused by its reading.
+    if let Ok(text) = std::fs::read_to_string(entry) {
+        for (line, column) in webprobe_plan::cut_values(&entry.to_string_lossy(), &text) {
+            problems.push(format!(
+                "{line}:{column}: {}: {}",
+                webprobe_plan::Code::ValueCutByComment.spelling(),
+                webprobe_plan::VALUE_CUT
+            ));
+        }
+    }
     let mut decls = Vec::new();
     let mut sources = Vec::new();
     for item in reading.items() {

@@ -58,6 +58,11 @@ if "${status}" eq "open" {
 }
 ```
 
+Quote every URL: in KDL `//` begins a comment, so `goto http://host`
+reads as `http:`, which vet refuses as `value-cut-by-comment`. A step
+that takes no children takes no block either, not even an empty one or
+one whose steps are all commented out; `/-{ … }` drops a block whole.
+
 ## Header items
 
 | Item                                                  | Meaning                                                                                                                                                                                                                                                                                                                                                                                                      |
