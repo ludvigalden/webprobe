@@ -1,0 +1,10 @@
+release es version="0.7.0" channel=stable {
+    summary "Accept the webprobe 0.10 binary"
+    paragraph """
+        es 0.7.0 accepts the webprobe 0.10 binary only. A probe or session run through \
+        it on 0.10 is refused where it holds an empty block on a step that takes none, \
+        or an unquoted value that `//` cuts after a `:`.
+        """
+    includes es-accepts-the-010-binary
+    sealed at="474f31653085150344200f20471f384614db7a29"
+}

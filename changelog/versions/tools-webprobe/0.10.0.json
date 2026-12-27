@@ -1,0 +1,85 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "2d36304b341139e74ab86c6f5a6dcc5e23952718",
+        "a0f36b3e3a9f13794f4ffe40908043861cc20012"
+      ],
+      "id": "fill-editable-elements",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "3ab1f5b807defc48d2e4016e48b7e78fe22b9d9b",
+        "98ef6ed4db8c50aaf3c5c50f342ac577fc810b8a",
+        "a87d7eaa9e47f27f64de09e3ac76265caad9a0d9",
+        "bfe7a5241979e6778ed6820b1d19150b3c85b067",
+        "eea379b6f8979f503b6ff447dbdf503744c7d95d"
+      ],
+      "id": "frames-of-other-origins",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "1133fb1c6ebf33098dfb955dc5de5cf170b9f80e",
+        "6415af4e1a9ba2f66c07284d0b677b1ef488fb6a",
+        "ca89b69e345879975d116e32a0b0f856d0a5c2ac"
+      ],
+      "id": "schema-version-3",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "89927358157cd6a710e724031062891f8edffd92"
+      ],
+      "id": "secrets-an-editor-respells",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:77890c6b7b6f7310376cbbb6c6622f9ab5eaa98e3bce2b7cbc7167b837bc4079",
+  "heads": [
+    "ca89b69e345879975d116e32a0b0f856d0a5c2ac"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:2f58c4ed565ae3726011487cb3bc5eb44d98b4f1c12718970d984c5fa973ac6f",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "ca89b69e345879975d116e32a0b0f856d0a5c2ac",
+  "release": "changelog/releases/2026/12/27/webprobe-0.10.0.kdl",
+  "schema": 2,
+  "version": "0.10.0"
+}

@@ -1,0 +1,72 @@
+release webprobe version="0.10.0" channel=stable {
+    summary "Schema 3; fill and in-frame act in more places"
+    paragraph """
+        Schema version 3 refuses two things version 2 accepted (see Breaking and \
+        `schema-compat/notes/3.md`). Steps that were refused now act: `fill` in an \
+        editable element, and `in-frame` into a frame of another origin on chromium, \
+        with its guards.
+        """
+    includes fill-editable-elements frames-of-other-origins schema-version-3 \
+            secrets-an-editor-respells
+    section breaking {
+        item """
+            Refused now: a children block that holds no node, on a node that takes none, \
+            such as `goto "…" {}` or a block with every step commented out. Remove it, or \
+            drop it whole with `/-{ … }`.
+            """ covers="schema-version-3"
+        item """
+            Refused now: an unquoted value ending in `:` that `//` cuts short, such as \
+            `goto http://host` (`value-cut-by-comment`). Quote it.
+            """ covers="schema-version-3"
+        item """
+            Both hold for `vet`, `run` and `session`, in documents and in provider \
+            manifests. How to migrate: `schema-compat/notes/3.md`.
+            """
+    }
+    section added {
+        item """
+            `fill` writes in an editable element (`contenteditable`, `plaintext-only`, \
+            design mode) on light, chromium, firefox and webkit, and fails \
+            `action-no-effect` where the text is not there afterwards.
+            """ covers="fill-editable-elements"
+        item """
+            `in-frame` enters a frame of another origin, such as a payment form or a \
+            sign-in box, on chromium, and the guards of the page hold there too. Firefox \
+            and webkit refuse such a frame and say so; light refuses `in-frame` as before.
+            """ covers="frames-of-other-origins"
+        item """
+            A probe that was refused at such a step now goes on, and clicks and types there.
+            """
+    }
+    section security {
+        item """
+            A secret is redacted however an editor respells it: another letter case, \
+            curved quotes, long dashes, characters that are not seen, or spread over \
+            elements.
+            """ covers="secrets-an-editor-respells"
+    }
+    section "Known limits" {
+        item """
+            A shared worker's requests, and keepalive requests sent as a page is left, go \
+            past `route`, `external=block` and `expect-no-request`, and a WebSocket goes \
+            past a `route` abort; `allow-hosts` holds for all of them (#187).
+            """
+        item """
+            In frames, a click in a rotated or mirrored frame lands in the wrong place, a \
+            frame no one can use still takes clicks, a full-page screenshot shows a \
+            cross-origin frame outside the window as blank, and a click note is missing \
+            where the frame is removed on hover (#188).
+            """
+        item """
+            In a `session`, a refusal on a line that starts with `allow-hosts` reports a \
+            wrong column (#191).
+            """
+    }
+    section "Older versions" {
+        item """
+            webprobe before 0.9.4 could print secrets in logs, and 0.9.4 parts of them. \
+            Update, and look through kept logs.
+            """
+    }
+    sealed at="865f613f60626eb846fc3edcece48fd1517628de"
+}

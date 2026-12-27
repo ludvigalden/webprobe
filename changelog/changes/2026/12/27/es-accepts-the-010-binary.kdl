@@ -1,0 +1,12 @@
+change es-accepts-the-010-binary {
+    summary "Accept the webprobe 0.10 binary"
+    category breaking
+    impact public
+    touches "context" "pkg/es/core"
+    commit "865f613f60626eb846fc3edcece48fd1517628de"
+    detail """
+        The es packages accept the webprobe 0.10 binary only; a 0.9 binary is no \
+        longer accepted. webprobe 0.10.0 refuses two things 0.9 accepted: its \
+        changelog says which.
+        """
+}

@@ -1,0 +1,37 @@
+{
+  "artifacts": [
+    "es-vitest-source"
+  ],
+  "bump": "minor",
+  "changes": [],
+  "channel": "stable",
+  "component": "pkg-es-vitest",
+  "evidence": "blake3:ef22647de51d6703f03d1e339fb8cc372dc19fca23eeb5ccb952e7728478b069",
+  "heads": [],
+  "id": "@ludvigalden/webprobe-vitest",
+  "identity": "blake3:839dbd8e391b6b97fddf1735765369d7f98ab1ac29b74bdf5074fe3afbcdada3",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "es",
+  "notes": null,
+  "path": "pkg/es/vitest",
+  "promotes": null,
+  "reason": "line",
+  "rebuilt_at": "65c8f0c1bd9b17af5c5c3737edc25c48792c79d7",
+  "release": "changelog/releases/2026/12/27/es-0.7.0.kdl",
+  "schema": 2,
+  "version": "0.7.0"
+}
