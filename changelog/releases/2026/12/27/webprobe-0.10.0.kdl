@@ -68,4 +68,5 @@ release webprobe version="0.10.0" channel=stable {
             Update, and look through kept logs.
             """
     }
+    sealed at="865f613f60626eb846fc3edcece48fd1517628de"
 }
