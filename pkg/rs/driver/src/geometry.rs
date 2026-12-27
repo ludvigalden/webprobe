@@ -22,6 +22,11 @@ fn backend(error: Error) -> PageError {
     PageError::Backend(error)
 }
 
+/// The least a cast can cost: it only keeps a tab behind another drawn.
+pub(crate) fn smallest_cast() -> Json {
+    json!({ "format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16 })
+}
+
 impl CdpPage {
     /// `style <locator> { props … }`: one row of property to computed
     /// value per matched element (`all=#true`), else the one match.
@@ -452,9 +457,8 @@ impl CdpPage {
         self.beyond |= params.get("captureBeyondViewport").is_some();
         let session = self.session()?;
         if behind {
-            let small = json!({ "format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16 });
             session
-                .call("Page.startScreencast", small)
+                .call("Page.startScreencast", smallest_cast())
                 .map_err(backend)?;
         }
         let answer = session.call("Page.captureScreenshot", params);

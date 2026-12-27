@@ -57,9 +57,10 @@ from the inside out.
 The browser hands input on by what its compositor drew last, which after a
 scroll is still the page around the frame, however many frames the renderers
 have drawn since. So the pointer is sent first (`arrive`), again until the
-frame's document hears it, and only then the button or the wheel. A tap has no
-such pointer: whether it came is asked afterwards, and one that did not ends
-the step. A frame outside the window is not drawn either, not even for a
+frame's document hears it, and only then the button, the wheel or the touch;
+whether a tap came is asked afterwards as well. In a tab behind a person's own
+(`--attach`) the page is cast meanwhile, since chromium stops drawing it, and
+the frame's session is told that it has the focus, as the page's is. A frame outside the window is not drawn either, not even for a
 capture beyond the window: the page is scrolled there for a target's picture.
 
 ## The guards

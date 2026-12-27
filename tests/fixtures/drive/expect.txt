@@ -36,6 +36,7 @@ attach-file-slow                 class=full mode=attach-file-slow
 attach-cookie-names              class=full mode=attach-cookie-names
 attach-session                   class=full mode=attach-session
 attach-front                     class=full mode=attach-front
+attach-frames                    class=full mode=attach-frames
 attach-left                      class=full mode=attach-left
 attach-gone                      class=full mode=attach-gone
 attach-refused                   class=full mode=attach-refused

@@ -2693,6 +2693,91 @@ impl CdpPage {
         if !self.is_abroad() {
             return Ok(());
         }
+        self.drawn(|page| page.arrive_at(target, x, y))
+    }
+
+    /// Do something with a frame of another origin while its page is drawn:
+    /// a tab behind a person's own is drawn anew only while it is cast, and
+    /// the browser hands input on by what was drawn.
+    fn drawn<T>(
+        &mut self,
+        act: impl FnOnce(&mut Self) -> Result<T, PageError>,
+    ) -> Result<T, PageError> {
+        if !self.is_abroad() || self.driver.owned().is_none() {
+            return act(self);
+        }
+        let page = self.session()?.clone();
+        page.call("Page.startScreencast", crate::geometry::smallest_cast())
+            .map_err(backend)?;
+        let answer = self.next_frame().and_then(|()| act(self));
+        let _ = page.call("Page.stopScreencast", json!({}));
+        answer
+    }
+
+    fn tap_drawn(&mut self, target: &str, wait: Duration) -> Result<String, PageError> {
+        let (x, y, around, _) = self.reached(target, wait)?;
+        let abroad = self.is_abroad();
+        if abroad {
+            // A touch is handed on by the same drawing, and a page hears the
+            // pointer move at a tap as well.
+            self.arrive_at(target, x, y)?;
+            self.watch(target, "pointerdown")?;
+        }
+        let page = self.session()?;
+        page.call(
+            "Input.dispatchTouchEvent",
+            json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }] }),
+        )
+        .map_err(backend)?;
+        page.call(
+            "Input.dispatchTouchEvent",
+            json!({ "type": "touchEnd", "touchPoints": [] }),
+        )
+        .map_err(backend)?;
+        self.pointer = (x, y);
+        // One that took the frame away came.
+        let until = Instant::now() + HOVER_ARRIVES;
+        while abroad && !self.watched(false).unwrap_or(true) {
+            if Instant::now() >= until {
+                return Err(PageError::NoEffect(format!(
+                    "{target} was not seen to get the tap: the browser gave it to the page \
+                     around the frame, or it moved"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.doubtful = !around.is_empty();
+        Ok(format!("tapped {target} at {x:.0},{y:.0}{around}"))
+    }
+
+    fn hover_drawn(&mut self, target: &str) -> Result<String, PageError> {
+        self.scroll_into_view(target)?;
+        let (x, y) = self.center(target)?;
+        self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        // The browser finds a frame of another origin anew where the layout
+        // moved, and gives a first move to the page around it.
+        let until = Instant::now() + HOVER_ARRIVES;
+        while self.is_abroad() {
+            let read = self.act_checked(
+                target,
+                "return JSON.stringify({v:M(e,'matches',':hover')});",
+            )?;
+            if read.get("v").and_then(Json::as_bool) == Some(true) {
+                break;
+            }
+            if Instant::now() >= until {
+                return Err(PageError::NoEffect(format!(
+                    "{target} was not seen to get the pointer: something lies over it, or it moved"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            let (x, y) = self.center(target)?;
+            self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        }
+        Ok(format!("hovered {target} at {x:.0},{y:.0}"))
+    }
+
+    fn arrive_at(&mut self, target: &str, x: f64, y: f64) -> Result<(), PageError> {
         self.watch(target, "mousemove")?;
         let until = Instant::now() + HOVER_ARRIVES;
         let mut tries = 0;
@@ -4820,30 +4905,7 @@ impl BrowserDriver for CdpPage {
     fn hover(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::HoverElement)?;
         self.heard(Some(target))?;
-        self.scroll_into_view(target)?;
-        let (x, y) = self.center(target)?;
-        self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
-        // The browser finds a frame of another origin anew where the layout
-        // moved, and gives a first move to the page around it.
-        let until = Instant::now() + HOVER_ARRIVES;
-        while self.is_abroad() {
-            let read = self.act_checked(
-                target,
-                "return JSON.stringify({v:M(e,'matches',':hover')});",
-            )?;
-            if read.get("v").and_then(Json::as_bool) == Some(true) {
-                break;
-            }
-            if Instant::now() >= until {
-                return Err(PageError::NoEffect(format!(
-                    "{target} was not seen to get the pointer: something lies over it, or it moved"
-                )));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-            let (x, y) = self.center(target)?;
-            self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
-        }
-        Ok(format!("hovered {target} at {x:.0},{y:.0}"))
+        self.drawn(|page| page.hover_drawn(target))
     }
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
@@ -4934,37 +4996,7 @@ impl BrowserDriver for CdpPage {
     fn tap(&mut self, target: &str, wait: Duration) -> Result<String, PageError> {
         self.gate(Capability::PointerCoordinate)?;
         self.heard(Some(target))?;
-        let (x, y, around, _) = self.reached(target, wait)?;
-        let abroad = self.is_abroad();
-        if abroad {
-            self.watch(target, "pointerdown")?;
-        }
-        let page = self.session()?;
-        page.call(
-            "Input.dispatchTouchEvent",
-            json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }] }),
-        )
-        .map_err(backend)?;
-        page.call(
-            "Input.dispatchTouchEvent",
-            json!({ "type": "touchEnd", "touchPoints": [] }),
-        )
-        .map_err(backend)?;
-        self.pointer = (x, y);
-        // A tap leaves no pointer to look for. One that took the frame away
-        // came.
-        let until = Instant::now() + HOVER_ARRIVES;
-        while abroad && !self.watched(false).unwrap_or(true) {
-            if Instant::now() >= until {
-                return Err(PageError::NoEffect(format!(
-                    "{target} was not seen to get the tap: the browser gave it to the page \
-                     around the frame, or it moved"
-                )));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        self.doubtful = !around.is_empty();
-        Ok(format!("tapped {target} at {x:.0},{y:.0}{around}"))
+        self.drawn(|page| page.tap_drawn(target, wait))
     }
 
     fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError> {

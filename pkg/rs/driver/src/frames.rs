@@ -195,6 +195,11 @@ impl CdpPage {
         let Some(page) = entered? else {
             return Ok(Entry::Coming);
         };
+        // In a tab behind a person's own its process is told of no focus.
+        if self.driver.owned().is_some() {
+            let (awake, on) = crate::session::AWAKE;
+            page.call(awake, json!({ on: true }))?;
+        }
         self.frames.abroad.push(Abroad {
             at: self.frames.docs.len(),
             page,

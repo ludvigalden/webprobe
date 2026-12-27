@@ -886,6 +886,7 @@ fn drive(
                 "attach-signal" => attach::interrupted(binary, &browser, &dir),
                 "attach-session" => attach::session(binary, &browser, &dir),
                 "attach-front" => attach::front(binary, &browser, &dir),
+                "attach-frames" => attach::frames(binary, &browser, &dir),
                 "attach-left" => attach::left(binary, &browser, &dir),
                 "attach-gone" => attach::gone(binary, &browser, &dir),
                 "attach-refused" => attach::refused(binary, &browser, &dir),

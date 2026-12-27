@@ -1346,7 +1346,7 @@ frame of another origin differs in this:
 - `press` without `on=` sends no key unless the frame has the focus
   (`action-no-effect`), so that none reaches the page around it.
 - A click whose point something in a page around the frame lies over is not
-  made, as on the page. `click`, `check`, `wheel` and `mouse-path` first send
+  made, as on the page. `click`, `tap`, `check`, `wheel` and `mouse-path` first send
   the pointer there, until the frame has it: where the page around it does
   instead, the step ends `action-no-effect`.
 - The browser draws such a frame only within the window. A `screenshot
