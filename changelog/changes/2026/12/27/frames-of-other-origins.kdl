@@ -1,0 +1,17 @@
+change frames-of-other-origins {
+    summary "`in-frame` enters a frame of another origin on chromium"
+    category added
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" \
+            "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "3ab1f5b807defc48d2e4016e48b7e78fe22b9d9b"
+    commit "a87d7eaa9e47f27f64de09e3ac76265caad9a0d9"
+    commit "eea379b6f8979f503b6ff447dbdf503744c7d95d"
+    commit "bfe7a5241979e6778ed6820b1d19150b3c85b067"
+    detail """
+        Reads, waits, actions and click coordinates go to the frame, nested ones too, \
+        under the guards the page has. A frame that navigates, is removed or turns \
+        into another origin fails the next step `locator-zero`. Firefox and webkit \
+        refuse such a frame and say so; light refuses `in-frame` as before.
+        """
+}
