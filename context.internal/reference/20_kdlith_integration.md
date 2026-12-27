@@ -61,8 +61,8 @@ digest of the documents (below). The policy a consumer may rely on:
 - **A new N is tried on its users before it is released.** takt's and
   Pages' own tests run against the new binary and schema, and loam's use
   of the schema is checked. From 4 on, `schema-compat/notes/N.md` has a
-  `## Users tried` section naming each with the commit tried and the
-  result, and the lint fails without it. Also search the owner's
+  `## Users tried` section with a line `- USER COMMIT: RESULT` for
+  each, and the lint fails without it. Also search the owner's
   repositories for `use … webprobe.kdl … version=`: a user that names
   the version is refused outright.
 - **The compatibility corpus proves the first rule.** `schema-compat/`

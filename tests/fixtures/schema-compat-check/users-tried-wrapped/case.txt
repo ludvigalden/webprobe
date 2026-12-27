@@ -1,0 +1,6 @@
+# A wrapped result, a commit in backticks, a sub-heading and a line
+# of prose that starts with `#` stay inside the section.
+check fail
+finding the lock still holds 3
+update pass
+check pass

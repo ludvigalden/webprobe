@@ -1,0 +1,5 @@
+# A branch name and a commit of six digits are no commit.
+check fail
+finding no line `- takt COMMIT: RESULT`
+finding no line `- loam COMMIT: RESULT`
+update refuse

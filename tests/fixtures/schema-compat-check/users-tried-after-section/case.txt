@@ -1,0 +1,4 @@
+# A line under a later heading is outside the section.
+check fail
+finding no line `- loam COMMIT: RESULT`
+update refuse

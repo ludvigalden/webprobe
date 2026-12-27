@@ -27,8 +27,12 @@ the tree to the lock:
   known user (takt, Pages, loam) against the new binary and schema, and
   check loam's use of the schema. From version 4 on, `notes/N.md` holds
   a `## Users tried` section with a line `- USER COMMIT: RESULT` for
-  each, and the lint fails without it. It checks that the record is
-  there, not that the result is true. Search the owner's repositories
+  each, and the lint fails without it. The line starts `- ` at the
+  margin and may wrap onto indented lines. The lint checks that the
+  record is there, not that the result is true. It holds every note
+  from 4 on to the list of today, so a user added later gets a line in
+  the older notes too, saying what is known (`- USER COMMIT: added
+  later, not tried against version N`). Search the owner's repositories
   for `use … webprobe.kdl … version=` too: a user that names the version
   is refused outright, and one that search finds belongs in the list
   (`USERS` in `tools/xtask/src/compat.rs`).
