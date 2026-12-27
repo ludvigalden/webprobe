@@ -57,7 +57,9 @@ from the inside out.
 The browser hands input on by what its compositor drew last, which after a
 scroll is still the page around the frame, however many frames the renderers
 have drawn since. So the pointer is sent first (`arrive`), again until the
-frame's document hears it, and only then the button, the wheel or the touch;
+frame's document hears it, and only then the button, the wheel or the touch.
+The page hears the pointer come too and may cover the frame at that, so a
+click or tap looks for a cover once more before it goes down;
 whether a tap came is asked afterwards as well. In a tab behind a person's own
 (`--attach`) the page is cast meanwhile, since chromium stops drawing it, and
 the frame's session is told that it has the focus, as the page's is. A frame outside the window is not drawn either, not even for a

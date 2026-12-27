@@ -950,6 +950,8 @@ macro_rules! flat_tree {
 
 /// How long a frame of another origin is given to tell of the pointer.
 const HOVER_ARRIVES: Duration = Duration::from_secs(1);
+/// A tap is sent once, so a busy browser gets longer to hand it on.
+const TAP_ARRIVES: Duration = Duration::from_secs(5);
 
 /// [`flat_tree`] for the scripts of another module.
 pub(crate) const FLAT_TREE: &str = flat_tree!();
@@ -2696,6 +2698,17 @@ impl CdpPage {
         self.drawn(|page| page.arrive_at(target, x, y))
     }
 
+    /// A page around a frame hears the pointer come, and may lay something
+    /// over the frame at that: look once more before the button goes down.
+    fn uncovered(&mut self, target: &str) -> Result<(), PageError> {
+        if self.is_abroad()
+            && let Over::Cover(why) = self.over(target)?
+        {
+            return Err(not_made(&why));
+        }
+        Ok(())
+    }
+
     /// Do something with a frame of another origin while its page is drawn:
     /// a tab behind a person's own is drawn anew only while it is cast, and
     /// the browser hands input on by what was drawn.
@@ -2721,6 +2734,7 @@ impl CdpPage {
             // A touch is handed on by the same drawing, and a page hears the
             // pointer move at a tap as well.
             self.arrive_at(target, x, y)?;
+            self.uncovered(target)?;
             self.watch(target, "pointerdown")?;
         }
         let page = self.session()?;
@@ -2736,7 +2750,7 @@ impl CdpPage {
         .map_err(backend)?;
         self.pointer = (x, y);
         // One that took the frame away came.
-        let until = Instant::now() + HOVER_ARRIVES;
+        let until = Instant::now() + TAP_ARRIVES;
         while abroad && !self.watched(false).unwrap_or(true) {
             if Instant::now() >= until {
                 return Err(PageError::NoEffect(format!(
@@ -4610,6 +4624,7 @@ impl BrowserDriver for CdpPage {
         } else {
             let (x, y, mut over, read) = self.reached(target, wait)?;
             self.arrive(target, x, y)?;
+            self.uncovered(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
             let missed = self.missed(target, button);
             let held = self.held_form(&read).unwrap_or_default();
