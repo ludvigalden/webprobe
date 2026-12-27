@@ -1,0 +1,4 @@
+# A version 4 note that records no try: refused, and --update with it.
+check fail
+finding notes/4.md has no `## Users tried` section
+update refuse

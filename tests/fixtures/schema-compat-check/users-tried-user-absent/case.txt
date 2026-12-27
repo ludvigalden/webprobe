@@ -1,0 +1,4 @@
+# Two users of three: the absent one is named.
+check fail
+finding no line `- loam COMMIT: RESULT`
+update refuse

@@ -58,6 +58,13 @@ digest of the documents (below). The policy a consumer may rely on:
   The plan's `Code::ALL` spellings and the exit each maps to are fixed
   within N; a fixture compares them with a committed list and fails when
   a spelling changes. A new code is added at the end of the table.
+- **A new N is tried on its users before it is released.** takt's and
+  Pages' own tests run against the new binary and schema, and loam's use
+  of the schema is checked. From 4 on, `schema-compat/notes/N.md` has a
+  `## Users tried` section with a line `- USER COMMIT: RESULT` for
+  each, and the lint fails without it. Also search the owner's
+  repositories for `use … webprobe.kdl … version=`: a user that names
+  the version is refused outright.
 - **The compatibility corpus proves the first rule.** `schema-compat/`
   holds the documents accepted under the current N; a fixture asserts
   each one stays accepted. A change that needs a corpus document edited

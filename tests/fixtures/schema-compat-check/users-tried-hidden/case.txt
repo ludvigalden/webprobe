@@ -1,0 +1,5 @@
+# Lines in a comment or a fenced block record nothing.
+check fail
+finding no line `- takt COMMIT: RESULT`
+finding no line `- loam COMMIT: RESULT`
+update refuse

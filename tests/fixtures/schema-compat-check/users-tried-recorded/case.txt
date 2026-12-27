@@ -1,0 +1,6 @@
+# A bump to version 4 whose note records what was tried with each user:
+# the lock opens for it. The notes of 2 and 3 need no such section.
+check fail
+finding the lock still holds 3
+update pass
+check pass
