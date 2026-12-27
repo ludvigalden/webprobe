@@ -1869,6 +1869,8 @@ exec-named-logged-full mode=exec doc=named-logged class=full page=named.html hop
 exec-editors-full mode=exec doc=editors class=full page=editors.html exit=0
 exec-editors-framed-full mode=exec doc=editors-framed class=full page=editors.html exit=0
 exec-editor-refuses-cancels-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels exit=3 codes=action-no-effect
+exec-editor-refuses-held-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--set,value=words exit=3 codes=action-no-effect
+exec-editor-refuses-hint-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=hints exit=3 codes=action-no-effect
 exec-editor-refuses-drops-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=drops exit=3 codes=action-no-effect
 exec-editor-refuses-adds-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=adds exit=3 codes=action-no-effect
 exec-editor-refuses-away-full mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=away exit=3 codes=action-no-effect
@@ -1883,6 +1885,8 @@ exec-editor-secret-capitals-full mode=exec doc=editor-secret class=full page=edi
 exec-editor-secret-parts-full mode=exec doc=editor-secret class=full page=editors.html args=--set,field=parts exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
 exec-editors-light mode=exec doc=editors class=light page=editors.html exit=0
 exec-editor-refuses-cancels-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=cancels exit=3 codes=action-no-effect
+exec-editor-refuses-held-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=cancels,--set,value=words exit=3 codes=action-no-effect
+exec-editor-refuses-hint-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=hints exit=3 codes=action-no-effect
 exec-editor-refuses-drops-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=drops exit=3 codes=action-no-effect
 exec-editor-refuses-adds-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=adds exit=3 codes=action-no-effect
 exec-editor-refuses-away-light mode=exec doc=editor-refuses class=light page=editors.html args=--set,field=away exit=3 codes=action-no-effect
@@ -1897,7 +1901,10 @@ exec-editor-secret-capitals-light mode=exec doc=editor-secret class=light page=e
 exec-editor-secret-parts-light mode=exec doc=editor-secret class=light page=editors.html args=--set,field=parts exit=1 env=EDITOR_SECRET:quiet%20%20harbour%20'of'%20-%20lanterns%20&%20it secret=harbour,lanterns,HARBOUR,LANTERNS
 exec-editors-firefox mode=exec doc=editors class=full page=editors.html args=--engine,firefox exit=0
 exec-editors-framed-firefox mode=exec doc=editors-framed class=full page=editors.html args=--engine,firefox exit=0
+exec-editor-long-firefox mode=exec doc=editor-long class=full page=editors.html args=--engine,firefox exit=0
 exec-editor-refuses-cancels-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--engine,firefox exit=3 codes=action-no-effect
+exec-editor-refuses-held-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--set,value=words,--engine,firefox exit=3 codes=action-no-effect
+exec-editor-refuses-hint-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=hints,--engine,firefox exit=3 codes=action-no-effect
 exec-editor-refuses-drops-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=drops,--engine,firefox exit=3 codes=action-no-effect
 exec-editor-refuses-adds-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=adds,--engine,firefox exit=3 codes=action-no-effect
 exec-editor-refuses-away-firefox mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=away,--engine,firefox exit=3 codes=action-no-effect
@@ -1909,6 +1916,8 @@ exec-editor-secret-parts-firefox mode=exec doc=editor-secret class=full page=edi
 exec-editors-webkit mode=exec doc=editors class=full page=editors.html args=--engine,webkit exit=0
 exec-editors-framed-webkit mode=exec doc=editors-framed class=full page=editors.html args=--engine,webkit exit=0
 exec-editor-refuses-cancels-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--engine,webkit exit=3 codes=action-no-effect
+exec-editor-refuses-held-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=cancels,--set,value=words,--engine,webkit exit=3 codes=action-no-effect
+exec-editor-refuses-hint-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=hints,--engine,webkit exit=3 codes=action-no-effect
 exec-editor-refuses-drops-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=drops,--engine,webkit exit=3 codes=action-no-effect
 exec-editor-refuses-adds-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=adds,--engine,webkit exit=3 codes=action-no-effect
 exec-editor-refuses-away-webkit mode=exec doc=editor-refuses class=full page=editors.html args=--set,field=away,--engine,webkit exit=3 codes=action-no-effect

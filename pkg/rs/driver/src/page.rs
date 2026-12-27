@@ -3049,7 +3049,8 @@ pub(crate) const UNLOCK: &str = "if(e.readOnly===true&&!M(e,'matches',':disabled
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
-     v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
+     v:'value' in e&&!(P(e,'isContentEditable')&&M(e,'hasAttribute','contenteditable')\
+     &&!/^(input|textarea|select)$/i.test(P(e,'tagName')))&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
      /^(button|submit|reset|image|checkbox|radio|file)$/.test(e.type)),\
      f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable')||\

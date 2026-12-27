@@ -855,8 +855,9 @@ ends `action-no-effect` where it is not there, where the old text still
 stands beside it, and where the focus is not in the editor: nothing is
 typed then. Blanks, letter case, curved quotes and long dashes are no
 difference. A text the editor rewrote (Markdown signs it took off), one
-whose lines it runs together, and one that stands beside a part that cannot
-be edited pass, and the step says so. As with a field, one that something
+whose lines it runs together, and one with other text or a part that cannot
+be edited beside it pass, and the step says so. An editor nothing changed in
+was not filled, though its old text may contain the value. As with a field, one that something
 lies over is filled: the keyboard reaches it.
 
 `check` and `uncheck` read the box before and after: a checkbox or radio

@@ -44,7 +44,8 @@ pub(crate) trait Editor {
 /// `Host(e)`: the element that takes the focus for `e`, the outermost
 /// editable one around it. `Held(h)`: whether the focus is in it.
 /// `Text(e,all)`: its text, with (`all`) or without the parts no one can
-/// edit, such as an editor's placeholder or a mention.
+/// edit, such as an editor's placeholder or a mention. A picture is its
+/// `alt`, as the emoji an editor draws are.
 const PARTS: &str = "\
      const Host=e=>{const d=P(e,'ownerDocument');if(d.designMode==='on')return P(d,'body')||e;\
      let h=e;for(let p=P(h,'parentElement');p&&P(p,'isContentEditable');p=P(p,'parentElement'))h=p;return h;};\
@@ -53,6 +54,7 @@ const PARTS: &str = "\
      return at.includes(h)||at.length>0&&M(h,'contains',at.at(-1))&&P(at.at(-1),'isContentEditable');};\
      const Text=(e,all)=>{let t='';for(let c=P(e,'firstChild');c;c=P(c,'nextSibling')){\
      if(c.nodeType===3)t+=c.data;\
+     else if(c.nodeType===1&&/^img$/i.test(P(c,'tagName')))t+=P(c,'alt')||'';\
      else if(c.nodeType===1&&!/^(script|style)$/i.test(P(c,'tagName'))\
      &&(all||P(c,'isContentEditable')))t+=Text(c,all);}return t;};\
      const Lines=e=>{let t='';const w=P(e,'ownerDocument').defaultView;\
@@ -76,7 +78,7 @@ const FOCUS: &str = "\
 /// focus is elsewhere.
 const SELECT: &str = "\
      const h=Host(e);if(!Held(h))return JSON.stringify({f:1});\
-     const k={e:e,old:Text(e,false),\
+     const k={e:e,old:Text(e,false),all:Text(e,true),\
      parts:[...M(e,'querySelectorAll','*')].filter(p=>P(p,'isContentEditable')===false\
      &&P(P(p,'parentElement'),'isContentEditable')&&P(p,'textContent').trim())};\
      Object.defineProperty(globalThis,'wpEditor',{value:k,configurable:true});\
@@ -91,13 +93,16 @@ const SELECTED: &str = "\
      if(!k||k.e!==e)return JSON.stringify({g:1});\
      if(!Held(Host(e)))return JSON.stringify({f:1});\
      const r=M(e,'getRootNode'),s=r.getSelection?r.getSelection():P(e,'ownerDocument').getSelection();\
-     const none=!Text(e,true)&&!M(e,'querySelector',':not(br)');\
+     const none=!Text(e,true).replace(/[\\s\\u200b\\ufeff]/g,'')&&!M(e,'querySelector',\
+     'img,picture,video,audio,canvas,svg,math,object,embed,iframe,input,select,textarea,button,hr');\
      return JSON.stringify({v:1,n:none||undefined,s:none||!s.isCollapsed});";
 
 /// What the element holds after the input, against `VALUE`: `v` where that
 /// is there, `w` where it is there rewritten, `k` where what it held before
-/// is there too, `p` where a part no one can edit stayed, `l` where the
-/// lines of the text run together.
+/// is there too, `b` where some other text is, `p` where a part no one can
+/// edit stayed, `l` where the lines of the text run together.
+/// Where nothing of the element changed, only the text it held already is
+/// there: a refusal leaves a text that may well contain `VALUE`.
 ///
 /// White space, letter case and the signs a rich editor sets in place of
 /// the ones typed (quotes, dashes, dots) are no difference. A text the
@@ -115,11 +120,13 @@ const HELD: &str = "\
      const count=s=>s.split('\\n').filter(x=>bare(x)!=='').length;\
      const l=VALUE.includes('\\n')&&count(Lines(e))<count(VALUE)||undefined;\
      if(VALUE==='')return JSON.stringify({v:bare(own)===''||undefined,p:p});\
+     if(own===k.old&&all===k.all&&bare(own)!==want)return JSON.stringify({});\
      const at=[own,all].map(bare).find(t=>t.includes(want));\
      if(at===undefined){const w=words(VALUE);\
      return JSON.stringify({w:w!==''&&bare(own)!==had&&words(all).includes(w)||undefined,p:p,l:l,t:t});}\
      const rest=bare(own).replace(want,()=>'');\
      return JSON.stringify({v:want!==''||own!==k.old||undefined,p:p,l:l,t:t,\
+     b:own!==all&&at===bare(all)?undefined:rest!==''||undefined,\
      k:had!==''&&(rest===had||had.length>2&&rest.includes(had))||undefined});";
 
 /// [`HELD`] over the element the fill was of.
@@ -214,7 +221,7 @@ pub(crate) fn fill(
         crate::page::OWN
     );
     let anew = format!(
-        "const k=Object.hasOwn(globalThis,'wpEditor')?globalThis.wpEditor:{{old:'',parts:[]}};{look}"
+        "const k=Object.hasOwn(globalThis,'wpEditor')?globalThis.wpEditor:{{old:'',all:'',parts:[]}};{look}"
     );
     let until = Instant::now() + DRAWN;
     let read = loop {
@@ -231,6 +238,8 @@ pub(crate) fn fill(
         }
         std::thread::sleep(LOOK);
     };
+    // On an engine whose page shares its globals, it is not left there.
+    page.ask("(()=>{delete globalThis.wpEditor;return '{}'})()")?;
     let texts = read.get("t").and_then(Json::as_array);
     for text in texts.into_iter().flatten().filter_map(Json::as_str) {
         page.holds(text.to_owned());
@@ -253,6 +262,8 @@ pub(crate) fn fill(
     }
     Ok(if told(&read, "p") {
         Some("which still holds a part that cannot be edited")
+    } else if told(&read, "b") {
+        Some("which holds other text beside it")
     } else if told(&read, "l") {
         Some("which runs the lines of the text together")
     } else if !told(&read, "v") {

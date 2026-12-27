@@ -56,6 +56,20 @@ probe "editors" {
         fill "css=[id=holder]" ""
         text "css=[id=holder]" as=hint
         expect "${hint}" eq "Write here"
+        fill "css=[id=blank]" "new text"
+        text "css=[id=blank]" as=blank
+        expect "${blank}" eq "new text"
+        fill "css=[id=blank]" ""
+        fill "css=[id=blank]" "again"
+        // An editor with a `value` of its own is still filled as an editor.
+        fill "css=[id=valued]" "new text"
+        text "css=[id=valued]" as=valued
+        expect "${valued}" eq "new text"
+        fill "css=[id=twice]" "new"
+        text "css=[id=twice]" as=twice
+        expect "${twice}" eq "newnew"
+        // An emoji the editor draws as a picture.
+        fill "css=[id=picture]" "👍"
         fill "css=[id=swapped]" "new text"
         text "css=[id=swapped]" as=swapped
         expect "${swapped}" eq "new text"

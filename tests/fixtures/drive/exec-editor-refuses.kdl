@@ -3,9 +3,10 @@ probe "editor-refuses" {
     class {{CLASS}}
     base "{{BASE}}"
     param field
+    param value "new text"
     page {
         goto "index.html"
-        fill "css=[id=${field}]" "new text"
+        fill "css=[id=${field}]" "${value}"
         expect "1" eq 1
     }
 }

@@ -15,6 +15,11 @@
 <div id="holder" contenteditable></div>
 <div id="cancels" contenteditable>old words</div>
 <div id="drops" contenteditable>old words</div>
+<div id="blank" contenteditable><p><br></p></div>
+<div id="hints" contenteditable><span contenteditable="false">Write new text here</span></div>
+<rich-field id="valued" contenteditable>old <b>words</b></rich-field>
+<div id="twice" contenteditable>old words</div>
+<div id="picture" contenteditable>old words</div>
 <div id="keeps" contenteditable>old words</div>
 <div id="adds" contenteditable>old words</div>
 <div id="away" contenteditable>old words</div>
@@ -28,8 +33,9 @@
 <rich-editor id="custom" contenteditable>old <b>words</b></rich-editor>
 <iframe id="frame" srcdoc="<body contenteditable>old words</body>"></iframe>
 <iframe id="design" srcdoc="<body>old words</body>"></iframe>
-<input id="other" value="untouched"><p id="heard"></p>
+<input id="other" value="untouched"><p id="heard"></p><p id="long"></p>
 <script>
+long.textContent = "lorem ipsum ".repeat(1000) + "end";
 const seen = [];
 addEventListener('beforeinput', (event) => seen.push(event.inputType + (event.isTrusted ? '' : '?')), true);
 addEventListener('input', (event) => { if (event.target === plain) heard.textContent = seen.join(' '); });
@@ -72,6 +78,17 @@ model(parts, (text) => {
 model(oneline, (text) => { oneline.textContent = text.replaceAll('\n', ''); });
 model(cancels, () => {});
 model(drops, () => { drops.textContent = ''; });
+model(hints, () => {});
+// Puts the caret in its empty line, whatever is selected there.
+document.addEventListener('selectionchange', () => {
+  const at = getSelection();
+  if (at.rangeCount && blank.contains(at.anchorNode) && !blank.textContent) {
+    const line = blank.querySelector('p');
+    if (line && (at.anchorNode !== line || !at.isCollapsed)) at.collapse(line, 0);
+  }
+});
+model(twice, (text) => { twice.textContent = text + text; });
+model(picture, () => { picture.innerHTML = '<img alt="👍">'; });
 model(keeps, () => { keeps.textContent = 'old words'; });
 model(adds, (text) => { adds.textContent = 'old words' + text; });
 // Holds the time beside the text, in a part of its own, whatever is typed.
@@ -93,6 +110,7 @@ swapped.addEventListener('focus', () => {
 // Puts its own caret back a moment after it takes the focus.
 caret.addEventListener('focus', () => setTimeout(() => getSelection().collapse(caret, 0), 20), { once: true });
 shadow.attachShadow({ mode: 'open' }).innerHTML = '<div id="within" contenteditable>old words</div>';
+customElements.define('rich-field', class extends HTMLElement { get value() { return this.textContent; } set value(text) { } });
 customElements.define('rich-editor', class extends HTMLElement { focus() {} get textContent() { return 'a lie'; } });
 design.onload = () => { design.contentDocument.designMode = 'on'; };
 </script></body></html>
