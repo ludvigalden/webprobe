@@ -1,0 +1,22 @@
+// The focus is in a frame of a third origin, two frames down: no key goes
+// there from the block around it.
+probe "frame-abroad-keys-deep" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            in-frame "css=#same" {
+                click "css=#field"
+                press "b"
+                value "css=#field" as=held
+                expect "${held}" eq "b"
+                in-frame "css=#deep" { click "css=#field" }
+            }
+            press "a"
+        }
+    }
+}

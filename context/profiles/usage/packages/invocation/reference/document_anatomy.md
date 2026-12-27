@@ -1346,7 +1346,13 @@ frame of another origin differs in this:
 - `press` without `on=` sends no key unless the frame has the focus
   (`action-no-effect`), so that none reaches the page around it.
 - A click whose point something in a page around the frame lies over is not
-  made, as on the page.
+  made, as on the page. `click`, `check`, `wheel` and `mouse-path` first send
+  the pointer there, until the frame has it: where the page around it does
+  instead, the step ends `action-no-effect`.
+- The browser draws such a frame only within the window. A `screenshot
+  target=` in it scrolls the page there for the shot and back, and an element
+  larger than the window ends `screenshot-failed`; `scope=full` shows what
+  lies outside the window blank.
 - A frame that shows the browser's own error page is not entered.
 
 firefox and webkit enter no frame of another origin (`locator-zero`, which

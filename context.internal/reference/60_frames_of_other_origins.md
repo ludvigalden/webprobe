@@ -45,7 +45,7 @@ to come is waited for.
 | Scripts of reads, waits and actions; DOM calls; `upload` | the frame's session, in its world |
 | A custom element's own `value` | the page world of the frame's document, reached through the element |
 | Mouse, touch, wheel | the page's session: the browser routes a point of the window by what lies there |
-| Keys and inserted text | the frame's session, once the frame's document says it has the focus: text goes to no document outside the frame's process |
+| Keys and inserted text | the frame's session, once the frame's document says it has the focus: the focus is followed down every frame it can read, and one it cannot read refuses the key |
 | Captures, `title`, `url`, `eval`, `hit-test`, `console`, `storage`, `cookies` | the page, as in any `in-frame` |
 
 A point or box in a frame is mapped out one holding element at a time
@@ -53,6 +53,14 @@ A point or box in a frame is mapped out one holding element at a time
 same questions are asked again: is the point in the window, does something
 lie over it, is the frame shown at all. Scrolling into view does the same,
 from the inside out.
+
+The browser hands input on by what its compositor drew last, which after a
+scroll is still the page around the frame, however many frames the renderers
+have drawn since. So the pointer is sent first (`arrive`), again until the
+frame's document hears it, and only then the button or the wheel. A tap has no
+such pointer: whether it came is asked afterwards, and one that did not ends
+the step. A frame outside the window is not drawn either, not even for a
+capture beyond the window: the page is scrolled there for a target's picture.
 
 ## The guards
 
@@ -90,3 +98,7 @@ each key and what an editor holds is read back after, but a hostile
 same-site frame that takes the focus in between gets that text. The same
 holds of the page and any frame it embeds. `fill` of a plain field is not
 affected: it sets the value in the document it read, and no key is sent.
+
+A frame of another origin inside a closed shadow root is not told from an
+element of that root, so a `press` without `on=` while it has the focus goes
+there.

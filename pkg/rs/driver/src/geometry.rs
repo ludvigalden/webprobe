@@ -381,8 +381,47 @@ impl CdpPage {
         Ok(())
     }
 
-    /// The bare capture: the PNG bytes of exactly one scope.
+    /// The PNG bytes of exactly one scope. The browser draws a frame of
+    /// another origin only within the page's window, so what a block in one
+    /// shows is brought there for the capture and the page put back.
     fn capture(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
+        let Shot::Rect(x, y, width, height) = shot else {
+            return self.capture_bare(shot);
+        };
+        if !self.is_abroad() {
+            return self.capture_bare(shot);
+        }
+        let moved = !self.in_window(*x, *y, *width, *height);
+        let held = if moved {
+            let script = format!(
+                "(()=>{{const w=window,d=document.documentElement,p=[w.scrollX,w.scrollY];\
+                 w.scrollTo({{left:{x}+{width}/2-d.clientWidth/2,top:{y}+{height}/2-w.innerHeight/2,\
+                 behavior:'instant'}});return JSON.stringify(p);}})()"
+            );
+            Some(self.on_page(|page| page.evaluate_json(&script))?)
+        } else {
+            None
+        };
+        let answer = if moved && !self.in_window(*x, *y, *width, *height) {
+            Err(PageError::ScreenshotFailed(format!(
+                "the area is {width}x{height}, larger than the window, and the browser draws a \
+                 frame of another origin only within it: a larger viewport shows it whole"
+            )))
+        } else {
+            self.next_frame()
+                .and_then(|()| self.next_frame())
+                .and_then(|()| self.capture_bare(shot))
+        };
+        if let Some(held) = held {
+            let back = format!(
+                "(p=>{{window.scrollTo({{left:p[0],top:p[1],behavior:'instant'}});return '1';}})({held})"
+            );
+            self.on_page(|page| page.evaluate_json(&back))?;
+        }
+        answer
+    }
+
+    fn capture_bare(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
         let mut params = json!({ "format": "png" });
         match shot {
             Shot::Viewport => {}

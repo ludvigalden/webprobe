@@ -1,0 +1,22 @@
+// What the first step in a frame below the window shows and points at: the
+// browser draws such a frame, and hands it input, only once it is in view.
+probe "frame-abroad-seen" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            screenshot as=dark target="css=#dark"
+            wheel "css=#long" 0 60
+            mouse-path "css=#over" steps=3
+            wait-text "css=#log" eq "wheel;over;"
+            click "css=#same"
+            tap "css=#same"
+        }
+        pixels "${dark}" luminance as=dark-mean
+        expect "${dark-mean}" lt 0.05
+    }
+}

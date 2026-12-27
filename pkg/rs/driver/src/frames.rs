@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, PageError, frame_gone, frame_mark};
+use crate::page::{CdpPage, OWN, PageError, frame_gone, frame_mark};
 use crate::session::Session;
 
 /// How often a frame still on its way is looked at.
@@ -361,23 +361,25 @@ impl CdpPage {
 
     /// Scroll a point of the current window into the page's, in every
     /// document around the frames of other origins. In a `round` after a
-    /// cover was found, each frame's element is put elsewhere first.
+    /// cover was found, the point is put elsewhere in each window.
     pub(crate) fn reveal_outside(
         &mut self,
         x: f64,
         y: f64,
         round: Option<&str>,
     ) -> Result<(), PageError> {
-        let put = round.map_or_else(String::new, |place| {
-            format!(
-                "M(e,'scrollIntoView',{{block:'{place}',inline:'nearest',behavior:'instant'}});"
-            )
-        });
+        // Away from the edges, where bars that stay put lie.
+        let put = match round {
+            None => "null",
+            Some("center") => "0.5",
+            Some("end") => "0.75",
+            Some(_) => "0.25",
+        };
         self.outward(
             (x, y),
             |_, (x, y), _| {
                 Ok(format!(
-                    "{{{OUT}{put}let n=e,at=()=>out([{x},{y}]);\
+                    "{{{OUT}let n=e,at=()=>out([{x},{y}]);\
                      for(;;){{const d=P(n,'ownerDocument'),w=d.defaultView;\
                      const up=c=>P(c,'assignedSlot')||P(c,'parentElement')||M(c,'getRootNode').host||null;\
                      for(let c=up(n);c&&c!==d.body&&c!==d.documentElement;c=up(c)){{\
@@ -386,7 +388,7 @@ impl CdpPage {
                      const h=p<b.left||p>=b.right?p-(b.left+b.right)/2:0,v=q<b.top||q>=b.bottom?q-(b.top+b.bottom)/2:0;\
                      if(h||v)M(c,'scrollBy',{{left:h,top:v,behavior:'instant'}});}}\
                      const [p,q]=at();\
-                     const h=p<0||p>=w.innerWidth?p-w.innerWidth/2:0,v=q<0||q>=w.innerHeight?q-w.innerHeight/2:0;\
+                     const h=p<0||p>=w.innerWidth?p-w.innerWidth/2:0,v=q<0||q>=w.innerHeight||{put}?q-w.innerHeight*({put}||0.5):0;\
                      if(h||v)w.scrollBy({{left:h,top:v,behavior:'instant'}});\
                      const k=w!==w.parent&&w.frameElement;const got=at();\
                      if(!k)return JSON.stringify({{x:got[0],y:got[1]}});\
@@ -469,11 +471,15 @@ impl CdpPage {
             return Ok(());
         }
         self.gate(Capability::Keyboard)?;
-        let asked = "(()=>{const a=document.activeElement;\
-             return JSON.stringify(document.hasFocus()\
-             &&!(a&&/^i?frame$/i.test(a.tagName)&&!a.contentDocument));})()";
+        // Down the frames it can read: one it cannot is another origin's.
+        let asked = format!(
+            "(()=>{{{OWN}let d=document;if(!d.hasFocus())return'0';\
+             for(;;){{const a=Focus(d).pop();\
+             if(!a||!/^i?frame$/i.test(P(a,'tagName')))return'1';\
+             if(!(d=P(a,'contentDocument')))return'0';}}}})()"
+        );
         let until = Instant::now() + FOCUS_CAP;
-        while self.evaluate_json(asked)?.as_bool() != Some(true) {
+        while self.evaluate_json(&asked)?.as_i64() != Some(1) {
             if Instant::now() >= until {
                 return Err(PageError::NoEffect(
                     "the frame the block is in does not have the focus, so no key was sent: focus \

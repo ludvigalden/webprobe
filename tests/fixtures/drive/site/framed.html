@@ -7,6 +7,8 @@
 <select id="pick"><option>one<option>two</select>
 <div id="note" contenteditable>old words</div>
 <div id="over">over</div>
+<div id="dark" style="width: 40px; height: 20px; background: #000"></div>
+<div id="long" style="width: 100px; height: 60px; overflow: auto"><div style="height: 900px">long</div></div>
 <p id="log"></p>
 <iframe id="same" src="framed-inner.html"></iframe>
 <iframe id="back"></iframe>
@@ -42,6 +44,7 @@
   button("load", () => fetch("data.json").then((answer) => answer.text()).then((text) => told(`got ${text.trim()}`), () => told("refused")));
   button("leak", () => fetch("http://elsewhere.invalid/hit").then(() => told("leaked"), () => told("refused")));
   over.onmouseenter = (event) => event.isTrusted && told("over");
+  long.onwheel = (event) => event.isTrusted && !long.dataset.told && told(long.dataset.told = "wheel");
   file.onchange = () => told(file.files[0].name);
   field.oninput = () => {
     console.log(`held ${field.value}`);

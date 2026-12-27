@@ -1930,9 +1930,11 @@ exec-editor-secret-parts-webkit mode=exec doc=editor-secret class=full page=edit
 # the same (one it shares): entered on chromium with every guard of the page's,
 # left for good with its document, and refused by name on the other engines.
 exec-frame-abroad-site-full mode=exec doc=frame-abroad class=full args=--set,frame=site exit=0 serves=2
+exec-frame-abroad-seen-site-full mode=exec doc=frame-abroad-seen class=full args=--set,frame=site exit=0 serves=2
 exec-frame-abroad-network-site-full mode=exec doc=frame-abroad-network class=full args=--set,frame=site exit=1 serves=2 stdout=log=got%20{%20"name":%20"worked%20out"%20};asked%20false;
 exec-frame-abroad-secret-site-full mode=exec doc=frame-abroad-secret class=full args=--set,frame=site exit=1 serves=2 env=FRAME_SECRET:quiet%20%20harbour%20'of'%20lanterns secret=harbour,lanterns
 exec-frame-abroad-keys-site-full mode=exec doc=frame-abroad-keys class=full args=--set,frame=site exit=3 serves=2 codes=action-no-effect stdout=does%20not%20have%20the%20focus
+exec-frame-abroad-keys-deep-site-full mode=exec doc=frame-abroad-keys-deep class=full args=--set,frame=site exit=3 serves=2 codes=action-no-effect stdout=does%20not%20have%20the%20focus
 exec-frame-abroad-remove-site-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=site,--set,act=remove exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now
 exec-frame-abroad-leave-site-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=site,--set,act=leave exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now
 exec-frame-abroad-swap-site-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=site,--set,act=swap exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now
@@ -1944,9 +1946,11 @@ exec-frame-abroad-throw-site-full mode=exec doc=frame-abroad-guards class=full a
 exec-frame-abroad-refused-site-firefox mode=exec doc=frame-abroad-refused class=full args=--set,frame=site,--engine,firefox exit=3 serves=2 codes=locator-zero stdout=firefox%20does%20not
 exec-frame-abroad-refused-site-webkit mode=exec doc=frame-abroad-refused class=full args=--set,frame=site,--engine,webkit exit=3 serves=2 codes=locator-zero stdout=webkit%20does%20not
 exec-frame-abroad-origin-full mode=exec doc=frame-abroad class=full args=--set,frame=origin exit=0 serves=2
+exec-frame-abroad-seen-origin-full mode=exec doc=frame-abroad-seen class=full args=--set,frame=origin exit=0 serves=2
 exec-frame-abroad-network-origin-full mode=exec doc=frame-abroad-network class=full args=--set,frame=origin exit=1 serves=2 stdout=log=got%20{%20"name":%20"worked%20out"%20};asked%20false;
 exec-frame-abroad-secret-origin-full mode=exec doc=frame-abroad-secret class=full args=--set,frame=origin exit=1 serves=2 env=FRAME_SECRET:quiet%20%20harbour%20'of'%20lanterns secret=harbour,lanterns
 exec-frame-abroad-keys-origin-full mode=exec doc=frame-abroad-keys class=full args=--set,frame=origin exit=3 serves=2 codes=action-no-effect stdout=does%20not%20have%20the%20focus
+exec-frame-abroad-keys-deep-origin-full mode=exec doc=frame-abroad-keys-deep class=full args=--set,frame=origin exit=3 serves=2 codes=action-no-effect stdout=does%20not%20have%20the%20focus
 exec-frame-abroad-remove-origin-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=origin,--set,act=remove exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now
 exec-frame-abroad-leave-origin-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=origin,--set,act=leave exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now
 exec-frame-abroad-swap-origin-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=origin,--set,act=swap exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now

@@ -972,7 +972,8 @@ macro_rules! hit_point {
          const bare=!M(e,'getClientRects').length,within=bare||P(e,'tagName')==='g'?\
          [...M(e,'querySelectorAll','*')].slice(0,100).flatMap(parts):[];\
          const found=[...(bare?[]:[whole,seen]),...parts(e),...within].find(own);if(found)return found;\
-         return bare?[-1,-1]:at(whole)?whole:seen;};"
+         return bare?[-1,-1]:at(whole)?whole:seen;};\
+         const frames=(e,p)=>{const h=at(p);return !!h&&/^i?frame$/i.test(P(h,'tagName'));};"
     };
 }
 
@@ -2484,7 +2485,7 @@ impl CdpPage {
              const came=v=>{if(!v.isTrusted||g.wpDown.up)return;g.wpDown.up=1;const path=v.composedPath(),h=path[0];\
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&!own(h))g.wpDown.lost=h.nodeType===1?name(h):'the page';};\
-             const down={off:()=>{w.removeEventListener('mousedown',heard,true);\
+             const down={seen:frames(e,hit(e))?1:0,off:()=>{w.removeEventListener('mousedown',heard,true);\
              w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
              Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
              w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
@@ -2682,6 +2683,76 @@ impl CdpPage {
         // It hears, so nothing asks again until the next handover.
         self.handed.remove(&page.session_id);
         Ok(())
+    }
+
+    /// Send the pointer to a point of `target` in a frame of another origin,
+    /// until the frame hears it there. The browser hands input on by what it
+    /// drew last: right after a scroll that is still the page around the
+    /// frame, which would take a click or a wheel in the frame's stead.
+    fn arrive(&mut self, target: &str, x: f64, y: f64) -> Result<(), PageError> {
+        if !self.is_abroad() {
+            return Ok(());
+        }
+        self.watch(target, "mousemove")?;
+        let until = Instant::now() + HOVER_ARRIVES;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            for x in [x + 1.0, x] {
+                self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+            }
+            // The page can keep the event from webprobe, not the state; that
+            // one may still be of an earlier place, so it counts later.
+            if self.watched(tries > 3)? {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err(PageError::NoEffect(format!(
+                    "{target} does not get the pointer there: the browser gives it to the page \
+                     around the frame, so nothing was done"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Listen in the document of `target` for the next `event` of a person's.
+    fn watch(&mut self, target: &str, event: &str) -> Result<(), PageError> {
+        self.act_checked(
+            target,
+            &concat!(
+                "{",
+                hit_point!(),
+                "const g=globalThis,w=P(e,'ownerDocument').defaultView;\
+                 if(Object.hasOwn(g,'wpCame'))g.wpCame.off();\
+                 const p=hit(e),h=at(p),c={n:0,h:h||e,f:frames(e,p),off:()=>w.removeEventListener('EVENT',on,true)};\
+                 const on=v=>{if(v.isTrusted)c.n=1;};\
+                 Object.defineProperty(g,'wpCame',{value:c,configurable:true});\
+                 w.addEventListener('EVENT',on,{capture:true,passive:true});\
+                 return JSON.stringify({v:1});}"
+            )
+            .replace("EVENT", event),
+        )
+        .map(|_| ())
+    }
+
+    /// Whether that event came; with `state`, or where a frame lies at the
+    /// point, whether the pointer is known to be over what lies there.
+    fn watched(&mut self, state: bool) -> Result<bool, PageError> {
+        let page = self.here()?;
+        let answer = page
+            .evaluate_in_world(
+                json!({
+                    "expression": format!(
+                        "(c=>{{const v=!!c&&(!!c.n||(c.f||{state})&&c.h.matches(':hover'));\
+                         if(v)c.off();return v;}})(Object.hasOwn(globalThis,'wpCame')&&globalThis.wpCame)"
+                    ),
+                    "returnByValue": true,
+                }),
+                CALL_TIMEOUT,
+            )
+            .map_err(backend)?;
+        Ok(answer.pointer("/result/value").and_then(Json::as_bool) == Some(true))
     }
 
     /// What got the click just dispatched, where the target moved from
@@ -4453,6 +4524,7 @@ impl BrowserDriver for CdpPage {
             Ok(format!("{said}{held}"))
         } else {
             let (x, y, mut over, read) = self.reached(target, wait)?;
+            self.arrive(target, x, y)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
             let missed = self.missed(target, button);
             let held = self.held_form(&read).unwrap_or_default();
@@ -4844,6 +4916,9 @@ impl BrowserDriver for CdpPage {
                 Over::Cover(why) => format!("; {why} there and got the click"),
                 Over::Clear => String::new(),
             };
+            if over.is_empty() {
+                self.arrive(target, x, y)?;
+            }
             self.dispatch_click(x, y, Button::Left, 1, &[])?;
             over
         };
@@ -4860,6 +4935,10 @@ impl BrowserDriver for CdpPage {
         self.gate(Capability::PointerCoordinate)?;
         self.heard(Some(target))?;
         let (x, y, around, _) = self.reached(target, wait)?;
+        let abroad = self.is_abroad();
+        if abroad {
+            self.watch(target, "pointerdown")?;
+        }
         let page = self.session()?;
         page.call(
             "Input.dispatchTouchEvent",
@@ -4872,6 +4951,18 @@ impl BrowserDriver for CdpPage {
         )
         .map_err(backend)?;
         self.pointer = (x, y);
+        // A tap leaves no pointer to look for. One that took the frame away
+        // came.
+        let until = Instant::now() + HOVER_ARRIVES;
+        while abroad && !self.watched(false).unwrap_or(true) {
+            if Instant::now() >= until {
+                return Err(PageError::NoEffect(format!(
+                    "{target} was not seen to get the tap: the browser gave it to the page \
+                     around the frame, or it moved"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         self.doubtful = !around.is_empty();
         Ok(format!("tapped {target} at {x:.0},{y:.0}{around}"))
     }
@@ -5063,6 +5154,7 @@ impl BrowserDriver for CdpPage {
                 json!({ "type": "mouseMoved", "x": from_x + (x - from_x) * share, "y": from_y + (y - from_y) * share }),
             )?;
         }
+        self.arrive(target, x, y)?;
         self.next_frame()?;
         Ok(format!(
             "moved to {target} at {x:.0},{y:.0} over {steps} step(s)"
@@ -5073,6 +5165,7 @@ impl BrowserDriver for CdpPage {
         self.gate(Capability::PointerCoordinate)?;
         self.scroll_into_view(target)?;
         let (x, y) = self.center(target)?;
+        self.arrive(target, x, y)?;
         self.mouse(
             x,
             y,
