@@ -1,0 +1,12 @@
+// A long text goes in key by key on firefox, in more calls than one.
+probe "editor-long" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        text "css=[id=long]" as=long
+        fill "css=[id=plain]" "${long}"
+        text "css=[id=plain]" as=plain
+        expect "${plain}" contains "ipsum end"
+    }
+}

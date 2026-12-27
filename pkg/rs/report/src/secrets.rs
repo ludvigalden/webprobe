@@ -57,6 +57,9 @@ impl SecretSource {
 /// secrecy, and scrubbing it would shred every line of output.
 pub const SECRET_FLOOR: usize = 4;
 
+/// How often a text is scrubbed before what is left in it fails the run.
+const PASSES: usize = 4;
+
 /// What redaction leaves behind where a secret occurred inside a longer
 /// string.
 const SCRUBBED: &str = "«redacted»";
@@ -145,6 +148,11 @@ impl SecretVault {
     /// Record a value derived by interpolating `name`.
     pub fn taint(&self, name: &str, derived: &str) -> bool {
         self.lock().taint(name, derived)
+    }
+
+    /// Record what an editor made of `value`: see [`Secrets::respell`].
+    pub fn respell(&self, value: &str, held: &str) {
+        self.lock().respell(value, held);
     }
 
     /// How many secrets are bound.
@@ -330,6 +338,7 @@ impl Secrets {
         for text in lines_of(value) {
             // A line a marker holds would fail every redaction.
             if !marker.contains(&text) && !self.forms.iter().any(|form| form.text == text) {
+                self.push_letters(name, &text);
                 self.forms.push(Form {
                     name: name.to_owned(),
                     text,
@@ -350,6 +359,28 @@ impl Secrets {
         }
         self.push_forms(name, derived);
         true
+    }
+
+    /// Record what an editor holds for a `value` it was given: where that
+    /// holds a secret, so does what the editor made of it, in signs no rule
+    /// here foresees.
+    pub fn respell(&mut self, value: &str, held: &str) {
+        let held = held.trim();
+        if held.len() < SECRET_FLOOR || held == value {
+            return;
+        }
+        let text = spelling::Text::new(value);
+        let mut names: Vec<String> = self
+            .values
+            .iter()
+            .filter(|known| spelling::occurs(&text, &known.letters))
+            .map(|known| known.name.clone())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            self.push_forms(&name, held);
+        }
     }
 
     /// How many secrets are bound; their names and values never leave
@@ -395,15 +426,7 @@ impl Secrets {
         let bare = encoded.trim_end_matches('=').to_owned();
         let safe = |text: &str| text.replace('+', "-").replace('/', "_");
         texts.extend([safe(&encoded), safe(&bare), encoded, bare]);
-        let letters = spelling::letters(value);
-        if !letters.is_empty() && !self.values.iter().any(|known| known.letters == letters) {
-            self.values.push(Spelled {
-                name: name.to_owned(),
-                letters,
-            });
-            self.values
-                .sort_by_key(|known| std::cmp::Reverse(known.letters.len()));
-        }
+        self.push_letters(name, value);
         for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
@@ -412,6 +435,19 @@ impl Secrets {
                 });
                 self.generation += 1;
             }
+        }
+    }
+
+    /// `value` to be found however its characters are escaped.
+    fn push_letters(&mut self, name: &str, value: &str) {
+        let letters = spelling::letters(value);
+        if !letters.is_empty() && !self.values.iter().any(|known| known.letters == letters) {
+            self.values.push(Spelled {
+                name: name.to_owned(),
+                letters,
+            });
+            self.values
+                .sort_by_key(|known| std::cmp::Reverse(known.letters.len()));
         }
     }
 
@@ -429,9 +465,16 @@ impl Secrets {
     }
 
     fn spelled_in(&self, text: &str) -> bool {
-        self.values
-            .iter()
-            .any(|value| spelling::occurs(text, &value.letters))
+        // A marker is no spelling of a secret that reads as a word of it.
+        self.split_markers(text)
+            .into_iter()
+            .filter(|(marker, _)| !marker)
+            .any(|(_, part)| {
+                let part = spelling::Text::new(part);
+                self.values
+                    .iter()
+                    .any(|value| spelling::occurs(&part, &value.letters))
+            })
     }
 
     /// The name of the secret whose form or spelling the whole text is.
@@ -479,10 +522,21 @@ impl Secrets {
         }
         if let Some(name) = self.named_by(text) {
             *text = format!("«secret:{name}»");
-        } else {
+            return self.read_back(text);
+        }
+        // What is scrubbed may close a tag or a quote that hid another.
+        for _ in 0..PASSES {
             let mut found: Vec<(usize, usize)> = Vec::new();
-            for value in &self.values {
-                found.extend(spelling::ranges(text, &value.letters));
+            let mut from = 0;
+            for (marker, part) in self.split_markers(text) {
+                if !marker {
+                    let part = spelling::Text::new(part);
+                    for value in &self.values {
+                        let ranges = spelling::ranges(&part, &value.letters);
+                        found.extend(ranges.into_iter().map(|(at, to)| (from + at, from + to)));
+                    }
+                }
+                from += part.len();
             }
             for form in self.forms.iter().filter(|form| !form.text.is_empty()) {
                 let at = text.match_indices(&form.text);
@@ -509,7 +563,14 @@ impl Secrets {
             }
             out.push_str(&text[kept..]);
             *text = out;
+            if !self.found_in_text(text) {
+                return Ok(());
+            }
         }
+        Err(RedactionFailed)
+    }
+
+    fn read_back(&self, text: &str) -> Result<(), RedactionFailed> {
         if self.found_in_text(text) {
             return Err(RedactionFailed);
         }
@@ -1123,7 +1184,8 @@ fn lines_of(value: &str) -> Vec<String> {
 
 /// How webprobe's own reads and a browser write a value that holds blanks
 /// or stands in a host name: a text read makes one space of every run of
-/// blanks, an address drops the line breaks, a host is written small.
+/// blanks, an address drops the line breaks, a host is written small, and
+/// an editor that makes a paragraph of each word leaves none between them.
 fn respelled(value: &str) -> Vec<String> {
     let one_space = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let no_breaks: String = value
@@ -1134,6 +1196,10 @@ fn respelled(value: &str) -> Vec<String> {
     // was not under it: two words of it are still no chance match.
     let shorter = value.len() >= FLOOR;
     let mut spelled = vec![no_breaks];
+    let no_blanks: String = value.split_whitespace().collect();
+    if no_blanks.len() >= 8 {
+        spelled.push(no_blanks);
+    }
     if value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))

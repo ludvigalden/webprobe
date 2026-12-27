@@ -3923,7 +3923,11 @@ impl Interp<'_, '_> {
             Step::Fill { target, value, .. } => match (self.interp(target), self.interp(value)) {
                 (Ok(target), Ok(value)) => {
                     let wait = self.step_bound(&info).min(ACTIONABLE_WAIT);
-                    self.driver.fill(&target, &value, wait)
+                    let done = self.driver.fill(&target, &value, wait);
+                    for held in self.driver.take_held() {
+                        self.vault.respell(&value, &held);
+                    }
+                    done
                 }
                 (Err(why), _) | (_, Err(why)) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);

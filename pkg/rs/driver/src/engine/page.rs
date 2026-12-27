@@ -40,6 +40,11 @@ pub struct EnginePage {
     parked: Vec<(String, String)>,
     frames: Vec<String>,
     viewport: Option<(u64, u64, Option<String>)>,
+    /// Whether the last action did what the document says and yet not all a
+    /// reader would take it for.
+    doubtful: bool,
+    /// What an editor holds after a `fill`, until the run has asked.
+    held: Vec<String>,
     shared_profile: bool,
     /// The armed cancellation cell; untripped until a session abort
     /// source trips it. One-shot runs keep the fresh cell.
@@ -119,6 +124,8 @@ impl EnginePage {
             parked: Vec::new(),
             frames: Vec::new(),
             viewport: None,
+            doubtful: false,
+            held: Vec::new(),
             shared_profile: false,
             cancel: crate::cancel::Cancel::new(),
         }
@@ -330,6 +337,12 @@ impl EnginePage {
         outcome.map_err(PageError::Backend)
     }
 
+    fn fill_editable(&mut self, target: &str, value: &str) -> Result<String, PageError> {
+        let said = crate::editable::fill(self, target, value)?;
+        self.doubtful = said.is_some();
+        Ok(crate::page::filled(target, said))
+    }
+
     fn insert_text(&mut self, text: &str) -> Result<(), PageError> {
         let page = self.page()?.to_owned();
         let outcome = match &mut self.adapter {
@@ -394,6 +407,43 @@ impl EnginePage {
             Adapter::Webkit(wk) => wk.set_viewport(&self.driver.transport, &page, width, height),
         };
         outcome.map_err(PageError::Backend)
+    }
+}
+
+impl crate::editable::Editor for EnginePage {
+    fn over(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
+        self.act_checked(target, body)
+    }
+
+    fn ask(&mut self, script: &str) -> Result<Json, PageError> {
+        self.evaluate_json(script)
+    }
+
+    fn put(&mut self, text: &str) -> Result<(), PageError> {
+        self.insert_text(text)
+    }
+
+    fn new_line(&mut self) -> Result<(), PageError> {
+        let page = self.page()?.to_owned();
+        match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi
+                .new_line(&self.driver.transport, &page)
+                .map_err(PageError::Backend),
+            Adapter::Webkit(_) => self.insert_text("\n"),
+        }
+    }
+
+    fn puts_lines(&self) -> bool {
+        // Firefox's protocol types keys, one a character.
+        matches!(self.adapter, Adapter::Webkit(_))
+    }
+
+    fn holds(&mut self, text: String) {
+        self.held.push(text);
+    }
+
+    fn erase(&mut self) -> Result<(), PageError> {
+        self.key_raw("\u{E017}")
     }
 }
 
@@ -1069,9 +1119,12 @@ impl BrowserDriver for EnginePage {
             crate::page::unsettable(target, &at, Some(&field))
         });
         let read = self.act_checked(target, crate::page::FIELD_STATE)?;
-        crate::page::fillable(target, &read, true)?;
+        crate::page::fillable(target, &read)?;
         if let Some(why) = kept {
             return Err(crate::page::not_set(&why));
+        }
+        if !crate::page::holds_value(&read) {
+            return self.fill_editable(target, value);
         }
         let refuses = crate::page::FIELD_REFUSES.replace("VALUE", &crate::interact::quote(value)?);
         let asked = self.act_checked(target, &refuses)?;
@@ -1090,7 +1143,10 @@ impl BrowserDriver for EnginePage {
             crate::page::unsettable(target, &Json::Null, Some(&field))
         });
         let read = self.act_checked(target, crate::page::FIELD_STATE)?;
-        crate::page::fillable(target, &read, true)?;
+        crate::page::fillable(target, &read)?;
+        if !crate::page::holds_value(&read) {
+            return self.fill_editable(target, value);
+        }
         if read.get("c").and_then(Json::as_bool) == Some(true) {
             let set = self.act_checked(target, &SET_OWN.replace("VALUE", &quoted))?;
             if set.get("t").is_some() {
@@ -1146,6 +1202,14 @@ impl BrowserDriver for EnginePage {
         }
         self.opened()?;
         Ok(format!("pressed {}", keys.join("+")))
+    }
+
+    fn take_doubt(&mut self) -> bool {
+        std::mem::take(&mut self.doubtful)
+    }
+
+    fn take_held(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.held)
     }
 
     fn take_refused(&mut self) -> Option<String> {

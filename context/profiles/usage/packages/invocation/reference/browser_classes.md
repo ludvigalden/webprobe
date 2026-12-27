@@ -166,8 +166,9 @@ no `console.assert`, so webprobe has a failed one written as
 `console.error`; keys go to the focused
 element, but type nothing into a field of a shadow root or one that takes
 a date or a color (`action-no-effect`; `fill` sets it), and more than
-`maxlength` lets a person type; in a `contenteditable` text goes to the
-front of what is there and `End` and the arrows move nothing, and an `e`
+`maxlength` lets a person type; in a `contenteditable` a `press`ed text
+goes to the front of what is there and `End` and the arrows move nothing
+(`fill` replaces it, as on full), and an `e`
 in a number field drops what was typed before it: use full for both; `wait … visible` and `wait … hidden` are judged from the
 element's connection and its `display`/`visibility` cascade, the same
 rule on both classes; `text` is whitespace-normalised `textContent` on

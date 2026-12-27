@@ -456,6 +456,11 @@ pub trait BrowserDriver {
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel);
     /// Take the run's secrets out of a page's words before they are cut.
     fn arm_redaction(&mut self, _redact: crate::transport::Redact) {}
+    /// What an editor made of the text the last `fill` gave it, in its own
+    /// signs: the run hides it as it hides that text.
+    fn take_held(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     /// Open the run's next browser context: the jar and the pages of
     /// the block that follows belong to it. One context at a time —
     /// a context opened while another is live is refused.
@@ -1201,6 +1206,8 @@ pub struct CdpPage {
     pub(crate) pointer: (f64, f64),
     /// Whether the last action did what a person could not have.
     doubtful: bool,
+    /// What an editor holds after a `fill`, until the run has asked.
+    held: Vec<String>,
     /// Whether a capture past the window took the page's scrollbar.
     pub(crate) beyond: bool,
     /// When the last few `download` steps began.
@@ -1365,6 +1372,7 @@ impl CdpPage {
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             doubtful: false,
+            held: Vec::new(),
             beyond: false,
             downloads: VecDeque::new(),
             unanswered: false,
@@ -3041,10 +3049,12 @@ pub(crate) const UNLOCK: &str = "if(e.readOnly===true&&!M(e,'matches',':disabled
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
-     v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
+     v:'value' in e&&!(P(e,'isContentEditable')&&M(e,'hasAttribute','contenteditable')\
+     &&!/^(input|textarea|select)$/i.test(P(e,'tagName')))&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
      /^(button|submit|reset|image|checkbox|radio|file)$/.test(e.type)),\
-     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true&&!/^(range|color)$/.test(e.type),\
+     f:/^input$/i.test(e.tagName)&&e.type==='file',h:!!P(e,'isContentEditable')||\
+     !!M(e,'closest','[inert]')&&!!M(e,'closest','[contenteditable]:not([contenteditable=false i])'),c:C(e),r:e.readOnly===true&&!/^(range|color)$/.test(e.type),\
      d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined,\
      m:e.minLength>0?e.minLength:undefined});";
 
@@ -3134,16 +3144,10 @@ pub(crate) fn not_refused(target: &str, asked: &Json) -> Result<(), PageError> {
 }
 
 /// Refuse a `fill` the element cannot take: one that holds no value, or a
-/// locked one. `typed` is where the engine types as a person does.
-pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), PageError> {
+/// locked one.
+pub(crate) fn fillable(target: &str, read: &Json) -> Result<(), PageError> {
     let is = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
-    if !is("v") && !(typed && is("h")) {
-        if is("h") {
-            return Err(PageError::NoEffect(format!(
-                "{target} is an editable element, not a field: `fill` does not write one, `press` \
-                 types into it"
-            )));
-        }
+    if !is("v") && !is("h") {
         if is("f") {
             return Err(PageError::NoEffect(format!(
                 "{target} is a file field: `upload` gives it a file"
@@ -3158,6 +3162,55 @@ pub(crate) fn fillable(target: &str, read: &Json, typed: bool) -> Result<(), Pag
             "{target} takes no text: it is {why}"
         ))),
         None => Ok(()),
+    }
+}
+
+/// Whether the element of a [`FIELD_STATE`] read holds a value; one that
+/// [`fillable`] passed without it is an editable element.
+pub(crate) fn holds_value(read: &Json) -> bool {
+    read.get("v").and_then(Json::as_bool) == Some(true)
+}
+
+/// The words for an editable element that was filled.
+pub(crate) fn filled(target: &str, said: Option<&str>) -> String {
+    match said {
+        Some(said) => format!("filled {target}, {said}"),
+        None => format!("filled {target}"),
+    }
+}
+
+impl crate::editable::Editor for CdpPage {
+    fn over(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
+        self.act_checked(target, body)
+    }
+
+    fn ask(&mut self, script: &str) -> Result<Json, PageError> {
+        self.evaluate_json(script)
+    }
+
+    fn put(&mut self, text: &str) -> Result<(), PageError> {
+        self.session()?
+            .call("Input.insertText", json!({ "text": text }))
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    fn new_line(&mut self) -> Result<(), PageError> {
+        self.press(&["Shift+Enter".to_owned()], None)?;
+        Ok(())
+    }
+
+    fn puts_lines(&self) -> bool {
+        !self.light()
+    }
+
+    fn holds(&mut self, text: String) {
+        self.held.push(text);
+    }
+
+    fn erase(&mut self) -> Result<(), PageError> {
+        self.press(&["Delete".to_owned()], None)?;
+        Ok(())
     }
 }
 
@@ -4403,9 +4456,15 @@ impl BrowserDriver for CdpPage {
             act = Self::act_in_page;
             read = act(self, target, FIELD_STATE)?;
         }
-        fillable(target, &read, self.light())?;
+        fillable(target, &read)?;
         if let Some(why) = kept {
             return Err(not_set(&why));
+        }
+        if !holds_value(&read) {
+            self.heard(Some(target))?;
+            let said = crate::editable::fill(self, target, value)?;
+            self.doubtful = said.is_some();
+            return Ok(filled(target, said));
         }
         let quoted = quote(value)?;
         // The focus comes first, and what follows finds the field again: a
@@ -4422,7 +4481,12 @@ impl BrowserDriver for CdpPage {
             unsettable(target, &Json::default(), Some(&field))
         });
         let read = act(self, target, FIELD_STATE)?;
-        fillable(target, &read, self.light())?;
+        fillable(target, &read)?;
+        if !holds_value(&read) {
+            let said = crate::editable::fill(self, target, value)?;
+            self.doubtful = said.is_some();
+            return Ok(filled(target, said));
+        }
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
         not_refused(target, &asked)?;
         // Typing asks the page first, and a page that says no to a
@@ -4444,14 +4508,9 @@ impl BrowserDriver for CdpPage {
             self.session()?
                 .call("LP.fillNode", json!({ "nodeId": node, "text": value }))
                 .map_err(|error| match error {
-                    Error::Protocol(why) if why.contains("InvalidParam") => {
-                        // Neither class fills an editable element.
-                        let editable = read.get("h").and_then(Json::as_bool) == Some(true);
-                        let hint = if editable { "" } else { "; class full may" };
-                        PageError::NoEffect(format!(
-                            "{target} is nothing the light class can fill{hint}"
-                        ))
-                    }
+                    Error::Protocol(why) if why.contains("InvalidParam") => PageError::NoEffect(
+                        format!("{target} is nothing the light class can fill; class full may"),
+                    ),
                     other => backend(other),
                 })?;
             // A field may take none of it, as one of a color does a name.
@@ -4519,6 +4578,10 @@ impl BrowserDriver for CdpPage {
 
     fn take_doubt(&mut self) -> bool {
         std::mem::take(&mut self.doubtful)
+    }
+
+    fn take_held(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.held)
     }
 
     fn take_refused(&mut self) -> Option<String> {

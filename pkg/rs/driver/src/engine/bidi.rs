@@ -405,6 +405,19 @@ impl Bidi {
         Self::perform(t, page, actions)
     }
 
+    /// Shift+Enter: a new line, where Enter alone may send a message.
+    pub(crate) fn new_line(&mut self, t: &Transport, page: &str) -> Result<(), Error> {
+        let keys = [
+            ("keyDown", "\u{E008}"),
+            ("keyDown", "\u{E006}"),
+            ("keyUp", "\u{E006}"),
+            ("keyUp", "\u{E008}"),
+        ]
+        .map(|(kind, value)| json!({ "type": kind, "value": value }));
+        let actions = json!([{ "type": "key", "id": "webprobe", "actions": keys }]);
+        Self::perform(t, page, actions)
+    }
+
     /// Typing a string: one key sequence per character — firefox's BiDi
     /// has no insert-text command.
     pub(crate) fn insert_text(
@@ -413,14 +426,20 @@ impl Bidi {
         page: &str,
         text: &str,
     ) -> Result<(), Error> {
-        let mut seq = Vec::new();
-        for char in text.chars() {
-            let spelling = char.to_string();
-            seq.push(json!({ "type": "keyDown", "value": spelling }));
-            seq.push(json!({ "type": "keyUp", "value": spelling }));
+        // The keys of a long text take longer than one call may.
+        const KEYS: usize = 200;
+        let chars: Vec<char> = text.chars().collect();
+        for part in chars.chunks(KEYS) {
+            let mut seq = Vec::new();
+            for char in part {
+                let spelling = char.to_string();
+                seq.push(json!({ "type": "keyDown", "value": spelling }));
+                seq.push(json!({ "type": "keyUp", "value": spelling }));
+            }
+            let actions = json!([{ "type": "key", "id": "webprobe", "actions": seq }]);
+            Self::perform(t, page, actions)?;
         }
-        let actions = json!([{ "type": "key", "id": "webprobe", "actions": seq }]);
-        Self::perform(t, page, actions)
+        Ok(())
     }
 
     pub(crate) fn set_viewport(

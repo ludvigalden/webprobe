@@ -1,0 +1,9 @@
+rewrite rebase-2d36304b3411 mode=hook {
+    reason "rewritten by git rebase"
+    replace from="06203bbe2b9e18f3051614f1e3407210790c42cd" \
+            to="2d36304b341139e74ab86c6f5a6dcc5e23952718" committed="2026-12-27T01:05:07Z"
+    replace from="1a72f6de7cd8c1ee3b7a358628ead0db3474b638" \
+            to="89927358157cd6a710e724031062891f8edffd92" committed="2026-12-27T00:13:58Z"
+    replace from="9bc305ab94439290a20628378e1b0057b9bfc79a" \
+            to="a0f36b3e3a9f13794f4ffe40908043861cc20012" committed="2026-12-26T23:19:59Z"
+}

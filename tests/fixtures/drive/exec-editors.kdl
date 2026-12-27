@@ -1,0 +1,87 @@
+// Each kind of editable element takes the text in the place of what it
+// held, and the page hears what it hears of a person.
+probe "editors" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        fill "css=[id=plain]" "new text å€"
+        text "css=[id=plain]" as=plain
+        expect "${plain}" eq "new text å€"
+        text "css=[id=heard]" as=heard
+        expect "${heard}" contains "insertText"
+        expect "${heard}" not-contains "?"
+        fill "css=[id=plain]" "one\n\ntwo"
+        count "css=[id=plain] :is(div, br)" as=breaks
+        expect "${breaks}" ge 2
+        fill "css=[id=plain]" ""
+        text "css=[id=plain]" as=emptied
+        expect "${emptied}" eq ""
+        fill "css=[id=plain]" ""
+        fill "css=[id=bare]" "new text"
+        fill "css=[id=only]" "a \"b\"  c"
+        text "css=[id=only]" as=only
+        expect "${only}" eq "a \"b\" c"
+        fill "css=[id=paragraphs]" "new text"
+        text "css=[id=paragraphs]" as=paragraphs
+        expect "${paragraphs}" eq "new text"
+        // One paragraph of two.
+        fill "css=[id=lines] p~1" "new "
+        text "css=[id=lines]" as=lines
+        expect "${lines}" contains "two"
+        expect "${lines}" not-contains "one"
+        // The part no one can edit goes with the rest, as under a person's keys.
+        fill "css=[id=mention]" "new text"
+        text "css=[id=mention]" as=mention
+        expect "${mention}" eq "new text"
+        // Here the page keeps such a part, and the step says so.
+        fill "css=[id=fixed]" "new text"
+        text "css=[id=fixed]" as=fixed
+        expect "${fixed}" eq "new text 9:41"
+        fill "css=[id=rewrites]" "say \"it's\" -5 now"
+        text "css=[id=rewrites]" as=rewrites
+        expect "${rewrites}" eq "say “it’s” -5 now"
+        fill "css=[id=late]" "new text"
+        text "css=[id=late]" as=late
+        expect "${late}" eq "new text"
+        fill "css=[id=capitals]" "a **bold** text"
+        text "css=[id=capitals]" as=capitals
+        expect "${capitals}" eq "A BOLD TEXT"
+        fill "css=[id=oneline]" "one\ntwo"
+        text "css=[id=oneline]" as=oneline
+        expect "${oneline}" eq "onetwo"
+        fill "css=[id=holder]" "new text"
+        text "css=[id=holder]" as=holder
+        expect "${holder}" eq "new text"
+        fill "css=[id=holder]" ""
+        text "css=[id=holder]" as=hint
+        expect "${hint}" eq "Write here"
+        fill "css=[id=blank]" "new text"
+        text "css=[id=blank]" as=blank
+        expect "${blank}" eq "new text"
+        fill "css=[id=blank]" ""
+        fill "css=[id=blank]" "again"
+        // An editor with a `value` of its own is still filled as an editor.
+        fill "css=[id=valued]" "new text"
+        text "css=[id=valued]" as=valued
+        expect "${valued}" eq "new text"
+        fill "css=[id=twice]" "new"
+        text "css=[id=twice]" as=twice
+        expect "${twice}" eq "newnew"
+        // An emoji the editor draws as a picture.
+        fill "css=[id=picture]" "👍"
+        fill "css=[id=swapped]" "new text"
+        text "css=[id=swapped]" as=swapped
+        expect "${swapped}" eq "new text"
+        fill "css=[id=caret]" "new text"
+        text "css=[id=caret]" as=caret
+        expect "${caret}" eq "new text"
+        // The keyboard reaches what something lies over.
+        fill "css=[id=covered]" "new text"
+        fill "css=[id=custom]" "new text"
+        count "css=[id=custom] b" as=bold
+        expect "${bold}" eq 0
+        value "css=[id=other]" as=other
+        expect "${other}" eq "untouched"
+    }
+}

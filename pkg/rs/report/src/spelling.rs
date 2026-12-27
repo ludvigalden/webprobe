@@ -2,8 +2,11 @@
 //! may stand as itself or behind any of the usual escapes (an address's,
 //! a form's, HTML's, JSON's, a quoted string's), whatever its neighbours
 //! do: which ones an encoder escapes is its own choice, so a list of
-//! whole spellings is never complete.
+//! whole spellings is never complete. An editor also sets a character as
+//! another that reads the same (a blank that does not break, a curved
+//! quote, a capital), and puts elements of its own between them.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 /// The letters of `value` to look for. A line break is one letter,
@@ -21,7 +24,7 @@ pub(crate) fn letters(value: &str) -> Vec<char> {
 }
 
 /// Every stretch of `text` that spells `value`; they may overlap.
-pub(crate) fn ranges(text: &str, value: &[char]) -> Vec<(usize, usize)> {
+pub(crate) fn ranges(text: &Text<'_>, value: &[char]) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     follow(text, value, &mut |start, end| {
         found.push((start, end));
@@ -31,7 +34,7 @@ pub(crate) fn ranges(text: &str, value: &[char]) -> Vec<(usize, usize)> {
 }
 
 /// Whether `text` spells `value` anywhere.
-pub(crate) fn occurs(text: &str, value: &[char]) -> bool {
+pub(crate) fn occurs(text: &Text<'_>, value: &[char]) -> bool {
     let mut found = false;
     follow(text, value, &mut |_, _| {
         found = true;
@@ -40,32 +43,216 @@ pub(crate) fn occurs(text: &str, value: &[char]) -> bool {
     found
 }
 
+/// The characters a browser or an editor sets in place of one typed, and
+/// the one typed: blanks at an end or in a row, curved quotes, long dashes,
+/// three dots in one.
+const ALIKE: &[(char, &[char])] = &[
+    (' ', &['\u{a0}', '\u{2009}', '\u{202f}']),
+    ('\'', &['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']),
+    ('"', &['\u{201c}', '\u{201d}', '\u{201e}', '\u{201f}']),
+    (
+        '-',
+        &[
+            '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2015}', '\u{2212}',
+        ],
+    ),
+    ('.', &['\u{2026}']),
+];
+
+/// The characters no one sees, which an editor puts between two others.
+const UNSEEN: &[char] = &[
+    '\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}',
+];
+
+/// The characters that read as `letter` does, itself left out: those of
+/// [`ALIKE`], and the letter in the other case.
+fn alike(letter: char) -> impl Iterator<Item = char> {
+    fn one(mut cased: impl Iterator<Item = char>) -> Option<char> {
+        cased.next().filter(|_| cased.next().is_none())
+    }
+    let cased = [one(letter.to_lowercase()), one(letter.to_uppercase())];
+    ALIKE
+        .iter()
+        .filter(move |(typed, set)| *typed == letter || set.contains(&letter))
+        .flat_map(|(typed, set)| std::iter::once(*typed).chain(set.iter().copied()))
+        .chain(cased.into_iter().flatten())
+        .filter(move |other| *other != letter)
+}
+
+/// A text to look in, with its tags once one is asked for: many values are
+/// looked for in one text.
+pub(crate) struct Text<'a> {
+    text: &'a str,
+    tags: OnceCell<Vec<Tag>>,
+}
+
+/// Where a tag or a comment ends, and what it is.
+#[derive(Clone, Copy)]
+struct Tag {
+    at: usize,
+    end: usize,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// It marks a part of a line, as an editor does: `span`, `b`.
+    Inline,
+    /// It begins or ends a line: `p`, `br`.
+    Line,
+    Other,
+}
+
+impl<'a> Text<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            tags: OnceCell::new(),
+        }
+    }
+
+    fn tag(&self, at: usize) -> Option<Tag> {
+        let tags = self.tags.get_or_init(|| tags(self.text.as_bytes()));
+        // The last of the text stands first.
+        let found = tags.binary_search_by(|tag| at.cmp(&tag.at)).ok()?;
+        Some(tags[found])
+    }
+}
+
+/// Every tag and comment, the last first. Read once from the end, so a
+/// text of tags never closed costs no more than another.
+fn tags(text: &[u8]) -> Vec<Tag> {
+    let mut found = Vec::new();
+    // Where what is read from here on ends, outside quotes and inside each.
+    let (mut bare, mut double, mut single) = (None, None, None);
+    let mut comment = None;
+    for at in (0..text.len()).rev() {
+        let rest = &text[at..];
+        match rest[0] {
+            b'>' => bare = Some(at + 1),
+            b'"' => std::mem::swap(&mut bare, &mut double),
+            b'\'' => std::mem::swap(&mut bare, &mut single),
+            b'-' if rest.starts_with(b"-->") => comment = Some(at + 3),
+            b'<' => {
+                if rest.starts_with(b"<!--") {
+                    if let Some(end) = comment {
+                        let kind = Kind::Inline;
+                        found.push(Tag { at, end, kind });
+                    }
+                    continue;
+                }
+                let name = rest[1..].strip_prefix(b"/").unwrap_or(&rest[1..]);
+                if let Some(end) = bare
+                    && name.first().is_some_and(u8::is_ascii_alphabetic)
+                {
+                    let kind = kind(name);
+                    found.push(Tag { at, end, kind });
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The bytes a spelling of `letter` starts with.
+fn starts(letter: char) -> [bool; 256] {
+    let mut starts = [false; 256];
+    for letter in std::iter::once(letter).chain(alike(letter)) {
+        starts[usize::from(letter.encode_utf8(&mut [0; 4]).as_bytes()[0])] = true;
+    }
+    for sign in b"%\\&" {
+        starts[usize::from(*sign)] = true;
+    }
+    starts[usize::from(b'+')] |= letter == ' ';
+    starts[usize::from(b'\r')] |= letter == '\n';
+    if letter.is_whitespace() {
+        // The first bytes of every blank there is.
+        for byte in b"\t\n\x0b\x0c\r \xc2\xe1\xe2\xe3" {
+            starts[usize::from(*byte)] = true;
+        }
+    }
+    starts
+}
+
+/// The length of the blank `text` starts with.
+fn blank(text: &str) -> Option<usize> {
+    let first = text.chars().next().filter(|first| first.is_whitespace())?;
+    Some(first.len_utf8())
+}
+
+fn kind(name: &[u8]) -> Kind {
+    const INLINE: &[&str] = &[
+        "b", "code", "del", "em", "font", "i", "ins", "mark", "s", "small", "span", "strong",
+        "sub", "sup", "u", "wbr",
+    ];
+    const LINE: &[&str] = &["blockquote", "br", "div", "li", "ol", "p", "pre", "ul"];
+    let length = name
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric())
+        .count();
+    let one_of = |known: &[&str]| {
+        known
+            .iter()
+            .any(|known| name[..length].eq_ignore_ascii_case(known.as_bytes()))
+    };
+    if one_of(INLINE) {
+        Kind::Inline
+    } else if one_of(LINE) {
+        Kind::Line
+    } else {
+        Kind::Other
+    }
+}
+
+/// How many letters a value must have to be found with any tag at all
+/// inside it. A shorter one is met by chance: `20` and `24` in two cells.
+const LONG: usize = 8;
+
 /// Read `text` once, following every spelling begun: how many letters
 /// are read by a place, and where the first of them began. Each such
 /// state is met once, however many ways lead to it. `told` says whether
 /// to read on.
-fn follow(text: &str, value: &[char], told: &mut dyn FnMut(usize, usize) -> bool) {
+fn follow(text: &Text<'_>, value: &[char], told: &mut dyn FnMut(usize, usize) -> bool) {
     let Some(first) = value.first() else {
         return;
     };
-    let lead = first.encode_utf8(&mut [0; 4]).as_bytes()[0];
-    let bytes = text.as_bytes();
-    let begins = |byte: u8| {
-        byte == lead
-            || matches!(byte, b'%' | b'\\' | b'&')
-            || (byte == b'+' && *first == ' ')
-            || (byte == b'\r' && *first == '\n')
-    };
+    let begins = starts(*first);
+    // Most places that start as the value does go no further, and say so.
+    let seconds = value
+        .get(1)
+        .filter(|_| first.is_ascii_alphanumeric())
+        .map(|second| {
+            let mut starts = starts(*second);
+            starts[usize::from(b'<')] = true;
+            for unseen in UNSEEN {
+                starts[usize::from(unseen.encode_utf8(&mut [0; 4]).as_bytes()[0])] = true;
+            }
+            starts
+        });
+    let long = value.len() >= LONG;
+    let bytes = text.text.as_bytes();
     let mut begun: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut at = 0;
     loop {
         if begun.is_empty() {
-            match bytes[at..].iter().position(|byte| begins(*byte)) {
+            match bytes[at..]
+                .iter()
+                .position(|byte| begins[usize::from(*byte)])
+            {
                 Some(skipped) => at += skipped,
                 None => return,
             }
         }
-        if bytes.get(at).is_some_and(|byte| begins(*byte)) {
+        if let Some(byte) = bytes.get(at)
+            && begins[usize::from(*byte)]
+            && seconds.as_ref().is_none_or(|seconds| {
+                matches!(byte, b'%' | b'\\' | b'&')
+                    || bytes
+                        .get(at + 1)
+                        .is_some_and(|next| seconds[usize::from(*next)])
+            })
+        {
             begun.insert((at, 0), at);
         }
         while let Some(state) = begun.first_entry() {
@@ -80,12 +267,63 @@ fn follow(text: &str, value: &[char], told: &mut dyn FnMut(usize, usize) -> bool
                 }
                 continue;
             };
-            spelled(&bytes[at..], *letter, &mut |length| {
+            let mut go = |place: usize, read: usize| {
                 begun
-                    .entry((at + length, read + 1))
+                    .entry((place, read))
                     .and_modify(|known| *known = start.min(*known))
                     .or_insert(start);
+            };
+            spelled(&bytes[at..], *letter, &mut |length| {
+                go(at + length, read + 1);
             });
+            if read == 0 {
+                continue;
+            }
+            // A run of these is often set as one.
+            let before = value[read - 1];
+            if *letter == before && matches!(letter, '-' | '.' | ' ')
+                || long && letter.is_whitespace() && before.is_whitespace()
+            {
+                go(at, read + 1);
+            }
+            // Whatever blanks stand for a blank, however many.
+            if long && let Some(blank) = text.text.get(at..).and_then(blank) {
+                if letter.is_whitespace() {
+                    go(at + blank, read + 1);
+                }
+                if before.is_whitespace() {
+                    go(at + blank, read);
+                }
+            }
+            if let Some(unseen) = UNSEEN
+                .iter()
+                .map(|unseen| (unseen, unseen.len_utf8()))
+                .find(|(unseen, length)| {
+                    bytes.get(at..at + length) == Some(unseen.encode_utf8(&mut [0; 4]).as_bytes())
+                })
+            {
+                go(at + unseen.1, read);
+            }
+            if bytes.get(at) == Some(&b'<')
+                && let Some(tag) = text.tag(at)
+            {
+                let line = tag.kind == Kind::Line;
+                if long || tag.kind == Kind::Inline || (line && before == '\n') {
+                    go(tag.end, read);
+                }
+                // The line an element is, or the blank between two.
+                if *letter == '\n' && (long || line) || long && *letter == ' ' {
+                    go(tag.end, read + 1);
+                }
+                // What stands between two elements of a source set in lines.
+                let blank = bytes[tag.end..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_whitespace())
+                    .count();
+                if long && blank > 0 {
+                    go(tag.end + blank, read);
+                }
+            }
         }
         at += 1;
         if at > bytes.len() {
@@ -125,6 +363,9 @@ fn end_of(text: &str, at: usize, value: &[char]) -> Option<usize> {
 /// starts with; a line break is LF, CR or both.
 fn spelled(text: &[u8], letter: char, ends: &mut dyn FnMut(usize)) {
     spelled_alone(text, letter, ends);
+    for other in alike(letter) {
+        spelled_alone(text, other, ends);
+    }
     if letter == '\n' {
         spelled_alone(text, '\r', &mut |length| {
             ends(length);
@@ -551,5 +792,14 @@ const NAMED: &[(char, &str)] = &[
     ('ż', "zdot"),
     ('Ž', "Zcaron"),
     ('ž', "zcaron"),
+    ('\u{2009}', "thinsp"),
+    ('\u{2010}', "hyphen"),
+    ('\u{2013}', "ndash"),
+    ('\u{2014}', "mdash"),
+    ('\u{2018}', "lsquo"),
+    ('\u{2019}', "rsquo"),
+    ('\u{201c}', "ldquo"),
+    ('\u{201d}', "rdquo"),
+    ('\u{2026}', "hellip"),
     ('€', "euro"),
 ];

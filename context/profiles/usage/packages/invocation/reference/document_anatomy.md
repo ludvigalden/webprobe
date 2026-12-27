@@ -842,15 +842,31 @@ of one name that no `download` awaited since the last one.
 attribute the page was written with): count it instead, as
 `count "css=input[name=sms]:checked"`.
 
+A `fill` of an editable element (`contenteditable`, `plaintext-only` too,
+or the `body` of a document in design mode) works alike on light,
+chromium, firefox and webkit. The editor takes the focus, what the element
+holds is selected, a mention or another part that cannot be edited with it,
+and the text goes in as typed input, so the page hears `beforeinput` and
+`input`. An empty value deletes what is there. Each line of the value
+becomes a line of the editor, made with Shift+Enter on light and firefox,
+since Enter alone sends many a message box; firefox types a key a
+character. The text is then read back, for a second at most, and the step
+ends `action-no-effect` where it is not there, where the old text still
+stands beside it, and where the focus is not in the editor: nothing is
+typed then. Blanks, letter case, curved quotes and long dashes are no
+difference. A text the editor rewrote (Markdown signs it took off), one
+whose lines it runs together, and one with other text or a part that cannot
+be edited beside it pass, and the step says so. An editor nothing changed in
+was not filled, though its old text may contain the value. As with a field, one that something
+lies over is filled: the keyboard reaches it.
+
 `check` and `uncheck` read the box before and after: a checkbox or radio
 button, its label, an element that keeps its state in `aria-checked`,
 `aria-pressed`, `aria-selected` or a `checked` property, or an element
 with one box inside. The box is given five seconds to show the click, and
 one the page replaces, or leaves, took it. A box that does not change, a disabled
 one say, and an element with no box end as `action-no-effect` (exit 3).
-So does a `fill` of an element that holds no text, a button say, of an
-editable element (`contenteditable`) on light and chromium, where `press`
-types into it key by key, or of
+So does a `fill` of an element that holds no text, a button say, or of
 text its type refuses (`abc` in a number field; in a range, also a value
 it would move to another, past `max` or off its `step`), and a `select`
 of an element that offers no options. A `fill` or `select` is made only
@@ -1393,7 +1409,14 @@ under `/wiki/` whatever `title` holds (`../a@b` becomes
 
 A filtered reference always renders text, never the bound value itself,
 and any other filter name is refused at vet (`interpolation-malformed`).
-An encoded secret stays redacted like its literal form. What an error
+An encoded secret stays redacted like its literal form, and so does one in
+another letter case, with curved quotes, long dashes, other blanks or
+characters no one sees, or spread over elements (one of under eight
+characters over formatting ones such as `<span>` alone: any more would hide
+numbers that merely stand beside each other). What an editable element holds
+after a `fill` with a secret is redacted from then on too, whatever the
+editor made of it. A page that spells a secret in a way of its own can still
+show it: backwards, or with other text between its letters. What an error
 names of a secret a page parsed or ran is redacted too, from six bytes
 up: a shorter part of it can show.
 

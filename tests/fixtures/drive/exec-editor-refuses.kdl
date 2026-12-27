@@ -1,0 +1,12 @@
+// A `fill` whose text is not in the editor afterwards is no fill.
+probe "editor-refuses" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    param field
+    param value "new text"
+    page {
+        goto "index.html"
+        fill "css=[id=${field}]" "${value}"
+        expect "1" eq 1
+    }
+}

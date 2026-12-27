@@ -1,0 +1,19 @@
+// The body of a frame is an editor in many a page, as is a document in
+// design mode.
+probe "editors-framed" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "index.html"
+        in-frame "css=[id=frame]" {
+            fill "css=body" "new text"
+            text "css=body" as=framed
+        }
+        expect "${framed}" eq "new text"
+        in-frame "css=[id=design]" {
+            fill "css=body" "new text"
+            text "css=body" as=designed
+        }
+        expect "${designed}" eq "new text"
+    }
+}
