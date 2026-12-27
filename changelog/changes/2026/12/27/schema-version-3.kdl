@@ -6,6 +6,7 @@ change schema-version-3 {
             "pkg/rs/webprobe-kdl" "tests/tools/webprobe-vet-cases" "tools/webprobe"
     commit "6415af4e1a9ba2f66c07284d0b677b1ef488fb6a"
     commit "1133fb1c6ebf33098dfb955dc5de5cf170b9f80e"
+    commit "ca89b69e345879975d116e32a0b0f856d0a5c2ac"
     detail """
         `vet`, `run` and `session` refuse two things that version 2
         accepted, in documents and in provider manifests. A children
