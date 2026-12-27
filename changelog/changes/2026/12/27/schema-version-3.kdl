@@ -1,0 +1,21 @@
+change schema-version-3 {
+    summary "Schema version 3: empty blocks and unquoted URLs are refused"
+    category changed
+    impact public
+    touches "context" "context.internal" "pkg/rs/plan" "pkg/rs/vet" \
+            "pkg/rs/webprobe-kdl" "tests/tools/webprobe-vet-cases" "tools/webprobe"
+    commit "6415af4e1a9ba2f66c07284d0b677b1ef488fb6a"
+    commit "1133fb1c6ebf33098dfb955dc5de5cf170b9f80e"
+    detail """
+        `vet`, `run` and `session` refuse two things that version 2
+        accepted, in documents and in provider manifests. A children
+        block that holds no node on a node that takes none, such as
+        `goto "…" {}` or a block with every step commented out: remove
+        it, or drop it whole with `/-{ … }`. And an unquoted value
+        ending in `:` that `//` cuts short, such as `goto http://host`,
+        which was read as `http:`: quote it (`value-cut-by-comment`).
+
+        A note about an unclosed block now says where the `{` is.
+        `schema-compat/notes/3.md` is the migration note.
+        """
+}
