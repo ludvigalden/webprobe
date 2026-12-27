@@ -1,0 +1,16 @@
+change fill-editable-elements {
+    summary "`fill` writes in an editable element on every browser"
+    category added
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "9bc305ab94439290a20628378e1b0057b9bfc79a"
+    commit "06203bbe2b9e18f3051614f1e3407210790c42cd"
+    detail """
+        A `contenteditable` or `plaintext-only` element, or a document in design mode, \
+        takes the text as typed input over what it held, on light, chromium, firefox \
+        and webkit. The text is read back: `action-no-effect` where it is not there or \
+        the old text still stands beside it. The step says so where the editor rewrote \
+        the text, ran its lines together, or holds other text or a part that cannot be \
+        edited beside it.
+        """
+}
