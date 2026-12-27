@@ -1,0 +1,66 @@
+# The pull request's title, judged: `type(scope): summary`, the scope
+# optional, at most 65 characters. It becomes the merge commit's subject.
+#
+# This file is devenv's github/workflows/pr-title.yml, held byte for byte
+# by every repository of github/policy.json's owners: change it there, and
+# github/title-prs.sh brings the copies in step (devenv's github/README.md).
+name: pr-title
+
+on:
+  pull_request:
+    # edited: a changed title is judged again. It also stands for a changed
+    # body or base; those are judged too, since a run that skipped them
+    # would replace a red answer with a grey one.
+    types: [opened, edited, reopened, synchronize]
+
+# Nothing is checked out, no action is used, and the token may do nothing.
+permissions: {}
+
+# Only the newest title counts.
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    # A private repository without RUNNER_LABEL would fall back to GitHub's
+    # billed runner: there the job is skipped, before a runner is taken.
+    if: ${{ vars.RUNNER_LABEL || !github.event.repository.private }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: judge the title
+        # The title is anyone's text: it reaches the script as a variable,
+        # never as part of it, and the script does not print it (a line it
+        # prints can be a command to the runner). In the C locale a character is a byte and
+        # [a-z] is ASCII, whatever the runner's own locale.
+        env:
+          LC_ALL: C
+          TITLE: ${{ github.event.pull_request.title }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        shell: bash
+        run: |
+          max=65
+          bad=0
+          form='^[a-z]+(\([^()]+\))?!?: [^[:space:]]'
+          if ! [[ $TITLE =~ $form ]]; then
+            echo "::error title=Pull request title::Write it as type(scope): summary, such as 'fix(login): keep the session after a restart'. The type is one lower-case word, the scope may be left out."
+            bad=1
+          fi
+          # Characters, not bytes: UTF-8's continuation bytes do not count.
+          characters=${TITLE//[$'\x80'-$'\xbf']/}
+          length=${#characters}
+          if [ "$length" -gt "$max" ]; then
+            if [ "$AUTHOR" = 'dependabot[bot]' ]; then
+              echo "$length characters, over $max: allowed, since Dependabot writes its own titles"
+            else
+              echo "::error title=Pull request title::It has $length characters; the most is $max."
+              bad=1
+            fi
+          fi
+          if [ "$bad" = 0 ]; then
+            echo "the title is in form, $length characters"
+          else
+            echo "Edit the title: that starts a new run. Running this one again judges the old title."
+          fi
+          exit "$bad"
