@@ -16,6 +16,9 @@
 //!   `schema-compat/notes/N.md` records the break. The check then asks
 //!   for `--update`, which opens the lock for N, in the same change.
 //! - Every major from 2 up has its note.
+//! - A schema note from version 4 on has a `Users tried` section that
+//!   names each known user of the schema and the binary, with the commit
+//!   tried against the new one and the result.
 //! - A contract `contracts/X-K.schema.json` is compared structurally
 //!   with its baseline, whatever the schema's version: additions a
 //!   reader ignores pass, anything else is breaking and goes to a new
@@ -68,6 +71,12 @@ const CONTRACTS: &str = "contracts";
 const UPDATE: &str = "`cargo run -p xtask -- compat --update`";
 /// The command that writes the first lock.
 const INIT: &str = "`cargo run -p xtask -- compat --init`";
+/// The first schema major whose note records what was tried with its users.
+const USERS_FROM: u64 = 4;
+/// The repositories known to run webprobe or to name its schema's version.
+const USERS: [&str; 3] = ["takt", "Pages", "loam"];
+/// The heading of that record in a schema note.
+const USERS_HEADING: &str = "Users tried";
 /// The committed code lists the fixtures compare with the build.
 const CODE_LISTS: [(&str, &str); 3] = [
     ("plan-codes", "tests/fixtures/vet/contract/plan-codes.txt"),
@@ -319,6 +328,9 @@ fn judge(root: &Path, lock: &Snapshot, now: &Snapshot) -> Verdict {
         if let Some(problem) = note(root, &major.to_string(), &format!("version {major}")) {
             verdict.breaking.push(problem);
         }
+        if major >= USERS_FROM {
+            verdict.breaking.extend(users(root, major));
+        }
     }
     // A row names its document first; a row whose document is not a
     // hashed corpus file would be accepted unlocked.
@@ -458,6 +470,50 @@ fn note(root: &Path, name: &str, names: &str) -> Option<String> {
         ));
     }
     None
+}
+
+/// What the note of schema version `major` lacks in its `Users tried`
+/// section: one line `- USER COMMIT: RESULT` for each known user. A
+/// missing note is `note`'s finding.
+fn users(root: &Path, major: u64) -> Vec<String> {
+    let path = format!("{NOTES}/{major}.md");
+    let Ok(text) = fs::read_to_string(root.join(&path)) else {
+        return Vec::new();
+    };
+    let mut lines = text.lines();
+    let found = lines
+        .any(|line| line.starts_with("##") && line.trim_start_matches('#').trim() == USERS_HEADING);
+    if !found {
+        return vec![format!(
+            "{path} has no `## {USERS_HEADING}` section: run each of {} against version {major} and record `- USER COMMIT: RESULT` for each",
+            USERS.join(", ")
+        )];
+    }
+    let section: Vec<&str> = lines.take_while(|line| !line.starts_with('#')).collect();
+    USERS
+        .iter()
+        .filter(|user| !section.iter().any(|line| tried(line, user)))
+        .map(|user| {
+            format!(
+                "{path}: `{USERS_HEADING}` has no line `- {user} COMMIT: RESULT`, with a commit of 7 to 40 hex digits and what came of it"
+            )
+        })
+        .collect()
+}
+
+/// Whether `line` records a try of `user`: its commit and a result.
+fn tried(line: &str, user: &str) -> bool {
+    let Some((commit, result)) = line
+        .strip_prefix("- ")
+        .and_then(|rest| rest.strip_prefix(user))
+        .and_then(|rest| rest.strip_prefix(' '))
+        .and_then(|rest| rest.split_once(':'))
+    else {
+        return false;
+    };
+    (7..=40).contains(&commit.len())
+        && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !result.trim().is_empty()
 }
 
 /// Whether `text` holds `word` not run on into a further letter or

@@ -1,0 +1,5 @@
+# A result with no commit, and a commit with no result, record nothing.
+check fail
+finding no line `- takt COMMIT: RESULT`
+finding no line `- loam COMMIT: RESULT`
+update refuse

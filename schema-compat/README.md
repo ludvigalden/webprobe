@@ -22,6 +22,16 @@ the tree to the lock:
   `notes/N+1.md` whose heading names `version N+1` and whose body says
   what broke and how a consumer migrates. Then `--update` opens the lock
   for N+1, in the same change.
+- A change of the document format must not break a user unseen. Before
+  a release that raises the schema's version, run the tests of each
+  known user (takt, Pages, loam) against the new binary and schema, and
+  check loam's use of the schema. From version 4 on, `notes/N.md` holds
+  a `## Users tried` section with a line `- USER COMMIT: RESULT` for
+  each, and the lint fails without it. It checks that the record is
+  there, not that the result is true. Search the owner's repositories
+  for `use … webprobe.kdl … version=` too: a user that names the version
+  is refused outright, and one that search finds belongs in the list
+  (`USERS` in `tools/xtask/src/compat.rs`).
 - A contract `contracts/X-K.schema.json` is compared with the baseline
   the lock holds for it. Additive means that every document valid
   under the baseline stays valid, and that a reader of the old major
