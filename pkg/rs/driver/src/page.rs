@@ -2698,17 +2698,6 @@ impl CdpPage {
         self.drawn(|page| page.arrive_at(target, x, y))
     }
 
-    /// A page around a frame hears the pointer come, and may lay something
-    /// over the frame at that: look once more before the button goes down.
-    fn uncovered(&mut self, target: &str) -> Result<(), PageError> {
-        if self.is_abroad()
-            && let Over::Cover(why) = self.over(target)?
-        {
-            return Err(not_made(&why));
-        }
-        Ok(())
-    }
-
     /// Do something with a frame of another origin while its page is drawn:
     /// a tab behind a person's own is drawn anew only while it is cast, and
     /// the browser hands input on by what was drawn.
@@ -2734,8 +2723,6 @@ impl CdpPage {
             // A touch is handed on by the same drawing, and a page hears the
             // pointer move at a tap as well.
             self.arrive_at(target, x, y)?;
-            self.uncovered(target)?;
-            self.watch(target, "pointerdown")?;
         }
         let page = self.session()?;
         page.call(
@@ -2751,11 +2738,11 @@ impl CdpPage {
         self.pointer = (x, y);
         // One that took the frame away came.
         let until = Instant::now() + TAP_ARRIVES;
-        while abroad && !self.watched(false).unwrap_or(true) {
+        while abroad && !self.tapped().unwrap_or(true) {
             if Instant::now() >= until {
                 return Err(PageError::NoEffect(format!(
                     "{target} was not seen to get the tap: the browser gave it to the page \
-                     around the frame, or it moved"
+                     around the frame, it moved, or a script of the frame keeps taps to itself"
                 )));
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -2792,7 +2779,7 @@ impl CdpPage {
     }
 
     fn arrive_at(&mut self, target: &str, x: f64, y: f64) -> Result<(), PageError> {
-        self.watch(target, "mousemove")?;
+        let point = self.watch(target)?;
         let until = Instant::now() + HOVER_ARRIVES;
         let mut tries = 0;
         loop {
@@ -2803,7 +2790,7 @@ impl CdpPage {
             // The page can keep the event from webprobe, not the state; that
             // one may still be of an earlier place, so it counts later.
             if self.watched(tries > 3)? {
-                return Ok(());
+                break;
             }
             if Instant::now() >= until {
                 return Err(PageError::NoEffect(format!(
@@ -2813,38 +2800,58 @@ impl CdpPage {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        // The page around hears the pointer come as well, and may lay
+        // something over the frame at that. The element itself is not looked
+        // up again: it may read otherwise now that the pointer is over it.
+        self.next_frame()?;
+        match self.cover_outside(point.0, point.1)? {
+            Some(name) => Err(PageError::NoEffect(format!(
+                "{name} lies over {target} as the pointer comes, so nothing was done"
+            ))),
+            None => Ok(()),
+        }
     }
 
-    /// Listen in the document of `target` for the next `event` of a person's.
-    fn watch(&mut self, target: &str, event: &str) -> Result<(), PageError> {
-        self.act_checked(
+    /// Listen in the document of `target` for the pointer and for a tap of a
+    /// person's, and say where in its window the target takes them.
+    fn watch(&mut self, target: &str) -> Result<(f64, f64), PageError> {
+        let read = self.act_checked(
             target,
-            &concat!(
+            concat!(
                 "{",
                 hit_point!(),
-                "const g=globalThis,w=P(e,'ownerDocument').defaultView;\
+                "const g=globalThis,w=P(e,'ownerDocument').defaultView,how={capture:true,passive:true};\
                  if(Object.hasOwn(g,'wpCame'))g.wpCame.off();\
-                 const p=hit(e),h=at(p),c={n:0,h:h||e,f:frames(e,p),off:()=>w.removeEventListener('EVENT',on,true)};\
-                 const on=v=>{if(v.isTrusted)c.n=1;};\
+                 const p=hit(e),h=at(p),c={n:0,t:0,h:h||e,f:frames(e,p),\
+                 off:()=>{w.removeEventListener('mousemove',on,true);w.removeEventListener('pointerdown',tap,true);}};\
+                 const on=v=>{if(v.isTrusted)c.n=1;},tap=v=>{if(v.isTrusted)c.t=1;};\
                  Object.defineProperty(g,'wpCame',{value:c,configurable:true});\
-                 w.addEventListener('EVENT',on,{capture:true,passive:true});\
-                 return JSON.stringify({v:1});}"
-            )
-            .replace("EVENT", event),
-        )
-        .map(|_| ())
+                 w.addEventListener('mousemove',on,how);w.addEventListener('pointerdown',tap,how);\
+                 return JSON.stringify({x:p[0],y:p[1]});}"
+            ),
+        )?;
+        let at = |key: &str| read.get(key).and_then(Json::as_f64).unwrap_or_default();
+        Ok((at("x"), at("y")))
     }
 
-    /// Whether that event came; with `state`, or where a frame lies at the
-    /// point, whether the pointer is known to be over what lies there.
+    /// Whether the pointer came; with `state`, or where a frame lies at the
+    /// point, whether it is known to be over what lies there.
     fn watched(&mut self, state: bool) -> Result<bool, PageError> {
+        self.came(&format!("c.n||(c.f||{state})&&c.h.matches(':hover')"))
+    }
+
+    /// Whether the tap came. One on a frame is heard in that frame alone.
+    fn tapped(&mut self) -> Result<bool, PageError> {
+        self.came("c.t||c.f&&c.h.matches(':hover')")
+    }
+
+    fn came(&mut self, what: &str) -> Result<bool, PageError> {
         let page = self.here()?;
         let answer = page
             .evaluate_in_world(
                 json!({
                     "expression": format!(
-                        "(c=>{{const v=!!c&&(!!c.n||(c.f||{state})&&c.h.matches(':hover'));\
-                         if(v)c.off();return v;}})(Object.hasOwn(globalThis,'wpCame')&&globalThis.wpCame)"
+                        "(c=>!!c&&!!({what}))(Object.hasOwn(globalThis,'wpCame')&&globalThis.wpCame)"
                     ),
                     "returnByValue": true,
                 }),
@@ -4624,7 +4631,6 @@ impl BrowserDriver for CdpPage {
         } else {
             let (x, y, mut over, read) = self.reached(target, wait)?;
             self.arrive(target, x, y)?;
-            self.uncovered(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
             let missed = self.missed(target, button);
             let held = self.held_form(&read).unwrap_or_default();

@@ -1,0 +1,19 @@
+// A button that calls itself something else while the pointer is over it
+// still gets the click and the tap.
+probe "frame-abroad-renamed" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param frame
+    page {
+        goto "frames.html?other=${other|url}"
+        in-frame "css=#${frame}" {
+            click "text=Follow"
+            hover "css=#go"
+            tap "text=Follow"
+            text "css=#log" as=said
+        }
+        expect "${said}" contains "followed;followed"
+    }
+}

@@ -1942,6 +1942,8 @@ exec-frame-abroad-swap-site-full mode=exec doc=frame-abroad-gone class=full args
 exec-frame-abroad-self-site-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=site,--set,act=self exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now
 exec-frame-abroad-cover-site-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=site,--set,act=cover exit=3 serves=2 codes=action-no-effect stdout=div#cover
 exec-frame-abroad-trap-site-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=site,--set,act=trap exit=3 serves=2 codes=action-no-effect stdout=div#cover
+exec-frame-abroad-trap-wheel-site-full mode=exec doc=frame-abroad-trap-wheel class=full args=--set,frame=site exit=3 serves=2 codes=action-no-effect stdout=div#cover%20lies%20over%20css=#long
+exec-frame-abroad-renamed-site-full mode=exec doc=frame-abroad-renamed class=full args=--set,frame=site exit=0 serves=2
 exec-frame-abroad-hide-site-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=site,--set,act=hide exit=3 serves=2 codes=hit-test-empty
 exec-frame-abroad-error-site-full mode=exec doc=frame-abroad-guards class=full args=--set,frame=site,--set,act=error exit=1 serves=2 stdout=the%20frame%20complains
 exec-frame-abroad-throw-site-full mode=exec doc=frame-abroad-guards class=full args=--set,frame=site,--set,act=throw exit=1 serves=2 stdout=the%20frame%20broke
@@ -1959,6 +1961,8 @@ exec-frame-abroad-swap-origin-full mode=exec doc=frame-abroad-gone class=full ar
 exec-frame-abroad-self-origin-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=origin,--set,act=self exit=3 serves=2 codes=locator-zero stdout=another%20document%20by%20now
 exec-frame-abroad-cover-origin-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=origin,--set,act=cover exit=3 serves=2 codes=action-no-effect stdout=div#cover
 exec-frame-abroad-trap-origin-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=origin,--set,act=trap exit=3 serves=2 codes=action-no-effect stdout=div#cover
+exec-frame-abroad-trap-wheel-origin-full mode=exec doc=frame-abroad-trap-wheel class=full args=--set,frame=origin exit=3 serves=2 codes=action-no-effect stdout=div#cover%20lies%20over%20css=#long
+exec-frame-abroad-renamed-origin-full mode=exec doc=frame-abroad-renamed class=full args=--set,frame=origin exit=0 serves=2
 exec-frame-abroad-hide-origin-full mode=exec doc=frame-abroad-gone class=full args=--set,frame=origin,--set,act=hide exit=3 serves=2 codes=hit-test-empty
 exec-frame-abroad-error-origin-full mode=exec doc=frame-abroad-guards class=full args=--set,frame=origin,--set,act=error exit=1 serves=2 stdout=the%20frame%20complains
 exec-frame-abroad-throw-origin-full mode=exec doc=frame-abroad-guards class=full args=--set,frame=origin,--set,act=throw exit=1 serves=2 stdout=the%20frame%20broke

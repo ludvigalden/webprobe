@@ -30,7 +30,10 @@
   for (const act of ["remove", "leave", "swap", "cover", "hide", "tell"])
     button(act, () => parent.postMessage({ id, act }, "*"));
   // Covered only as the pointer comes to the next button.
-  button("trap", () => go.addEventListener("mousemove", () => parent.postMessage({ id, act: "cover" }, "*")));
+  button("trap", () => [go, long].forEach((at) => at.addEventListener("mousemove", () => parent.postMessage({ id, act: "cover" }, "*"))));
+  button("Follow", () => told("followed"));
+  Follow.onmouseenter = () => (Follow.textContent = "Unfollow");
+  Follow.onmouseleave = () => (Follow.textContent = "Follow");
   button("self", () => (location.href = "framed-next.html"));
   button("go", () => told("went"));
   button("error", () => console.error("the frame complains"));
