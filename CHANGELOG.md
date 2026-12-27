@@ -69,6 +69,59 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.10.0 (2026-12-27)
+
+Schema 3; fill and in-frame act in more places
+
+Schema version 3 refuses two things version 2 accepted (see Breaking and
+`schema-compat/notes/3.md`). Steps that were refused now act: `fill` in an
+editable element, and `in-frame` into a frame of another origin on chromium,
+with its guards.
+
+#### Breaking
+
+- Refused now: a children block that holds no node, on a node that takes none,
+  such as `goto "…" {}` or a block with every step commented out. Remove it, or
+  drop it whole with `/-{ … }`.
+- Refused now: an unquoted value ending in `:` that `//` cuts short, such as
+  `goto http://host` (`value-cut-by-comment`). Quote it.
+- Both hold for `vet`, `run` and `session`, in documents and in provider
+  manifests. How to migrate: `schema-compat/notes/3.md`.
+
+#### Added
+
+- `fill` writes in an editable element (`contenteditable`, `plaintext-only`,
+  design mode) on light, chromium, firefox and webkit, and fails
+  `action-no-effect` where the text is not there afterwards.
+- `in-frame` enters a frame of another origin, such as a payment form or a
+  sign-in box, on chromium, and the guards of the page hold there too. Firefox
+  and webkit refuse such a frame and say so; light refuses `in-frame` as before.
+- A probe that was refused at such a step now goes on, and clicks and types
+  there.
+
+#### Security
+
+- A secret is redacted however an editor respells it: another letter case,
+  curved quotes, long dashes, characters that are not seen, or spread over
+  elements.
+
+#### Known limits
+
+- A shared worker's requests, and keepalive requests sent as a page is left, go
+  past `route`, `external=block` and `expect-no-request`, and a WebSocket goes
+  past a `route` abort; `allow-hosts` holds for all of them (#187).
+- In frames, a click in a rotated or mirrored frame lands in the wrong place, a
+  frame no one can use still takes clicks, a full-page screenshot shows a
+  cross-origin frame outside the window as blank, and a click note is missing
+  where the frame is removed on hover (#188).
+- In a `session`, a refusal on a line that starts with `allow-hosts` reports a
+  wrong column (#191).
+
+#### Older versions
+
+- webprobe before 0.9.4 could print secrets in logs, and 0.9.4 parts of them.
+  Update, and look through kept logs.
+
 ### 0.9.5 (2026-12-25)
 
 Mask engine-named secret parts, named keys
@@ -95,12 +148,6 @@ or cut quote of one, are masked. `press` types signs and accented letters.
 ### 0.9.3 (2026-12-25)
 
 Fail eight older ways a probe passed wrongly
-
-Engine keys, frame clicks, several pages and webkit dialogs work as written, and
-fill, cls and stability fail where they answered without having done it. Probes
-that passed can now fail.
-
-#### Fixed
 
 - Fail or fix eight older ways a probe passed wrongly
 
@@ -245,19 +292,9 @@ Budget shares for single-tenant hosts
 
 - Set the lease budget's shares of a single-tenant host
 
-### 0.5.0 (2026-12-13)
-
-Text waits, history commit, luminance, captures
-
-- back and forward accept wait-until=commit
-- navigation captures the URL of a document request, mailto: included
-- pixels luminance reads the relative luminance of a shot or colour
-- a popup block binds the tab a Ctrl-click opens; click modifiers apply
-- A source that leaves a process on its output has not answered
-- wait-text waits for an element's text to satisfy a comparison
-
 ### Older releases
 
+- 0.5.0 (2026-12-13): Text waits, history commit, luminance, captures
 - 0.4.0 (2026-12-13): Fetch to file, secrets by reference, more checks
 - 0.3.0 (2026-12-09): Schema v2 (breaking), cookie jars, HTML capture
 - 0.2.0 (2026-11-24): Hostname mapping, TLS fronts, cgroup v1 hosts

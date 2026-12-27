@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "clap",
  "kdlith-parse",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-cdp-spike"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "serde_json",
  "webprobe-driver",
@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-drive"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "libc",
  "regex",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-driver"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "base64",
  "libc",
@@ -1209,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-engine-spike"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "serde_json",
  "webprobe-driver",
@@ -1220,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-ext"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "libc",
  "png",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-fixtures"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "clap",
  "libc",
@@ -1247,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-install-fixtures"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "clap",
  "libc",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-lease"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-lease-fixtures"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -1288,7 +1288,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-plan"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "kdlith-parse",
  "regex",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-policy-spike"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "clap",
  "libc",
@@ -1308,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-provider"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-report"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "serde_json",
  "sha2 0.11.0",
@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-report-replay"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "serde_json",
  "webprobe-report",
@@ -1333,7 +1333,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-solver"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-solver-fixtures"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-vet"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "kdlith-engine",
  "regex",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-vet-cases"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "kdlith-parse",
  "webprobe-kdl",
@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.9.5"
+version = "0.10.0"
 dependencies = [
  "clap",
  "kdlith-parse",
