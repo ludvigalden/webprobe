@@ -2,6 +2,18 @@
 
 ## es
 
+### 0.7.0 (2026-12-27)
+
+Accept the webprobe 0.10 binary
+
+es 0.7.0 accepts the webprobe 0.10 binary only. A probe or session run through
+it on 0.10 is refused where it holds an empty block on a step that takes none,
+or an unquoted value that `//` cuts after a `:`.
+
+#### Breaking
+
+- Accept the webprobe 0.10 binary
+
 ### 0.6.0 (2026-12-24)
 
 Accept the webprobe 0.9 binary
@@ -28,21 +40,10 @@ fail where they passed on 0.7.
 
 Accept the 0.7 binary; cancel a command
 
-es 0.4.0 accepts the webprobe 0.7 binary only. A session command can be
-cancelled, take request headers, and report its output and failed step.
-
-#### Breaking
-
 - Judge each window's address under `guard external=block`
-
-#### Added
-
+- A cancelled command leaves the JavaScript session open
 - Give a session `run` its own `headers` and a `reset`
 - Session commands name their output capture and report the failing step
-
-#### Fixed
-
-- A cancelled command leaves the JavaScript session open
 
 ### 0.3.1 (2026-12-12)
 

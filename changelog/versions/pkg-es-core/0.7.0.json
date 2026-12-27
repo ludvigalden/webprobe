@@ -1,0 +1,49 @@
+{
+  "artifacts": [
+    "es-core-source"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "865f613f60626eb846fc3edcece48fd1517628de"
+      ],
+      "id": "es-accepts-the-010-binary",
+      "via": [
+        "pkg/es/core"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "pkg-es-core",
+  "evidence": "blake3:a6cbde498a30ce3c298fabfb4b54de96f2b448deeccff3ba0854032c76476173",
+  "heads": [
+    "865f613f60626eb846fc3edcece48fd1517628de"
+  ],
+  "id": "@ludvigalden/webprobe-core",
+  "identity": "blake3:f558831b17b782deac112cf8b939f7f7a1d0254abc7c3cce65e17468a68793ac",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "es",
+  "notes": null,
+  "path": "pkg/es/core",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "865f613f60626eb846fc3edcece48fd1517628de",
+  "release": "changelog/releases/2026/12/27/es-0.7.0.kdl",
+  "schema": 2,
+  "version": "0.7.0"
+}
