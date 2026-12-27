@@ -6,4 +6,5 @@ release es version="0.7.0" channel=stable {
         or an unquoted value that `//` cuts after a `:`.
         """
     includes es-accepts-the-010-binary
+    sealed at="474f31653085150344200f20471f384614db7a29"
 }
