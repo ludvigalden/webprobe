@@ -925,6 +925,17 @@ impl Providers<'_> {
                 .collect();
             return Err(format!("{shown}: {}", problems.join("; ")));
         }
+        let text = fs::read_to_string(path).map_err(|error| format!("{shown}: {error}"))?;
+        let cut: Vec<String> = webprobe_plan::cut_values(&shown, &text)
+            .into_iter()
+            .map(|(line, column)| {
+                let code = webprobe_plan::Code::ValueCutByComment.spelling();
+                format!("{line}:{column}: {code}")
+            })
+            .collect();
+        if !cut.is_empty() {
+            return Err(format!("{shown}: {}", cut.join("; ")));
+        }
         let mut decls: Vec<(String, Vec<String>)> = Vec::new();
         let mut sources: Vec<(String, Vec<String>)> = Vec::new();
         for item in reading.items() {

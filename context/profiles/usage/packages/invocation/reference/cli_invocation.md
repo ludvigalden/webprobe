@@ -144,8 +144,9 @@ Version 3 (27 December 2026) is breaking in two ways, and
 that holds no node on a node that takes none, such as `goto "…" {}` or a
 block with every step commented out (`KDLITH-BND005`): remove the block,
 or drop it whole with `/-{ … }`. And it refuses an unquoted value that
-`//` cuts short, such as `goto http://host`, which reads as `http:`
-(`value-cut-by-comment`): quote it.
+`//` cuts short after a `:`, such as `goto http://host`, which reads as
+`http:` (`value-cut-by-comment`): quote it. Both apply to provider
+manifests too.
 
 Version 2 is breaking in two ways, and `schema-compat/notes/2.md` is
 its note. Vet refuses a scalar operator over

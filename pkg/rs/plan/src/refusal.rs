@@ -239,7 +239,7 @@ codes! {
     LocatorScope => "locator-scope",
         "a `role=`, `label=` or `text=` locator where it cannot resolve: a list field's `of=`, or `role=` and `label=` inside `in-frame`";
     ValueCutByComment => "value-cut-by-comment",
-        "an unquoted value cut short at `//`, which begins a comment: a URL written without quotes";
+        "an unquoted value ending in `:` cut short at `//`, which begins a comment: a URL written without quotes";
 }
 
 impl fmt::Display for Code {

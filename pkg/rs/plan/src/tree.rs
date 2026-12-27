@@ -87,8 +87,8 @@ pub(crate) struct Document<'r> {
     pub(crate) path: String,
     pub(crate) nodes: Vec<Node<'r>>,
     pub(crate) roots: Vec<usize>,
-    /// The unquoted values a `//` cuts short, each with what is left.
-    pub(crate) cut: Vec<(Site, String)>,
+    /// The unquoted values a `//` cuts short.
+    pub(crate) cut: Vec<Site>,
 }
 
 /// A node of the reading: its document's position and its index there.
@@ -205,7 +205,7 @@ fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String
                 {
                     let span = locator.locate(event.span);
                     let site = Site::new(path, span.start.line, span.start.column);
-                    cut.push((site, left.to_string()));
+                    cut.push(site);
                 }
                 let value = match entry.value {
                     Value::String(text) => Scalar::String(text.into_owned()),
@@ -231,6 +231,23 @@ fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String
         roots,
         cut,
     })
+}
+
+/// What a `value-cut-by-comment` refusal says. It names no part of the
+/// value, which may be a secret.
+pub const VALUE_CUT: &str = "`//` begins a comment and cuts the value written before it: quote \
+                             a URL";
+
+/// The line and column of every unquoted value of `text` that a `//`
+/// cuts short, for a document that is read but not lowered, as a
+/// provider manifest is. A text that does not parse has none: its
+/// reading already refused it.
+#[must_use]
+pub fn cut_values(path: &str, text: &str) -> Vec<(u32, u32)> {
+    let cut = parse(0, path, text).map(|doc| doc.cut).unwrap_or_default();
+    cut.into_iter()
+        .map(|site| (site.line, site.column))
+        .collect()
 }
 
 /// Whether the entry ending at byte `end` wrote the value `left` without

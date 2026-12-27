@@ -113,8 +113,8 @@ The versions so far:
 - **3** (27 December 2026, with kdlith 0.14.0): vet refuses a children
   block that holds no node on a node that takes none
   (`KDLITH-BND005`), which kdlith has refused since 0.9.0, and an
-  unquoted value that `//` cuts short (`value-cut-by-comment`, the
-  plan's own check, since kdlith reports the cut only when a reading
+  unquoted value ending in `:` that `//` cuts short
+  (`value-cut-by-comment`, webprobe's own check, since kdlith reports the cut only when a reading
   fails for another reason). The note is `schema-compat/notes/3.md`.
 
 The digest is kdlith's canonical tree digest, `sha256:<hex>` over one
