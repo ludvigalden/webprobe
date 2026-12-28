@@ -1,0 +1,33 @@
+# Builds main once and publishes the build on the prerelease main-build,
+# for the sessions that follow main: relmap's main-build workflow, whose
+# README (.github/actions/main-build there) says what a reader finds.
+name: main-build
+
+on:
+  push:
+    branches: [main]
+    # Each line takes out of, or puts back into, what those before it matched.
+    # The version the program presents comes from map/ and changelog/.
+    paths:
+      - "**"
+      - "!**.md"
+      - "!tests/**"
+      - "!context/**"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  main:
+    uses: ludvigalden/relmap/.github/workflows/main-build.yml@aabd449ac6f7e687ce0876e39cb0a0e2a4dda038
+    permissions:
+      contents: write # the prerelease, by the publish job alone
+      actions: read # the minutes its runs have used
+    with:
+      runner-label: ${{ vars.RUNNER_LABEL }}
+      tool: webprobe
+      component: tools/webprobe
+      build: |
+        cargo build --release --locked -p webprobe
+        cp "$CARGO_TARGET_DIR/release/webprobe" "$OUT/"
+      check: webprobe vet <context/profiles/usage/packages/invocation/examples/minimal.kdl
