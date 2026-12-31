@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use kdlith_diagnostic::DiagnosticRecord;
 use serde_json::{Value, json};
 use webprobe_driver::{BrowserDriver as _, CdpPage};
-use webprobe_kdl::{Item, Reading};
 use webprobe_plan::{FORBIDDEN, PROBE_LEVEL, Wrapped};
 use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, SecretVault};
 
@@ -351,6 +350,13 @@ impl Runner<'_> {
                     webprobe_report::SECRET_FLOOR
                 )
             })
+            // A name is written into the probe header of this segment and of
+            // each after it, where any other text would be nodes.
+            .chain(
+                set.iter()
+                    .filter(|(name, _, _)| !webprobe_plan::is_name(name))
+                    .map(|(name, _, _)| super::no_name("set", name)),
+            )
             .chain(headers.iter().filter_map(header_refusal))
             .chain((*reset && self.attached).then(|| NO_CLEAN_STATE.to_owned()))
             .collect();
@@ -881,12 +887,36 @@ impl Runner<'_> {
             Ok(end) => end,
             Err(why) => return self.invalid(id, &[why]),
         };
+        let shown = format!("session/{name}");
+        // Judged before it is wrapped: braces that match the wrapper's own
+        // would read well there, and a brace that is missing is told by the
+        // indentation of the segment as it is written.
+        if !lower::is_whole(text) {
+            let own = match crate::document::read_text(text, &shown, &self.root) {
+                Ok(own) => own,
+                Err(failure) => return self.infra(id, failure, started),
+            };
+            // What it says of the syntax or, past a limit of the reader's,
+            // of that.
+            let told = |area: &str| {
+                let all = own.diagnostics().iter();
+                let of_area = all.filter(|one| one.code.as_str().starts_with(area));
+                lines_of(of_area, &shown, &|line, column| (line, column))
+            };
+            let mut refusals = told("KDLITH-SYN");
+            if refusals.is_empty() {
+                refusals = told("KDLITH-SRC");
+            }
+            if refusals.is_empty() {
+                refusals.push("the segment is no whole document by itself".to_owned());
+            }
+            return self.invalid(id, &refusals);
+        }
         let names = self.scope.names();
         self.wrapped = webprobe_plan::wrap(text, &names, implicit_page, steps);
         // The wrapped segment is read in memory as a file of the
         // session's root, shown as its persisted name, so its imports
         // resolve there and no read copy is written.
-        let shown = format!("session/{name}");
         self.segment.clone_from(&shown);
         let reading = crate::document::read_text(self.wrapped.text(), &shown, &self.root);
         let reading = match reading {
@@ -894,17 +924,8 @@ impl Runner<'_> {
             Err(failure) => return self.infra(id, failure, started),
         };
         if reading.failed() {
-            // The braces are judged by the indentation of the segment as it
-            // is written, which the wrapper is no part of.
-            let own = if syntax_of(&reading, &shown).next().is_some() {
-                match crate::document::read_text(text, &shown, &self.root) {
-                    Ok(own) => Some(own),
-                    Err(failure) => return self.infra(id, failure, started),
-                }
-            } else {
-                None
-            };
-            let refusals = refusals_of(&reading, own.as_ref(), &shown, &self.wrapped);
+            let place = |line, column| self.wrapped.place(line, column);
+            let refusals = lines_of(reading.diagnostics().iter(), &shown, &place);
             return self.invalid(id, &refusals);
         }
         let lowered = webprobe_plan::lower_segment(
@@ -2175,44 +2196,6 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
-}
-
-/// What a reading says of the syntax of `segment` itself.
-fn syntax_of<'a>(
-    reading: &'a Reading<Item>,
-    segment: &'a str,
-) -> impl Iterator<Item = &'a DiagnosticRecord> {
-    let diagnostics = reading.diagnostics().iter();
-    diagnostics.filter(move |diagnostic| of_syntax(diagnostic, segment))
-}
-
-fn of_syntax(diagnostic: &DiagnosticRecord, segment: &str) -> bool {
-    diagnostic.code.as_str().starts_with("KDLITH-SYN")
-        && diagnostic
-            .source_path
-            .as_deref()
-            .is_none_or(|path| path == segment)
-}
-
-/// A refused read's diagnostics, one line each: what is said of the syntax
-/// from `own`, the reading of the segment without its wrapper, where there
-/// is one.
-fn refusals_of(
-    reading: &Reading<Item>,
-    own: Option<&Reading<Item>>,
-    segment: &str,
-    wrapped: &Wrapped,
-) -> Vec<String> {
-    let own: Vec<_> = own.map_or_else(Vec::new, |own| syntax_of(own, segment).collect());
-    let of_wrapped = reading.diagnostics().iter();
-    let of_wrapped = of_wrapped.filter(|one| own.is_empty() || !of_syntax(one, segment));
-    let mut told = lines_of(of_wrapped, segment, &|line, column| {
-        wrapped.place(line, column)
-    });
-    told.extend(lines_of(own.iter().copied(), segment, &|line, column| {
-        (line, column)
-    }));
-    told
 }
 
 /// Diagnostics, one line each, with every place of `segment` as `place`

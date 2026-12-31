@@ -223,7 +223,7 @@ fn is_field(text: &str) -> bool {
 }
 
 /// The `VarName` spelling: lowercase words joined by single hyphens.
-fn is_name(text: &str) -> bool {
+pub fn is_name(text: &str) -> bool {
     let mut words = text.split('-');
     let first = words.next().unwrap_or("");
     first.starts_with(|c: char| c.is_ascii_lowercase())

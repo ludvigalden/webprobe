@@ -111,6 +111,10 @@ reset-isolation.ndjson             valid
 run-headers.ndjson                 valid
 run-headers-context.ndjson         valid
 run-reset.ndjson                   valid
+# a segment that closes its wrapper is an invalid result, as a refused one
+segment-escape.ndjson              valid
+# a serve name no document could bind is refused by the session: a valid line
+serve-no-name.ndjson               valid
 # a serve dir outside the root is refused against the filesystem: a valid line
 session-serve-outside.ndjson       valid
 session-serve.ndjson               valid

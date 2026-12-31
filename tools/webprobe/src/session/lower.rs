@@ -110,6 +110,26 @@ fn read_schema(text: &str, nodes: &mut BTreeMap<String, Vec<FieldBinding>>) {
     }
 }
 
+/// Whether a segment is a whole document by itself. One that closes a block
+/// it did not open would close the wrapper's, and what follows would stand
+/// outside of it: a probe header no check of the segment's own nodes sees.
+pub(super) fn is_whole(text: &str) -> bool {
+    let mut parser = Parser::new(text);
+    let mut depth = 0_usize;
+    loop {
+        match parser.next_event() {
+            Ok(Some(event)) => match event.item {
+                Parse::Node { .. } => depth += 1,
+                Parse::End if depth == 0 => return false,
+                Parse::End => depth -= 1,
+                _ => {}
+            },
+            Ok(None) => return depth == 0,
+            Err(_) => return false,
+        }
+    }
+}
+
 /// The top-level node names of a segment, for the wrapper's shape.
 pub(super) fn top_level(text: &str) -> Result<Vec<String>, String> {
     let mut parser = Parser::new(text);

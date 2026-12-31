@@ -170,7 +170,8 @@ refused at init (exit 2), because light cannot observe CSP.
 each is served on a derived loopback port for the session's life, its
 origin bound as a persisted session name (readable via `vars`), with
 the same outside-root refusal as a run's `serve`, and the server stops
-at session end.
+at session end. Its names, and those of `set`, are spelled as a
+document's (`my-site`, never `mySite`); any other is refused.
 
 A segment's captures (`as=`) and `let` names belong to that segment
 alone; a later segment can bind the same names afresh. The way a value

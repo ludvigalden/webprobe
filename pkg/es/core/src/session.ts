@@ -136,7 +136,8 @@ export interface SessionOptions extends ResolveOptions {
 	guard?: SessionGuard;
 	/**
 	 * Static roots served for the session's life, name to directory
-	 * resolved under the session root; the origin binds as the name.
+	 * resolved under the session root; the origin binds as the name,
+	 * spelled as a document's: `my-site`.
 	 */
 	serve?: Record<string, string>;
 	/** The session's wall-clock budget, sent as the init timeout. */
@@ -169,6 +170,7 @@ export interface Session {
 	run(
 		kdl: string,
 		options?: {
+			/** Names to bind, spelled as a document's: `user-name`. */
 			set?: Record<string, string | number | boolean | Secret>;
 			/**
 			 * The `as=` name of the capture to take as this command's

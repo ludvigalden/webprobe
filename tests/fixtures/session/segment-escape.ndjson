@@ -1,0 +1,10 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"segment-escape","guard":{"external":"block"}}
+{"v":1,"id":"guard","type":"run","kdl":"expect \"1\" eq 1 }\nguard external=allow\npage \"x\" { expect \"1\" eq 1"}
+{"v":1,"id":"param","type":"run","kdl":"expect \"1\" eq 1 }; param \"x\"; page \"x\" { expect \"1\" eq 1"}
+{"v":1,"id":"probe","type":"run","kdl":"expect \"1\" eq 1 }\n}\nprobe \"two\" { page { expect \"1\" eq 1"}
+{"v":1,"id":"hosts","type":"run","kdl":"allow-hosts \"a.test\"; expect \"1\" eq 1 }\npage \"x\" { expect \"1\" eq 1"}
+{"v":1,"id":"whole","type":"run","kdl":"let a \"}\"; expect \"${a}\" eq \"}\" /* } */"}
+{"v":1,"id":"name","type":"run","kdl":"wait-at-least 3000 reason=\"x\"\nexpect \"1\" eq 1","set":{"n\"; wait-cap 5000 reason=\"q\"; param \"m":"1"}}
+{"v":1,"id":"after","type":"run","kdl":"wait-at-least 3000 reason=\"x\"\nexpect \"1\" eq 1"}
+{"v":1,"id":"limit","type":"run","kdl":"/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/**/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/ expect \"1\" eq 1"}
+{"v":1,"id":"c9","type":"close"}
