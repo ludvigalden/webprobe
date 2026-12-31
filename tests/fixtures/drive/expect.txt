@@ -969,6 +969,9 @@ session-late-error-light        mode=session doc=late-error page=late-error.html
 session-late-error-full         mode=session doc=late-error page=late-error.html class=full hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=raised-late
 session-late-external-light mode=session doc=late-external page=late-external.html hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=/away
 session-late-external-full mode=session doc=late-external page=late-external.html class=full hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=/away
+session-late-closed-full mode=session doc=late-closed page=past.html class=full hops=1 exit=1 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass stdout=/hit/closed
+session-late-reset-full mode=session doc=late-reset page=past.html class=full hops=1 exit=1 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass stdout=/hit/closed
+session-past-contexts-full mode=session doc=past-contexts page=past.html class=full hops=1 exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass,pass
 # Interaction steps on the wire: at `level: trace` every action
 # (goto, fill, select, check, click) streams its own step record before
 # the read and check; at the default `steps` level a passing action is
@@ -1202,12 +1205,11 @@ session-load-cookies-inline-full  mode=session doc=load-cookies-inline class=ful
 # the jar's secrets percent-encoded, so the value is still redacted.
 session-load-cookies-inline-marker mode=session doc=load-cookies-inline-marker exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-marker-secret-value stdout=(inline
 # W8 pass-through opt-ins, real browser. A declared identity reaches the
-# page's own request, the request of a dedicated worker it starts and
-# the request of a service worker it registers
-# (Emulation.setUserAgentOverride on the page session and on the
-# auto-attached worker targets); without one the browser's own agent
-# stays. The service worker is the part nothing here has recorded: a
-# page-level auto-attach may not reach it, and this row decides. A declared proxy that asks for a credential is answered through
+# page's own request, the request of a dedicated worker it starts, two of a
+# shared worker and the request of a service worker it registers
+# (Emulation.setUserAgentOverride on the page's session, on the workers
+# attached to it and, for a shared worker, on a session of the browser);
+# without one the browser's own agent stays. A declared proxy that asks for a credential is answered through
 # Fetch.authRequired with the secret param's value, which is read from the environment (`--set-env`), on no
 # command line and in no output (the secret scan), against a fixture
 # proxy on a fixed loopback port. These rows are written, not yet
@@ -1991,3 +1993,24 @@ exec-frame-abroad-throw-origin-full mode=exec doc=frame-abroad-guards class=full
 exec-frame-abroad-refused-origin-firefox mode=exec doc=frame-abroad-refused class=full args=--set,frame=origin,--engine,firefox exit=3 serves=2 codes=locator-zero stdout=firefox%20does%20not
 exec-frame-abroad-refused-origin-webkit mode=exec doc=frame-abroad-refused class=full args=--set,frame=origin,--engine,webkit exit=3 serves=2 codes=locator-zero stdout=webkit%20does%20not
 exec-frame-abroad-hosts-full mode=exec doc=frame-abroad-hosts class=full exit=3 serves=2 codes=locator-zero stdout=refused%20a%20document%20request
+# Requests past the page's own session: a shared worker's, those sent as a
+# document is left, a socket's, a service worker's script. Each guard holds
+# them, hears them or says that it could not.
+exec-past-route-full mode=exec doc=past-route page=past.html class=full exit=0 hops=1
+exec-past-route-socket-full mode=exec doc=past-route-socket page=past.html class=full exit=1 hops=1 stdout=/hit/socket
+exec-past-route-transport-full mode=exec doc=past-route-socket page=past.html class=full exit=1 hops=1 stdout=/hit/transport
+exec-past-no-request-full mode=exec doc=past-no-request page=past.html class=full exit=1 hops=1 records=expect-no-request:9|FAIL,expect-no-request:12|FAIL,expect-no-request:15|FAIL,expect-no-request:18|FAIL,expect-no-request:22|FAIL,expect-no-request:25|ok
+exec-past-external-full mode=exec doc=past-external page=past.html class=full exit=1 hops=1 stdout=/hit/shared
+exec-past-external-left-full mode=exec doc=past-external-left page=past.html class=full exit=1 hops=1 stdout=/hit/left
+exec-past-frame-full mode=exec doc=past-frame page=past.html class=full exit=0 hops=1 stdout=1%20frame(s)%20of%20another%20site%20left
+exec-past-socket-light mode=exec doc=past-socket page=past.html exit=0 hops=1 stdout=light%20tells%20of%20no%20WebSocket
+exec-past-later-context-full mode=exec doc=past-later-context page=past.html class=full exit=1 hops=1 stdout=/hit/later
+exec-past-later-route-full mode=exec doc=past-later-route page=past.html class=full exit=0 hops=1
+exec-past-window-full mode=exec doc=past-window page=past.html class=full exit=0 hops=1
+exec-past-external-closed-full mode=exec doc=past-external-closed page=past.html class=full exit=1 hops=1 stdout=/hit/closed
+exec-past-external-next-full mode=exec doc=past-external-next page=past.html class=full exit=1 hops=1 stdout=/hit/closed
+exec-past-external-named-full mode=exec doc=past-external-named page=past.html class=full exit=1 hops=1 stdout=/hit/closed
+exec-past-external-window-full mode=exec doc=past-external-window page=past.html class=full exit=1 hops=1 stdout=/hit/window
+exec-past-refused-host-full mode=exec doc=past-refused-host page=past.html class=full exit=0 hops=1
+exec-past-service-again-full mode=exec doc=past-service-again page=past.html class=full exit=1 hops=1 records=expect-no-request:8|FAIL,expect-no-request:11|FAIL
+exec-past-reports-full mode=exec doc=past-reports class=full exit=0 secure-page=1 tls-host=login.app.example.test

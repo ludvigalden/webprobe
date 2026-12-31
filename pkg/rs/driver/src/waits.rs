@@ -30,6 +30,8 @@ pub enum GuardEvent {
     CspViolation { message: String },
     /// A page no `popup` block wrapped, closed when it was seen.
     Popup { message: String },
+    /// A request a `route` was to answer, and could not.
+    Route { message: String },
 }
 
 /// What a page's session subscribes the moment its target attaches:
@@ -89,6 +91,8 @@ pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
         .subscribe_all(&[
             "Network.requestWillBeSent",
             "Network.webSocketCreated",
+            "Network.webTransportCreated",
+            "Fetch.requestPaused",
             "Page.windowOpen",
         ]);
     Watches {
@@ -131,6 +135,7 @@ impl GuardEvent {
             GuardEvent::PageError { .. } => "page-error",
             GuardEvent::CspViolation { .. } => "csp-violation",
             GuardEvent::Popup { .. } => "popup",
+            GuardEvent::Route { .. } => "route",
         }
     }
 
@@ -140,7 +145,8 @@ impl GuardEvent {
             GuardEvent::ConsoleError { message }
             | GuardEvent::PageError { message }
             | GuardEvent::CspViolation { message }
-            | GuardEvent::Popup { message } => message,
+            | GuardEvent::Popup { message }
+            | GuardEvent::Route { message } => message,
         }
     }
 }
@@ -153,7 +159,9 @@ impl CdpPage {
         self.console_lines = Vec::new();
         self.net = watches.net;
         self.net_error = watches.net_error;
-        self.requests = Some(watches.requests);
+        // It hears the whole browser: a second would begin after what the
+        // pages asked for since the last drain.
+        self.requests.get_or_insert(watches.requests);
     }
 
     /// Fold every network event since the last drain into the in-flight
@@ -207,6 +215,11 @@ impl CdpPage {
             }
         }
         events.extend(self.drain_stray_popups());
+        let past = std::mem::take(&mut *self.past.lock().unwrap());
+        events.extend(
+            past.into_iter()
+                .map(|message| GuardEvent::Route { message }),
+        );
         events
     }
 
@@ -230,17 +243,40 @@ impl CdpPage {
         let light = self.light();
         // A window on `about:`, `data:` or the like asks no one.
         let asks = |url: &str| url.starts_with("http:") || url.starts_with("https:");
+        let mut urls = std::mem::take(&mut self.closed_urls);
         let Some(inbox) = self.requests.as_ref() else {
             // No target attached, no request: a run that never opened a
             // page cannot have leaked from one.
-            return Ok(Vec::new());
+            return Ok(urls);
         };
-        let mut urls = Vec::new();
-        while let Ok(event) = inbox.try_recv() {
+        let mut paused = std::mem::take(&mut self.paused);
+        loop {
+            let Ok(event) = inbox.try_recv() else {
+                // One paused is told of next, or was told on no channel.
+                while let Some(asked) = paused.untold(false) {
+                    urls.push(asked.url);
+                }
+                if !paused.unsettled() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
             let ours = mine.as_ref().is_none_or(|page| page.hears(&event))
-                || self.parked().any(|page| page.session.hears(&event));
+                || self.parked().any(|page| page.session.hears(&event))
+                || self.closing.as_ref().is_some_and(|page| page.hears(&event))
+                || self.workers.as_ref().is_some_and(|all| all.heard(&event));
             let window = event.method == "Page.windowOpen";
             if !ours || (window && light) {
+                continue;
+            }
+            if event.method == "Fetch.requestPaused" {
+                let asked = self.hears_external.then(|| paused.paused(&event));
+                if let Some(asked) = asked.flatten()
+                    && !urls.contains(&asked.url)
+                {
+                    urls.push(asked.url);
+                }
                 continue;
             }
             let asked = event.params.pointer("/request/url");
@@ -249,6 +285,11 @@ impl CdpPage {
                 && (!window || asks(url))
             {
                 let said = |key: &str| event.params.get(key).and_then(Json::as_str);
+                if self.hears_external
+                    && let Some(id) = said("requestId")
+                {
+                    paused.told(id, url);
+                }
                 let own = said("type") == Some("Document")
                     && said("loaderId").is_some_and(|id| self.gone_to.as_deref() == Some(id));
                 if own && event.params.get("redirectResponse").is_some() {
@@ -257,6 +298,7 @@ impl CdpPage {
                 urls.push(url.to_owned());
             }
         }
+        self.paused = paused;
         // Where a window went after its redirects, told once.
         for url in std::mem::take(&mut self.window_urls) {
             if asks(&url) && !urls.contains(&url) {

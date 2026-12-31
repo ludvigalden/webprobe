@@ -1,0 +1,15 @@
+// A service worker registered anew has its script asked for anew, and a
+// check hears it each time.
+probe "past-service-again" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect-no-request "**/hit/service.js" within-ms=1000 {
+            click "css=#again"
+        }
+        expect-no-request "**/hit/service.js" within-ms=1000 {
+            click "css=#again"
+        }
+    }
+}

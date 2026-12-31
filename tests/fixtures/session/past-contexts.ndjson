@@ -1,0 +1,7 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"past-contexts"}
+{"v":1,"id":"g1","type":"run","kdl":"context \"free\" {\n  page \"free\" {\n    goto \"{{BASE}}/?tag=free\"\n    expect \"1\" eq \"1\"\n  }\n}"}
+{"v":1,"id":"g2","type":"run","kdl":"context \"held\" {\n  route \"**/hit/**\" abort\n  page \"held\" {\n    goto \"{{BASE}}/?tag=held\"\n    expect \"1\" eq \"1\"\n  }\n}"}
+{"v":1,"id":"g3","type":"run","kdl":"context \"free\" {\n  page \"free\" {\n    click \"css=#frames\"\n    wait-at-least 500 reason=\"its frame asks\"\n    expect \"1\" eq \"1\"\n  }\n}"}
+{"v":1,"id":"g4","type":"run","kdl":"context \"held\" {\n  page \"held\" {\n    click \"css=#frames\"\n    wait-at-least 500 reason=\"its frame asks\"\n    expect \"1\" eq \"1\"\n  }\n}"}
+{"v":1,"id":"g5","type":"run","kdl":"context \"told\" {\n  page \"told\" {\n    goto \"{{BASE}}/hits\"\n    text \"css=#hits\" as=told\n    expect \"${told}\" eq \"hits: of-free\"\n  }\n}"}
+{"v":1,"id":"c9","type":"close"}

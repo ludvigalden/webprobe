@@ -1,0 +1,82 @@
+<!doctype html>
+<title>Past the guards</title>
+<!-- Requests the page's own session never tells of, or tells of late: a
+     shared worker's, those sent as a document is left, a socket's. `?at=`
+     names the host they go to, else the page's own. -->
+<button id="shared">shared worker</button>
+<button id="frame">a frame that goes</button>
+<button id="other">a frame of another site that goes</button>
+<button id="elsewhere">one that asks as it goes</button>
+<button id="arm">ask when left</button>
+<button id="leave">ask and leave</button>
+<button id="socket">socket</button>
+<button id="transport">transport</button>
+<button id="worker">a shared worker that waits</button>
+<button id="later">have it ask</button>
+<button id="again">register its service worker anew</button>
+<button id="window">a window that asks when closed</button>
+<button id="frames">a window with a frame</button>
+<button id="nothing">nothing</button>
+<script>
+  const at = new URLSearchParams(location.search).get("at") || location.hostname;
+  const hit = (name) => `http://${at}:${location.port}/hit/${name}`;
+  const sends = (name) =>
+    `fetch("${hit(name)}", { keepalive: true }).catch(() => {});` +
+    `navigator.sendBeacon("${hit(name + "-beacon")}", "x");`;
+  const arm = (name) => addEventListener("pagehide", () => eval(sends(name)));
+  let waits;
+  const does = {
+    shared: () => {
+      const code = `fetch("${hit("shared")}").catch(() => {})`;
+      new SharedWorker(URL.createObjectURL(new Blob([code])));
+    },
+    frame: () => {
+      const frame = document.createElement("iframe");
+      frame.srcdoc = `<script>addEventListener("pagehide", () => { ${sends("frame")} })<\/script>`;
+      frame.onload = () => setTimeout(() => frame.remove(), 50);
+      document.body.append(frame);
+    },
+    other: () => {
+      const frame = document.createElement("iframe");
+      frame.src = `http://localhost:${location.port}/next`;
+      frame.onload = () => setTimeout(() => frame.remove(), 50);
+      document.body.append(frame);
+    },
+    elsewhere: () => {
+      const frame = document.createElement("iframe");
+      frame.src = `http://localhost:${location.port}/?leaves=elsewhere`;
+      frame.onload = () => setTimeout(() => frame.remove(), 50);
+      document.body.append(frame);
+    },
+    arm: () => arm("closed"),
+    leave: () => {
+      arm("left");
+      location.href = "/next";
+    },
+    socket: () => new WebSocket(hit("socket").replace("http", "ws")),
+    transport: () => new WebTransport(hit("transport").replace("http", "https")).ready.catch(() => {}),
+    worker: () => {
+      const code = `onconnect = ({ ports: [port] }) =>
+        (port.onmessage = () => fetch("${hit("later")}").catch(() => {}))`;
+      waits = new SharedWorker(URL.createObjectURL(new Blob([code]))).port;
+    },
+    later: () => waits.postMessage("ask"),
+    again: async () => {
+      for (const one of await navigator.serviceWorker.getRegistrations()) await one.unregister();
+      navigator.serviceWorker.register("/hit/service.js").catch(() => {});
+    },
+    window: () => {
+      const code = `<script>addEventListener("pagehide", () => { ${sends("window")} })<\/script>`;
+      window.open(URL.createObjectURL(new Blob([code], { type: "text/html" })));
+    },
+    frames: () => {
+      const code = `<iframe src="${hit("of-" + new URLSearchParams(location.search).get("tag"))}"></iframe>`;
+      // Later, or the step that clicked closes it before its frame asks.
+      setTimeout(() => window.open(URL.createObjectURL(new Blob([code], { type: "text/html" }))), 100);
+    },
+    nothing: () => {},
+  };
+  const leaves = new URLSearchParams(location.search).get("leaves");
+  if (leaves) arm(leaves);
+  for (const [id, go] of Object.entries(does)) document.getElementById(id).onclick = go;
+</script>

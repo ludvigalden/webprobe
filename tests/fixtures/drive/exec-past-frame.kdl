@@ -1,0 +1,12 @@
+// What a frame of another site asks for as it goes is told by nothing: an
+// `expect-no-request` that saw one leave says so.
+probe "past-frame" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect-no-request "**/hit/**" within-ms=800 {
+            click "css=#other"
+        }
+    }
+}

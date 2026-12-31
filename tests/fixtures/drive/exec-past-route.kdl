@@ -1,0 +1,36 @@
+// A `route` keeps from the server what a page's own session never tells
+// of: a shared worker's requests, a service worker's script, what a window
+// no `popup` block took asks for, and those sent as a frame is removed, of
+// another site too, as the page goes on and as it is closed. The server says
+// what it was asked.
+probe "past-route" {
+    class full
+    base "{{BASE}}"
+    context {
+        route "**/hit/**" abort
+        page "asks" {
+            goto "/"
+            click "css=#shared"
+            click "css=#again"
+            click "css=#frame"
+            click "css=#elsewhere"
+            click "css=#window"
+            wait-at-least 500 reason="each frame goes after it has loaded"
+            click "css=#leave"
+            wait-url ends-with "/next"
+            click "css=#arm"
+        }
+        page "told" {
+            goto "/hits"
+            text "css=#hits" as=left
+            expect "${left}" eq "hits:"
+        }
+    }
+    context "after" {
+        page {
+            goto "/hits"
+            text "css=#hits" as=closed
+            expect "${closed}" eq "hits:"
+        }
+    }
+}

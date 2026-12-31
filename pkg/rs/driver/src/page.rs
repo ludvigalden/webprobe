@@ -890,11 +890,16 @@ pub trait BrowserDriver {
     /// End a watch whose block ended before it was read: a later step is
     /// not to be judged by it.
     fn disarm(&mut self, _armed: Armed) {}
-    /// How many tabs the last `watch_requests` saw opened without hearing
-    /// where they went.
-    fn unheard_tabs(&self) -> usize {
-        0
+    /// What the last `watch_requests` saw without hearing what it asked for.
+    fn unheard(&self) -> crate::context::Unheard {
+        crate::context::Unheard::default()
     }
+    /// Hear every request the browser can tell of, for `guard
+    /// external=block`, on the pages opened from here on.
+    fn hear_external(&mut self) {}
+    /// Be ready, from the pages opened from here on, for a `route` or an
+    /// `expect-no-request` that comes later.
+    fn hear_requests(&mut self) {}
     /// The download that began after the arm: its file, once it is whole. `timeout` is how long nothing may be
     /// coming; a file on its way is given all its time, unless `firm`.
     fn take_download(
@@ -1201,7 +1206,17 @@ pub struct CdpPage {
     pub(crate) request_watch: Option<crate::requests::RequestWatch>,
     /// The document sets the running step's limit itself.
     pub(crate) limited: bool,
-    pub(crate) unheard_tabs: usize,
+    pub(crate) unheard: crate::context::Unheard,
+    /// Whether `guard external=block` judges what the pages ask for.
+    pub(crate) hears_external: bool,
+    /// Whether the run has a `route` or an `expect-no-request`, or may.
+    pub(crate) hears_requests: bool,
+    /// The requests paused for it that are still to be told.
+    pub(crate) paused: crate::requests::Paused,
+    /// The shared and service workers, once something is to hear them.
+    pub(crate) workers: Option<crate::workers::Workers>,
+    /// What went past a route since the last guard drain.
+    pub(crate) past: crate::workers::Past,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// Where downloads arrive, from the first watch on.
@@ -1256,6 +1271,10 @@ pub struct CdpPage {
     arriving: bool,
     /// Where the windows the pages opened were seen standing.
     pub(crate) window_urls: Vec<String>,
+    /// The page being closed, whose requests are still the run's.
+    pub(crate) closing: Option<Session>,
+    /// What the pages closed since the last drain asked for.
+    pub(crate) closed_urls: Vec<String>,
     /// The content type the page's last document was answered with.
     answered_type: Option<String>,
     /// A persistent-profile run shares the browser's own default
@@ -1376,7 +1395,12 @@ impl CdpPage {
             responses: None,
             request_watch: None,
             limited: false,
-            unheard_tabs: 0,
+            unheard: crate::context::Unheard::default(),
+            hears_external: false,
+            hears_requests: false,
+            paused: crate::requests::Paused::default(),
+            workers: None,
+            past: crate::workers::Past::default(),
             download: None,
             arrivals: None,
             download_frame: None,
@@ -1402,6 +1426,8 @@ impl CdpPage {
             emptied: None,
             arriving: false,
             window_urls: Vec::new(),
+            closing: None,
+            closed_urls: Vec::new(),
             answered_type: None,
             shared_profile: false,
             inspector_sheet: None,
@@ -4145,7 +4171,7 @@ impl BrowserDriver for CdpPage {
         }
         // The HAR recorder is run-wide: a page closing never drops it.
         if let Some(session) = self.session.take() {
-            self.driver.close_target(&session)?;
+            self.close_left(&session)?;
         }
         Ok(())
     }
@@ -5524,13 +5550,21 @@ impl BrowserDriver for CdpPage {
     fn disarm(&mut self, armed: Armed) {
         match armed {
             Armed::Response => self.responses = None,
-            Armed::Requests => self.request_watch = None,
+            Armed::Requests => self.end_request_watch(),
             Armed::Download => self.leave_download(),
         }
     }
 
-    fn unheard_tabs(&self) -> usize {
-        self.unheard_tabs
+    fn unheard(&self) -> crate::context::Unheard {
+        self.unheard
+    }
+
+    fn hear_external(&mut self) {
+        self.hear_external_impl();
+    }
+
+    fn hear_requests(&mut self) {
+        self.hear_requests_impl();
     }
 
     fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {

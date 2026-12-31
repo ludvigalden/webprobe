@@ -123,6 +123,30 @@ it.
   both classes; the locator matching itself runs in Rust
   (`pkg/rs/plan/src/locator.rs`, `pkg/rs/driver/src/ax.rs`).
 
+## Where chromium's requests are held
+
+A page's session pauses what its document asks for, and no more: a shared or a
+service worker, a frame of another site as it goes, a page as it closes and a
+window nobody attached to are out of its reach. So a second `Fetch.enable`
+stands on the browser's own session (`Workers::hold_back`), which was seen on
+156 to hold all of these, a service worker's script and `<link rel=prerender>`
+included. It judges by the same rules, after the page's session has let a
+request go. Three things were learned on the way:
+
+- Chromium decides whether requests can be paused as a page or worker starts.
+  Enabled on a worker's own session, it came too late now and then, and the
+  worker's requests went out with nothing said. So the browser's session has it
+  on, with a pattern that matches nothing, before the first page opens.
+- No WebSocket, WebTransport or page loaded ahead by speculation rules is
+  paused on any session; a route that was to hold one fails the run.
+- `external=block` and `expect-no-request` still listen on the sessions of
+  pages and workers. Hearing through the browser's session too would pause
+  every request of a run twice and need each request's page worked out.
+
+`Target.closeTarget` is answered and forgotten now and then when it comes just
+as the page moves to another document; the context's disposal then never
+answers. `close_left` asks whether the page is gone and closes it again.
+
 ## Managed installs
 
 `tools/webprobe/browsers.manifest.json` pins every build by URL and

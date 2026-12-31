@@ -178,14 +178,18 @@ impl HostGuard {
         &self.patterns
     }
 
+    /// Whether the guard lets a request to `url` out, keeping no record.
+    pub(crate) fn allows(&self, url: &str) -> bool {
+        match self.port {
+            Some(port) => port_of(url) != Some(port),
+            None => allowed(&self.patterns, url),
+        }
+    }
+
     /// Whether a request to `url` of CDP resource type `kind`, made by
     /// the frame `frame`, may go; one that may not is recorded.
     pub(crate) fn judge(&self, url: &str, kind: &str, frame: &str) -> bool {
-        let may = match self.port {
-            Some(port) => port_of(url) != Some(port),
-            None => allowed(&self.patterns, url),
-        };
-        if may {
+        if self.allows(url) {
             return true;
         }
         let origin = webprobe_plan::hosts::origin_of(url);

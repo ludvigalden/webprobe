@@ -136,6 +136,8 @@ impl Shared {
 pub struct Transport {
     shared: Arc<Shared>,
     reader: Arc<Mutex<Option<JoinHandle<()>>>>,
+    /// The new pages that wait for whoever sets them up.
+    pub(crate) holds: Arc<crate::workers::Holds>,
 }
 
 /// A command on the wire whose reply has not been read yet.
@@ -277,6 +279,7 @@ impl Transport {
         Ok(Self {
             shared,
             reader: Arc::new(Mutex::new(Some(reader))),
+            holds: Arc::default(),
         })
     }
 

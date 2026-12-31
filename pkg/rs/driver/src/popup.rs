@@ -15,8 +15,9 @@ use crate::Error;
 use crate::context::{PageSetup, prepare_paused};
 use crate::page::{CdpPage, PageError};
 use crate::session::{CALL_TIMEOUT, Session};
-use crate::transport::{Event, Transport};
+use crate::transport::Event;
 use crate::waits::{GuardEvent, Watches};
+use crate::workers::Hold;
 
 /// Browser-level auto-attach over page targets, each paused at its
 /// start until released.
@@ -41,7 +42,7 @@ pub(crate) fn auto_attach(on: bool) -> Json {
 /// link) is a new tab the browser itself opens: it names no opener, so
 /// it is the opener's when it is a page of the opener's own context.
 fn release(
-    transport: &Transport,
+    hold: &Hold,
     attached: &Receiver<Event>,
     opener: &str,
     context: Option<&str>,
@@ -49,6 +50,7 @@ fn release(
     answer: &mpsc::Sender<Result<Prepared, PageError>>,
     stop: &AtomicBool,
 ) {
+    let transport = hold.transport();
     let mut bound = false;
     while !stop.load(Ordering::SeqCst) {
         let event = match attached.recv_timeout(POLL) {
@@ -86,7 +88,7 @@ fn release(
             let target = field("targetId").unwrap_or_default().to_owned();
             let session = Session::new(transport.clone(), session_id.to_owned(), target);
             let prepared =
-                prepare_paused(&session, setup).map(|watches| Prepared { session, watches });
+                prepare_paused(&session, setup, hold).map(|watches| Prepared { session, watches });
             let _ = answer.send(prepared);
         } else if paused {
             // An `expect-no-request` within the popup hears its tabs.
@@ -96,6 +98,7 @@ fn release(
                 json!({}),
                 Some(session_id),
             );
+            hold.done(field("targetId").unwrap_or_default());
         }
     }
 }
@@ -189,6 +192,7 @@ impl CdpPage {
         let setup = self.page_setup();
         let transport = self.driver.transport().clone();
         let attached = transport.subscribe("Target.attachedToTarget");
+        let hold = Hold::new(&transport);
         transport
             .call(
                 "Target.setAutoAttach",
@@ -220,7 +224,7 @@ impl CdpPage {
             .name("webprobe-popup".to_owned())
             .spawn(move || {
                 release(
-                    &transport,
+                    &hold,
                     &attached,
                     &theirs,
                     context.as_deref(),
@@ -410,15 +414,15 @@ impl CdpPage {
             watch.stop.store(true, Ordering::SeqCst);
         }
         if let Some(target) = target {
-            if let Some(context) = self.context_mut()
-                && let Some(at) = context
-                    .parked
-                    .iter()
-                    .position(|page| page.target_id() == target)
-            {
-                context.parked.remove(at);
-            }
-            let closed = self.driver.close_target_id(&target);
+            let parked = self.context_mut().and_then(|context| {
+                let mut parked = context.parked.iter();
+                let at = parked.position(|page| page.target_id() == target)?;
+                Some(context.parked.remove(at))
+            });
+            let closed = match parked {
+                Some(page) => self.close_left(&page.session),
+                None => self.driver.close_target_id(&target),
+            };
             if let Err(error) = closed.or_else(crate::launch::gone_is_closed) {
                 first.get_or_insert(PageError::Backend(error));
             }

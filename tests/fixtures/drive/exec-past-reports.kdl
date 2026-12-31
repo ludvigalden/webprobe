@@ -1,0 +1,12 @@
+// The browser reports to nobody how a site's network did: no guard would
+// hear of it.
+probe "past-reports" {
+    class full
+    base "https://login.app.example.test"
+    page {
+        goto "/"
+        wait-at-least 1000 reason="the time a report takes"
+        http GET "/reports" as=reports
+        expect "${reports.body}" eq "0 came"
+    }
+}

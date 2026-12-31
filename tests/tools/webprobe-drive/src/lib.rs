@@ -1208,7 +1208,9 @@ impl Page {
     /// to a private address. A request that carries the cookie `turn`
     /// turns the page: `error` answers a 500 with a body, `drop` closes
     /// the connection unanswered, `sign-in` a 302 to `/sign-in` on the
-    /// same host and `hop` is the first hop, so a history step finds another answer than the `goto` before it. Each
+    /// same host and `hop` is the first hop, so a history step finds another answer than the `goto` before it.
+    /// `/hits` lists what was asked for under `/hit/`, which only the
+    /// server can tell. Each
     /// connection's request head is read, so this server is the hop
     /// rows' alone.
     fn serve_hops(path: &Path) -> Result<Self, String> {
@@ -1226,6 +1228,7 @@ impl Page {
         let flag = Arc::clone(&stop);
         let thread = thread::spawn(move || {
             let mut spent = false;
+            let mut hits: Vec<String> = Vec::new();
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
@@ -1242,6 +1245,15 @@ impl Page {
                         let read = stream.read(&mut chunk).unwrap_or(0);
                         let line = String::from_utf8_lossy(&chunk[..read]);
                         let target = line.split_whitespace().nth(1).unwrap_or_default();
+                        if let Some(hit) = target.strip_prefix("/hit/") {
+                            hits.push(hit.to_owned());
+                        }
+                        let listed = format!("<p id=\"hits\">hits: {}</p>", hits.join(" "));
+                        let body: &[u8] = if target == "/hits" {
+                            listed.as_bytes()
+                        } else {
+                            &bytes
+                        };
                         let turned = |to: &str| line.contains(&format!("turn={to}"));
                         if turned("drop") {
                             continue;
@@ -1330,12 +1342,12 @@ impl Page {
                                 "HTTP/1.1 {status}\r\n{kind}\
                                  Cache-Control: no-store\r\nContent-Length: {}\r\n\
                                  Connection: close\r\n\r\n",
-                                bytes.len()
+                                body.len()
                             ),
                         };
                         let _ = stream.write_all(head.as_bytes());
                         if hop.is_none() {
-                            let _ = stream.write_all(&bytes);
+                            let _ = stream.write_all(body);
                         }
                         let _ = stream.flush();
                     }
@@ -1484,7 +1496,8 @@ impl Page {
     /// answers a form page and sets [`SECURE_COOKIE`]; the form's POST
     /// answers with the `Origin` and `Cookie` headers it arrived with,
     /// 200 when they are the port-less https origin and the cookie,
-    /// 403 otherwise.
+    /// 403 otherwise. Each page asks the browser to report on its network
+    /// to `/report`, and `/reports` answers how often it did.
     fn serve_secure() -> Result<Self, String> {
         let listener =
             TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
@@ -1498,12 +1511,13 @@ impl Page {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = thread::spawn(move || {
+            let mut reports = 0;
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                        answer_secure(stream);
+                        answer_secure(stream, &mut reports);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(20));
@@ -1521,7 +1535,7 @@ impl Page {
 }
 
 /// One request to the secure-cookie origin, answered and closed.
-fn answer_secure(mut stream: TcpStream) {
+fn answer_secure(mut stream: TcpStream, reports: &mut usize) {
     use std::io::Read;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -1553,7 +1567,11 @@ fn answer_secure(mut stream: TcpStream) {
         .next()
         .unwrap_or_default()
         .to_owned();
-    let (status, extra, body) = if method == "POST" {
+    let path = head.split_whitespace().nth(1).unwrap_or_default();
+    *reports += usize::from(path == "/report");
+    let (status, extra, body) = if path == "/reports" {
+        ("200 OK", String::new(), format!("{reports} came"))
+    } else if method == "POST" {
         // The form body, drained so the answer never races it.
         let len: usize = header("content-length")
             .and_then(|value| value.parse().ok())
@@ -1582,7 +1600,13 @@ fn answer_secure(mut stream: TcpStream) {
                     <form method=\"post\" action=\"/check\"><input type=\"hidden\" name=\"a\" \
                     value=\"b\"><button type=\"submit\">Check</button></form></body></html>"
             .to_owned();
-        ("200 OK", format!("Set-Cookie: {SECURE_COOKIE}\r\n"), body)
+        let extra = format!(
+            "Set-Cookie: {SECURE_COOKIE}\r\n\
+             Report-To: {{\"group\":\"n\",\"max_age\":1000,\"endpoints\":[{{\"url\":\
+             \"https://login.app.example.test/report\"}}]}}\r\n\
+             NEL: {{\"report_to\":\"n\",\"max_age\":1000,\"success_fraction\":1.0}}\r\n"
+        );
+        ("200 OK", extra, body)
     };
     let answer = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\n\

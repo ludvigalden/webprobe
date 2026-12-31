@@ -457,6 +457,9 @@ What webprobe does there:
   ends it. The record says so as the `attached-browser` limitation and
   names no binary, and a result has no `cache_key`.
 - The solving step is off.
+- No shared or service worker is followed there: `route` does not answer
+  what one asks for, and `guard external=block` and `expect-no-request` do
+  not hear it.
 - A password field's value is not read: the browser may have filled it in
   from what the person saved. `value` of one, also in a `list`, is refused
   (`host-refused`, exit 3), and so is `attr` of its `value`; so are `value`

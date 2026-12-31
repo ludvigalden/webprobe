@@ -246,6 +246,11 @@ impl Model {
                     .insert(id.clone(), text("targetId").unwrap_or_default());
                 json!({ "sessionId": id })
             }
+            // The browser's own session, which follows the workers.
+            "Target.attachToBrowserTarget" => {
+                self.sessions += 1;
+                json!({ "sessionId": format!("fixture-session-{}", self.sessions) })
+            }
             "Network.setCookie" => {
                 let context = self.context_of(request);
                 let domain = text("domain").or_else(|| {

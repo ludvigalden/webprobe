@@ -568,6 +568,14 @@ impl Driver {
         Ok(())
     }
 
+    /// Whether the browser still has a session's target.
+    pub(crate) fn stands(&self, session: &Session) -> bool {
+        let params = json!({ "targetId": session.target_id });
+        self.transport
+            .call("Target.getTargetInfo", params, None, CALL_TIMEOUT)
+            .is_ok()
+    }
+
     /// Close one target; the session ends with it.
     pub fn close_target(&mut self, session: &Session) -> Result<(), Error> {
         let closed = close_target(&self.transport, &session.target_id);

@@ -731,6 +731,10 @@ pub(crate) fn popup_unheard(external: ExternalMode) -> &'static str {
     }
 }
 
+/// The words on a request that went past a route end with.
+pub(crate) const ROUTE_PAST: &str = ": keep it from its host with `allow-hosts`, or let it through \
+     by a later `route \"<its address>\" continue`";
+
 /// Whether a step reads the current page: what it holds, or its address,
 /// which a page that did not load must not answer for either.
 fn reads_the_page(step: &Step) -> bool {
@@ -1220,6 +1224,12 @@ pub(crate) fn execute(
     interp.seed(program, origins, sets);
     interp.arm_proxy_credentials(program)?;
     interp.arm_host_guard(program)?;
+    if matches!(interp.guards.external, ExternalMode::Block) {
+        interp.driver.hear_external();
+    }
+    if hears_requests(&program.body) {
+        interp.driver.hear_requests();
+    }
     interp.arm_solver(program)?;
     // The external guard's allowed origins, after the seed so a `base`
     // written as a whole reference (`base "${site}"`) resolves: every
@@ -1400,6 +1410,11 @@ pub(crate) fn execute_segment(
     // The session's browser keeps the solver its first command armed.
     interp.arm_solver(program)?;
     interp.arm_host_guard(program)?;
+    if matches!(interp.guards.external, ExternalMode::Block) {
+        interp.driver.hear_external();
+    }
+    // What a later command of the session holds is not known yet.
+    interp.driver.hear_requests();
     for limit in limits {
         interp.report.declare(*limit);
     }
@@ -3258,6 +3273,7 @@ impl Interp<'_, '_> {
                 webprobe_driver::GuardEvent::PageError { .. } => self.guards.page_error,
                 webprobe_driver::GuardEvent::CspViolation { .. } => self.guards.csp_violation,
                 webprobe_driver::GuardEvent::Popup { .. } => popup_mode(self.guards.external),
+                webprobe_driver::GuardEvent::Route { .. } => GuardMode::Fail,
                 _ => continue,
             };
             let status = match mode {
@@ -3279,6 +3295,7 @@ impl Interp<'_, '_> {
             };
             let unheard = match observed {
                 webprobe_driver::GuardEvent::Popup { .. } => popup_unheard(self.guards.external),
+                webprobe_driver::GuardEvent::Route { .. } => ROUTE_PAST,
                 _ => "",
             };
             detail.observed = Some(format!(
@@ -5028,15 +5045,24 @@ impl Interp<'_, '_> {
         } else {
             0
         };
-        let tabs = self.driver.unheard_tabs();
+        let unheard = self.driver.unheard();
+        let tabs = unheard.tabs;
         detail.observed = Some(match &seen {
             Some(request) => format!("{} {}", request.method, request.url),
             None if tabs > 0 => format!(
                 "none ({tabs} tab(s) the page opened came to no address, and an attached \
                  browser does not tell which they went to)"
             ),
+            None if unheard.frames > 0 => format!(
+                "none ({} frame(s) of another site left, and the browser does not tell what one \
+                 asks for as it goes)",
+                unheard.frames
+            ),
             None if frames > 0 => {
                 format!("none (light loads no frame, and the page has {frames}: run it on full)")
+            }
+            None if self.class == "light" && pattern.starts_with("ws") => {
+                "none (light tells of no WebSocket: run it on full)".to_owned()
             }
             // No light page asks for these, so none is no news.
             None if self.class == "light" && unasked_on_light(kind.as_deref()) => {
@@ -8647,6 +8673,16 @@ fn has_source_read(steps: &[Step]) -> bool {
             || children_of(step).is_some_and(has_source_read)
             || matches!(step, Step::If { then, otherwise, .. }
                 if has_source_read(then) || has_source_read(otherwise))
+    })
+}
+
+/// Whether any step of the body routes requests or watches for one.
+fn hears_requests(steps: &[Step]) -> bool {
+    steps.iter().any(|step| {
+        matches!(step, Step::Route { .. } | Step::NoRequest { .. })
+            || children_of(step).is_some_and(hears_requests)
+            || matches!(step, Step::If { then, otherwise, .. }
+                if hears_requests(then) || hears_requests(otherwise))
     })
 }
 

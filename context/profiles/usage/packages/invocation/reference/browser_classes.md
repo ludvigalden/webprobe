@@ -96,7 +96,8 @@ check on light would pass or fail on made-up numbers. So:
   that what they hide is not shown, but for no image or font, and sends no
   beacon, so neither `guard external=block` nor
   `expect-no-request` can hear one there: look for a tracking pixel on
-  full. It opens a WebSocket and tells of none, to neither;
+  full. It opens a WebSocket and tells of none: neither hears it, and a
+  `route` lets it by;
 - light tells of no error a custom element raises in its
   `connectedCallback`, so `guard page-error=fail` does not hear it;
 - `back` onto the answer to a sent form asks its address again with GET
@@ -245,8 +246,8 @@ and under `class light`. The document's `identity` and `proxy` options
 (`document_anatomy.md`) are declared for chromium and for light, and
 firefox and webkit refuse a document that writes one with
 `engine-lacks-capability`. On chromium an identity is applied to pages
-and to the workers a page auto-attaches; service-worker coverage is
-unverified until the drive lane records it. On light it is applied to
+and to every worker of the context, with the exceptions
+`document_anatomy.md` names. On light it is applied to
 pages, and read back from each page's navigator after it is set, since
 lightpanda answers an override it ignores as if it had applied it: a
 user agent naming Mozilla is refused at vet

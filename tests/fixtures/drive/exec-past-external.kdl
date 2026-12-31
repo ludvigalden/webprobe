@@ -1,0 +1,13 @@
+// `guard external=block` hears the same requests, to a host that is not
+// the document's own.
+probe "past-external" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/?at=localhost"
+        click "css=#shared"
+        wait-at-least 500 reason="it is told of as it goes"
+        expect "1" eq "1"
+    }
+}

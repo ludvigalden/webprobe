@@ -1,0 +1,17 @@
+// And what a popup asks for as its block closes it.
+probe "past-external-window" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/?at=localhost"
+        popup "opened" {
+            click "css=#window"
+            page "opened" {
+                wait-at-least 100 reason="its script has run"
+                expect "1" eq "1"
+            }
+        }
+        expect "1" eq "1"
+    }
+}

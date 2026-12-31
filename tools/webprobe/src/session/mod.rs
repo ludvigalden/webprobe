@@ -882,6 +882,10 @@ fn finish(
     queued_ms: u64,
     started: Instant,
 ) -> Exit {
+    // One that lost its browser, or its time, has no page to wait for.
+    if matches!(end, "close" | "end-of-input" | "idle-timeout") {
+        runner.leave_pages();
+    }
     runner.late_guards();
     let shared = runner.shared;
     let class_word = runner.class_word;
