@@ -343,6 +343,10 @@ fn run_session(
     // refusal a run's header `serve` meets at vet.
     let mut serve_dirs = Vec::new();
     for (name, dir) in &init.serve {
+        // The name is written into each segment's probe header.
+        if !webprobe_plan::is_name(name) {
+            return refused(shared, wire, &init.id, &no_name("init serve", name));
+        }
         let real = root
             .join(dir)
             .canonicalize()
@@ -1354,4 +1358,12 @@ fn init_digest(init: &Init, class: Class) -> String {
         "timeout_ms": init.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS),
     });
     crate::input::sha256(value.to_string().as_bytes())
+}
+
+/// The refusal of a name no document could bind.
+fn no_name(what: &str, name: &str) -> String {
+    format!(
+        "{what} {name:?} is no name: words of lowercase letters and digits joined by `-`, the first \
+         starting with a letter"
+    )
 }

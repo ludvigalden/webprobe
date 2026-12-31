@@ -1,0 +1,13 @@
+change session-header-stays-fixed {
+    summary "A session's segment can no longer write probe headers of its own"
+    category fixed
+    impact public
+    touches "context" "pkg/es/core" "pkg/rs/plan" "tools/webprobe"
+    commit "8397339d2f9882eb8da860a2e8ff35e67d5c55c9"
+    detail """
+        A `run` segment whose braces do not balance, and so could close the block \
+        webprobe wraps it in, is refused at the brace. A `set` or `serve` name that no \
+        document could bind is refused where it was copied into the header: `set` \
+        makes the command invalid, `serve` the `init`.
+        """
+}

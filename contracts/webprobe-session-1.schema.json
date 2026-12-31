@@ -292,7 +292,7 @@
           }
         },
         "serve": {
-          "description": "Names to directories under the root, each served on loopback for the session's life and bound as a session name holding its origin.",
+          "description": "Names to directories under the root, each served on loopback for the session's life and bound as a session name holding its origin. A name matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; another is refused.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
@@ -338,7 +338,7 @@
           "type": "string"
         },
         "set": {
-          "description": "Session names to bind before the segment runs; each persists for the session's life and replaces an earlier value. A string, number or boolean binds as text; the envelope binds a secret.",
+          "description": "Session names to bind before the segment runs; each persists for the session's life and replaces an earlier value. A string, number or boolean binds as text; the envelope binds a secret. A name matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`; another makes the command an invalid result.",
           "type": "object",
           "additionalProperties": {
             "anyOf": [

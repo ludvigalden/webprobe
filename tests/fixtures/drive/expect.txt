@@ -1435,6 +1435,17 @@ session-refusal-column-brace    mode=session doc=refusal-column exit=3 statuses=
 session-refusal-column-unclosed mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout="4:1:
 session-refusal-column-loops    mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout=(session/0006-loops.kdl:1)
 session-refusal-column-step     mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout="line":3
+# A segment that closes the block webprobe wraps it in, and opens one that
+# takes the wrapper's own brace, is refused by its own braces: what stands
+# between would be a probe header past the check of the session's. So is a
+# `set` or `serve` name that is no name, as it is written into that header,
+# and nothing of it is left for the command after it.
+session-segment-escape          mode=session doc=segment-escape exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,invalid,invalid stdout="1:17:
+session-segment-escape-hosts    mode=session doc=segment-escape exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,invalid,invalid stdout="1:39:
+session-segment-escape-name     mode=session doc=segment-escape exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,invalid,invalid stdout=is%20no%20name:
+session-segment-escape-after    mode=session doc=segment-escape exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,invalid,invalid stdout="1:1:%20wait-cap-exceeded:
+session-segment-escape-limit    mode=session doc=segment-escape exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,invalid,invalid stdout="1:259:
+session-serve-no-name           mode=session doc=serve-no-name exit=2 skip-record statuses=invalid stdout=is%20no%20name:
 # A round of modern pages: smooth scrolling, what stands outside the
 # window, names beyond ASCII, a question answered no, a frame of another
 # origin, a page that never stands still.

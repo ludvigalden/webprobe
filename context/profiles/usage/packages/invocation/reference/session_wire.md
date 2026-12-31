@@ -141,8 +141,9 @@ read, a `provide` for a call never made or already answered, a first line that i
 `init`, a second `init`), and by checks that weigh a field against the
 class, the host or the files (`guard.csp_violation: "fail"` on the
 light class, a reservation outside the budget, a `serve` directory
-outside the root, a segment that does not vet, a secret under 4
-bytes). The schema refuses everything the reader refuses for its shape
+outside the root, a segment that does not vet or whose own braces do
+not balance, a `set` or `serve` name that does not match
+`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, a secret under 4 bytes). The schema refuses everything the reader refuses for its shape
 (a protocol violation, exit 6) and the values a command's result
 refuses on their own (`reset` with `keep_jar: true`, a
 `load_cookies_json` jar that is not a `webprobe-cookie-jar/1` object).
