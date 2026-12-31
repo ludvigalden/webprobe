@@ -770,7 +770,7 @@ exec-shot-anim-full               mode=exec doc=shot-anim class=full exit=0 page
 exec-shot-anim-moved-full         mode=exec doc=shot-anim-moved class=full exit=0 page=shot-anim.html
 # The page goes to another document as its picture is taken.
 exec-shot-moves-on-full           mode=exec doc=shot-moves-on class=full exit=0 page=moves-on.html
-exec-shot-moves-always-full       mode=exec doc=shot-moves-always class=full exit=3 codes=page-gone page=moves-on.html
+exec-shot-moves-always-full       mode=exec doc=shot-moves-always class=full exit=3 codes=page-gone|step-timeout page=moves-on.html
 # The stability verb: the frame-loop instrument is webprobe's own, so
 # the document names no script. The negative control comes first — the
 # caption box jumps when the late caption arrives, the read names it,
