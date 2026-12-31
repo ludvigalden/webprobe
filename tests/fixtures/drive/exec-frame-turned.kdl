@@ -1,0 +1,25 @@
+// A click, a tap and a picture in a frame that is turned, mirrored or
+// skewed, or is flat within what is, reach what they name.
+probe "frame-turned" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param from
+    page {
+        matrix {
+            axis how "turned" "upright" "over" "mirrored" "skewed" "held" "inline" "dialog" "carousel" "flattened" "along" "leaning" "opened" "shown"
+            goto "turned.html?how=${how}&from=${from}&other=${other|url}"
+            in-frame "css=#frame" {
+                click "css=#one"
+                click "css=#two"
+                tap "css=#one"
+                text "css=#log" as=log
+                screenshot as=button target="css=#two"
+            }
+            expect "${log}" eq "one;two;one;"
+            pixels "${button}" luminance as=mean
+            expect "${mean}" lt 0.62
+        }
+    }
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<title>In a turned frame</title>
+<style>
+  body { margin: 0; }
+  button { position: absolute; width: 24px; height: 16px; padding: 0; border: 0; background: teal; }
+</style>
+<button id="one" style="left: 30px; top: 40px"></button>
+<button id="two" style="left: 250px; top: 170px"></button>
+<input id="box" type="checkbox" style="position: absolute; left: 150px; top: 100px; margin: 0">
+<p id="log"></p>
+<script>
+  // Which button, and how far from its middle.
+  addEventListener("click", (event) => {
+    const box = { one: [42, 48], two: [262, 178] }[event.target.id] || [0, 0];
+    const off = Math.hypot(event.clientX - box[0], event.clientY - box[1]);
+    log.textContent += `${event.target.id || "nothing"}${off < 2 ? "" : ` off by ${Math.round(off)}`};`;
+    parent.postMessage(`the frame got ${event.target.id};`, "*");
+  });
+  const leave = () => (!canReach() ? parent.postMessage("remove", "*") : frameElement.remove());
+  const canReach = () => { try { return !!frameElement; } catch { return false; } };
+  if (location.search === "?gone") one.onmouseenter = leave;
+</script>

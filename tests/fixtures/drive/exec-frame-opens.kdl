@@ -1,0 +1,26 @@
+// A frame that is turned, or that the page opens to a pointer that comes,
+// takes a click and a checked box in every engine.
+probe "frame-opens" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param from
+    page {
+        matrix {
+            axis how "opened" "shown" "turned"
+            goto "turned.html?how=${how}&from=${from}&other=${other|url}"
+            in-frame "css=#frame" {
+                check "css=#box"
+                count "css=#box:checked" as=checked
+            }
+            expect "${checked}" eq 1
+            goto "turned.html?how=${how}&from=${from}&other=${other|url}"
+            in-frame "css=#frame" {
+                click "css=#one"
+                text "css=#log" as=log
+            }
+            expect "${log}" eq "one;"
+        }
+    }
+}

@@ -5537,7 +5537,10 @@ impl Interp<'_, '_> {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        detail.observed = Some(format!("{rel} ({width}x{height})"));
+        detail.observed = Some(format!(
+            "{rel} ({width}x{height}){}",
+            blank_in(self.driver.undrawn())
+        ));
         if let Some(into) = info.capture.as_deref() {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
@@ -5565,7 +5568,7 @@ impl Interp<'_, '_> {
             detail.show = Some(show_report(info.show));
         }
         let mut record = Record::new(Status::Ok, None).with_detail(detail);
-        if reporting {
+        if reporting || !self.driver.undrawn().is_empty() {
             record = record.reporting();
         }
         self.record(record);
@@ -9787,6 +9790,22 @@ fn compare_vals(
 /// cannot name: only the walk knows whether a value is a secret's.
 const NO_FIRST: &str = "the first value is none";
 const NO_SECOND: &str = "the second value is none";
+
+/// What a picture does not show: the browser draws no frame of another
+/// origin that lies outside the window.
+fn blank_in(frames: &[String]) -> String {
+    const NAMED: usize = 3;
+    if frames.is_empty() {
+        return String::new();
+    }
+    let more = frames.len().saturating_sub(NAMED);
+    let more = (more > 0).then(|| format!(" and {more} more"));
+    format!(
+        "; blank in it, since outside the window: {}{}",
+        frames[..frames.len().min(NAMED)].join(", "),
+        more.unwrap_or_default()
+    )
+}
 
 /// The part of an area that lies right of a page's left edge, and how much
 /// lies left of it: there chromium shows the window's corner in its place.

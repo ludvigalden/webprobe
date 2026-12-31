@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, OWN, PageError, frame_gone, frame_mark};
+use crate::page::{CdpPage, FRAME_PLACE, OWN, PageError, frame_gone, frame_mark};
 use crate::session::Session;
 
 /// How often a frame still on its way is looked at.
@@ -106,17 +106,18 @@ struct Outside {
     y: f64,
     /// Whether that is in the window.
     seen: bool,
-    /// What lies there over the frame.
+    /// What lies there over the frame, or why the browser passes the frame
+    /// by, after a `!`.
     cover: Option<String>,
 }
 
-/// `out(p)`: a point of the frame's window in the window of the document
-/// that holds its element `e`.
+/// Behind [`FRAME_PLACE`]: whether the frame element `e`, and each frame
+/// around it that can be read, still has a place, and `W0`, the window of the
+/// document that holds it.
 const OUT: &str = "const W0=P(e,'ownerDocument').defaultView;\
-    const out=p=>{const f=M(e,'getBoundingClientRect'),c=W0.getComputedStyle(e);\
-    return[f.left+(P(e,'clientLeft')+parseFloat(c.paddingLeft)+p[0])*(f.width/P(e,'offsetWidth')||1),\
-    f.top+(P(e,'clientTop')+parseFloat(c.paddingTop)+p[1])*(f.height/P(e,'offsetHeight')||1)];};\
-    if(!P(e,'isConnected'))return JSON.stringify({g:1});";
+    if(!P(e,'isConnected'))return JSON.stringify({g:1});\
+    for(let k=e,w=W0;k;k=w!==w.parent&&w.frameElement,w=w.parent)\
+    if(through(k).odd)return JSON.stringify({q:1});";
 
 impl CdpPage {
     /// What serves the document the walk is in: the page, or the frame of
@@ -295,6 +296,7 @@ impl CdpPage {
             if read.get("g").is_some() {
                 return Err(frame.page.gone().into());
             }
+            crate::page::placed(&read)?;
             from = take(&read).ok_or_else(|| {
                 PageError::Backend(Error::Protocol("the frame's place answered nothing".into()))
             })?;
@@ -308,8 +310,8 @@ impl CdpPage {
         Ok((found.x, found.y, found.seen))
     }
 
-    /// What lies over the current frame, or one around it, at a point of the
-    /// current window.
+    /// What keeps the pointer from the current frame, or one around it, at a
+    /// point of the current window, as [`Outside::cover`].
     pub(crate) fn cover_outside(&mut self, x: f64, y: f64) -> Result<Option<String>, PageError> {
         Ok(self.outside(x, y)?.cover)
     }
@@ -327,17 +329,13 @@ impl CdpPage {
             start,
             |_, from, _| {
                 Ok(format!(
-                    "{{{OUT}{flat}let [x,y]=out([{},{}]),w=W0,o=0;\
+                    "{{{flat}{OUT}let [x,y]=through(e).at({},{}),w=W0,o=0;\
                      const gone=()=>{{if(x<0||y<0||x>=w.innerWidth||y>=w.innerHeight)o=1;}};gone();\
-                     const r=M(e,'getRootNode'),q=r.elementFromPoint&&r.elementFromPoint(x,y);\
-                     const v=q&&!flat(e,q)&&!hosts(q)?q:above(x,y);\
+                     const v=kept(e,x,y)||above(x,y);\
                      while(w!==w.parent&&w.frameElement){{\
-                     const k=w.frameElement,f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
-                     x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/k.offsetWidth||1);\
-                     y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*(f.height/k.offsetHeight||1);\
-                     w=w.parent;gone();}}\
+                     [x,y]=through(w.frameElement).at(x,y);w=w.parent;gone();}}\
                      return JSON.stringify({{x:x,y:y,o:o,\
-                     v:v?P(v,'tagName').toLowerCase()+(P(v,'id')?'#'+String(P(v,'id')).slice(0,200):''):null}});}}",
+                     v:typeof v==='string'?v:v?P(v,'tagName').toLowerCase()+(P(v,'id')?'#'+String(P(v,'id')).slice(0,200):''):null}});}}",
                     from.x,
                     from.y,
                     flat = crate::page::FLAT_TREE,
@@ -384,7 +382,7 @@ impl CdpPage {
             (x, y),
             |_, (x, y), _| {
                 Ok(format!(
-                    "{{{OUT}let n=e,at=()=>out([{x},{y}]);\
+                    "{{{FRAME_PLACE}{OUT}let n=e,at=()=>through(e).at({x},{y});\
                      for(;;){{const d=P(n,'ownerDocument'),w=d.defaultView;\
                      const up=c=>P(c,'assignedSlot')||P(c,'parentElement')||M(c,'getRootNode').host||null;\
                      for(let c=up(n);c&&c!==d.body&&c!==d.documentElement;c=up(c)){{\
@@ -397,9 +395,7 @@ impl CdpPage {
                      if(h||v)w.scrollBy({{left:h,top:v,behavior:'instant'}});\
                      const k=w!==w.parent&&w.frameElement;const got=at();\
                      if(!k)return JSON.stringify({{x:got[0],y:got[1]}});\
-                     n=k;at=()=>{{const f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
-                     return[f.left+(k.clientLeft+parseFloat(c.paddingLeft)+got[0])*(f.width/k.offsetWidth||1),\
-                     f.top+(k.clientTop+parseFloat(c.paddingTop)+got[1])*(f.height/k.offsetHeight||1)];}};}}}}"
+                     n=k;at=()=>through(k).at(got[0],got[1]);}}}}"
                 ))
             },
             |read| {
@@ -424,10 +420,10 @@ impl CdpPage {
             [left, top, width, height],
             |_, [left, top, width, height], at| {
                 Ok(format!(
-                    "{{{OUT}const by=(a,z,from,size)=>z-a<=size+1?(a<from-1?a-from:z>from+size+1?z-from-size:0)\
+                    "{{{FRAME_PLACE}{OUT}const by=(a,z,from,size)=>z-a<=size+1?(a<from-1?a-from:z>from+size+1?z-from-size:0)\
                      :z<=from||a>=from+size?a-from:0;\
-                     let n=e,at=()=>{{const [l,t]=out([{left},{top}]),[r,b]=out([{left}+{width},{top}+{height}]);\
-                     return{{left:l,top:t,right:r,bottom:b}};}};\
+                     const sides=(k,q)=>{{const[l,t,w,h]=through(k).box(...q);return{{left:l,top:t,right:l+w,bottom:t+h}};}};\
+                     let n=e,at=()=>sides(e,[{left},{top},{width},{height}]);\
                      for(;;){{const d=P(n,'ownerDocument'),w=d.defaultView,s=d.scrollingElement;\
                      if({show})for(let c=P(n,'parentElement');c&&c!==s&&c!==d.body&&c!==d.documentElement;c=P(c,'parentElement')){{\
                      const o=w.getComputedStyle(c);if(o.overflowX==='visible'&&o.overflowY==='visible')continue;\
@@ -441,11 +437,7 @@ impl CdpPage {
                      const k=w!==w.parent&&w.frameElement,g=at();\
                      if(!k){{const X={scrolled}?w.scrollX:0,Y={scrolled}?w.scrollY:0;\
                      return JSON.stringify({{b:[g.left+X,g.top+Y,g.right-g.left,g.bottom-g.top]}});}}\
-                     n=k;at=()=>{{const f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k),\
-                     sx=f.width/k.offsetWidth||1,sy=f.height/k.offsetHeight||1,\
-                     x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+g.left)*sx,\
-                     y=f.top+(k.clientTop+parseFloat(c.paddingTop)+g.top)*sy;\
-                     return{{left:x,top:y,right:x+(g.right-g.left)*sx,bottom:y+(g.bottom-g.top)*sy}};}};}}}}",
+                     n=k;at=()=>sides(k,[g.left,g.top,g.right-g.left,g.bottom-g.top]);}}}}",
                     scrolled = scrolled && at == 0,
                 ))
             },
@@ -467,6 +459,18 @@ impl CdpPage {
             },
         )?;
         Ok(shown)
+    }
+
+    /// Whether the frame of another origin the walk is in, or one around it,
+    /// was taken out of the document that held it. One that went to another
+    /// document was not.
+    pub(crate) fn frame_taken(&self) -> bool {
+        self.frames.abroad.iter().any(|frame| {
+            let ask = "return JSON.stringify({c:P(e,'isConnected')});";
+            let read = self.object_body_on(&frame.holder, &frame.owner, 1, ask);
+            // What cannot be asked is in a document that is gone itself.
+            read.is_ok_and(|read| read.get("c").and_then(Json::as_bool) == Some(false))
+        })
     }
 
     /// Refuse to send a key where a frame of another origin does not have

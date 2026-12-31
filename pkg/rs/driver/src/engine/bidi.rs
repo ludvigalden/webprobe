@@ -374,6 +374,15 @@ impl Bidi {
         string_of(&answer)
     }
 
+    /// The pointer to a point, and no press.
+    pub(crate) fn come(&mut self, t: &Transport, page: &str, x: i64, y: i64) -> Result<(), Error> {
+        let actions = json!([
+            { "type": "pointer", "id": "webprobe", "parameters": { "pointerType": "mouse" },
+              "actions": [{ "type": "pointerMove", "x": x, "y": y, "duration": 0 }] }
+        ]);
+        Self::perform(t, page, actions)
+    }
+
     pub(crate) fn click_at(
         &mut self,
         t: &Transport,

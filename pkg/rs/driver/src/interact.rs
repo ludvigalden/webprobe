@@ -39,9 +39,13 @@ impl CdpPage {
 
     /// One mouse event dispatch, keeping the tracked pointer current.
     pub(crate) fn mouse(&mut self, x: f64, y: f64, event: Json) -> Result<(), PageError> {
-        self.session()?
-            .call("Input.dispatchMouseEvent", event)
-            .map_err(backend)?;
+        let answer = self.session()?.call("Input.dispatchMouseEvent", event);
+        // A frame of another process that goes as the pointer comes takes
+        // the browser's answer with it.
+        if answer.is_err() && self.frame_taken() {
+            return Err(self.here()?.gone().into());
+        }
+        answer.map_err(backend)?;
         self.pointer = (x, y);
         Ok(())
     }

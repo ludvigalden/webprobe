@@ -1,0 +1,22 @@
+// A picture of the page is taken where the page stands. It names the frames
+// of another origin it shows blank, and none that nobody would see in it.
+probe "frame-blank" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param from
+    page {
+        viewport 800 600
+        goto "below.html?from=${from}&other=${other|url}"
+        screenshot scope=full as=whole
+        screenshot scope=viewport as=window
+        scroll "css=#around"
+        screenshot as=around target="css=#around"
+        pixels "${around}" luminance as=mean
+        expect "${mean}" lt 0.05
+        viewport 800 150
+        scroll "css=#around"
+        screenshot scope=full as=low
+    }
+}

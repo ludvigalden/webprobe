@@ -1,0 +1,18 @@
+// The page takes a frame away as the pointer comes to it: the click says
+// that the frame did not get it, or that nobody can tell.
+probe "frame-leaves" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param from
+    param how
+    page {
+        goto "turned.html?how=${how}&from=${from}&other=${other|url}"
+        in-frame "css=#frame" {
+            click "css=#one"
+        }
+        count "css=#frame" as=left
+        expect "${left}" eq 0
+    }
+}

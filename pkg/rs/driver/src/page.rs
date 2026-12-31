@@ -657,6 +657,12 @@ pub trait BrowserDriver {
     /// `screenshot`: the PNG bytes of exactly one scope.
     fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError>;
 
+    /// The frames of another origin the last `screenshot` shows blank, since
+    /// they lie outside the window.
+    fn undrawn(&self) -> &[String] {
+        &[]
+    }
+
     /// Hold the page's CSS animations and transitions at their
     /// non-animated state, or let them go again: a picture and the places
     /// read for it are of one state then. On the channel `emulate
@@ -928,23 +934,86 @@ pub struct Scroll {
     pub to: Option<webprobe_kdl::types::ScrollTo>,
 }
 
+/// `through(k)`: how the window of a frame, whose element `k` is, lies in the
+/// window of the document that holds it: `at(x,y)` maps a point, `box` a box.
+/// Turned, mirrored or skewed, by itself or by what holds it, the middle of
+/// the frame stays the middle of the box around it, and what lies beside it
+/// goes by the product of the transforms' linear parts, as far as each
+/// reaches the frame: none does of an element that takes no transform, nor
+/// of what holds one in the top layer, and depth ends at the first element
+/// that does not keep it. A zoom, which no transform tells of, is found by
+/// the box's size. `odd` says that perspective moves a point of it by more
+/// than a few pixels, which the box then evens out in part, or that it is turned
+/// along a path: then no point of it is known.
+macro_rules! frame_place {
+    () => {
+        "const through=k=>{const W=P(k,'ownerDocument').defaultView,f=M(k,'getBoundingClientRect'),\
+         c=W.getComputedStyle(k),ow=P(k,'offsetWidth'),oh=P(k,'offsetHeight'),\
+         left=P(k,'clientLeft')+parseFloat(c.paddingLeft),top=P(k,'clientTop')+parseFloat(c.paddingTop);\
+         const far=(a,b,o)=>Math.max(Math.abs(a-o),Math.abs(b-o));let m=new DOMMatrix(),odd=false;\
+         for(let n=k;n;n=P(n,'assignedSlot')||P(n,'parentElement')||M(n,'getRootNode').host){\
+         const s=W.getComputedStyle(n);\
+         if(n===k||!/^(inline|contents)$/.test(s.display)||P(n,'namespaceURI')!=='http://www.w3.org/1999/xhtml'){\
+         if(n!==k){if(s.perspective!=='none'){const r=M(n,'getBoundingClientRect'),\
+         o=s.perspectiveOrigin.split(' ').map(parseFloat);\
+         if((Math.abs(m.m13)*ow+Math.abs(m.m23)*oh)/2/parseFloat(s.perspective)\
+         *Math.hypot(far(f.left,f.right,r.left+o[0]),far(f.top,f.bottom,r.top+o[1]))>4)odd=true;}\
+         if(s.transformStyle!=='preserve-3d'||!/^(visible|clip)$/.test(s.overflowX)||s.opacity<1||s.filter!=='none'||(s.backdropFilter||'none')!=='none'||\
+         /opacity|filter|clip-path|mask|mix-blend|isolation/.test(s.willChange)||\
+         s.clipPath!=='none'||s.isolation==='isolate'||s.mixBlendMode!=='normal'||(s.maskImage||'none')!=='none'||\
+         /paint|strict|content/.test(s.contain))m=new DOMMatrix([m.m11,m.m12,0,m.m14,m.m21,m.m22,0,m.m24,0,0,1,0,0,0,0,1]);}\
+         const l=new DOMMatrix();\
+         if(s.rotate&&s.rotate!=='none'){const t=s.rotate.split(' '),d=t.pop(),v=t.length===3?t:\
+         t[0]==='x'?[1,0,0]:t[0]==='y'?[0,1,0]:[0,0,1];l.multiplySelf(new DOMMatrix(`rotate3d(${v},${d})`));}\
+         if(s.scale&&s.scale!=='none'){const[a,b=a,c=1]=s.scale.split(' ');l.multiplySelf(new DOMMatrix(`scale3d(${a},${b},${c})`));}\
+         if(s.offsetPath&&s.offsetPath!=='none'){if(/^-?[\\d.]+deg$/.test(s.offsetRotate))\
+         l.multiplySelf(new DOMMatrix(`rotate(${s.offsetRotate})`));else odd=true;}\
+         if(s.transform!=='none')l.multiplySelf(new DOMMatrix(s.transform));\
+         l.m41=l.m42=l.m43=0;m=l.multiply(m);if(l.m14||l.m24||l.m34){const r=M(n,'getBoundingClientRect'),\
+         o=s.transformOrigin.split(' ').map(parseFloat);\
+         if((Math.abs(m.m14)*ow+Math.abs(m.m24)*oh)/2*Math.hypot(far(f.left,f.right,r.left+o[0]),far(f.top,f.bottom,r.top+o[1]))>4)odd=true;}}\
+         if([':modal',':popover-open',':fullscreen'].some(q=>{try{return M(n,'matches',q);}catch{return false;}}))break;}\
+         let{a,b,c:g,d}=m;const near=v=>Math.abs(v)<1e-5;\
+         if(near(b)&&near(g)&&a>0&&d>0){a=f.width/ow||1;d=f.height/oh||1;b=g=0;\
+         return{odd,at:(x,y)=>[f.left+(left+x)*a,f.top+(top+y)*d],\
+         box:(x,y,w,h)=>[f.left+(left+x)*a,f.top+(top+y)*d,w*a,h*d]};}\
+         const z=f.width/(Math.abs(a)*ow+Math.abs(g)*oh)||1,high=(Math.abs(b)*ow+Math.abs(d)*oh)*z;\
+         const at=(x,y)=>{const u=(left+x-ow/2)*z,v=(top+y-oh/2)*z;\
+         return[(f.left+f.right)/2+a*u+g*v,(f.top+f.bottom)/2+b*u+d*v];};\
+         return{odd:odd||Math.abs(high-f.height)>2+f.height/100,at,box:(x,y,w,h)=>{\
+         const q=[at(x,y),at(x+w,y),at(x,y+h),at(x+w,y+h)],X=q.map(p=>p[0]),Y=q.map(p=>p[1]),\
+         l=Math.min(...X),t=Math.min(...Y);return[l,t,Math.max(...X)-l,Math.max(...Y)-t];}};};"
+    };
+}
+
+/// [`frame_place`] for the scripts of another module.
+pub(crate) const FRAME_PLACE: &str = frame_place!();
+
 /// `flat(from,to)`: whether `to` is `from` or holds it, over slots and
-/// shadow hosts as a click travels. `above(x,y)`: what lies over the point
-/// in a document around this one's frame, where the browser tells.
+/// shadow hosts as a click travels. `kept(k,x,y)`: what keeps the pointer
+/// from the frame `k` at a point of the window that holds it: what lies over
+/// it, or why the browser passes the frame by, after a `!`. `above(x,y)`:
+/// the same of the frames around this document, where the browser tells.
 macro_rules! flat_tree {
     () => {
+        concat!(frame_place!(),
         "const flat=(n,to)=>{while(n){if(n===to)return true;\
          n=P(n,'assignedSlot')||P(n,'parentNode')||P(n,'host');}return false;};\
+         const kept=(k,x,y)=>{const r=M(k,'getRootNode'),q=r.elementFromPoint&&r.elementFromPoint(x,y);\
+         if(!q||q===k)return null;\
+         const s=P(k,'ownerDocument').defaultView.getComputedStyle(k);\
+         if(s.visibility!=='visible')return'!it has visibility: '+s.visibility;\
+         if(s.pointerEvents==='none')return'!it has pointer-events: none';\
+         for(let n=k;n;n=P(n,'assignedSlot')||P(n,'parentElement')||M(n,'getRootNode').host)\
+         if(M(n,'hasAttribute','inert'))return'!it is inert';\
+         return flat(k,q)?'!it is clipped away there, or something drawn around it lies over it':q;};\
          const above=(x,y)=>{let w=P(e,'ownerDocument').defaultView;\
          while(w&&w!==w.parent&&w.frameElement){\
-         const k=w.frameElement,f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
-         x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/k.offsetWidth||1);\
-         y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*(f.height/k.offsetHeight||1);\
-         w=w.parent;const r=k.getRootNode(),q=r.elementFromPoint&&r.elementFromPoint(x,y);\
-         if(q&&!flat(k,q))return q;}return null;};\
+         const k=w.frameElement;[x,y]=through(k).at(x,y);\
+         w=w.parent;const q=kept(k,x,y);if(q)return q;}return null;};\
          const hosts=g=>{let r=M(e,'getRootNode');\
          while(r&&r.nodeType===11&&r.host){if(r.host===g)return true;r=r.host.getRootNode();}\
-         return false;};"
+         return false;};")
     };
 }
 
@@ -1223,6 +1292,8 @@ pub struct CdpPage {
     held: Vec<String>,
     /// Whether a capture past the window took the page's scrollbar.
     pub(crate) beyond: bool,
+    /// The frames the last picture shows blank.
+    pub(crate) undrawn: Vec<String>,
     /// When the last few `download` steps began.
     pub(crate) downloads: VecDeque<Instant>,
     /// Whether the page left a step without an answer, by a script that
@@ -1387,6 +1458,7 @@ impl CdpPage {
             doubtful: false,
             held: Vec::new(),
             beyond: false,
+            undrawn: Vec::new(),
             downloads: VecDeque::new(),
             unanswered: false,
             watch: Vec::new(),
@@ -2488,11 +2560,12 @@ impl CdpPage {
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&!own(h))g.wpDown.lost=h.nodeType===1?name(h):'the page';};\
              const down={seen:frames(e,hit(e))?1:0,off:()=>{w.removeEventListener('mousedown',heard,true);\
-             w.removeEventListener('click',came,true);if(!g.wpDown.up&&!e.isConnected)g.wpDown.lost='nothing';}};\
+             w.removeEventListener('click',came,true);if(!g.wpDown.up&&!(P(e,'isConnected')&&P(e,'ownerDocument').defaultView))g.wpDown.lost='nothing';}};\
              Object.defineProperty(g,'wpDown',{value:down,configurable:true});\
              w.addEventListener('mousedown',heard,true);w.addEventListener('click',came,true);\
              const point=hit(e),h=at(point),wg=above(point[0],point[1]);\
              const told=o=>JSON.stringify({...o,p:point});\
+             if(typeof wg==='string')return told({w:wg.slice(1)});\
              if(wg)return told({i:false,o:name(wg)});\
              if(!h||own(h)||hosts(h))\
              return told({x:!!(h&&M(h,'closest',':disabled:not(fieldset)'))});\
@@ -2502,10 +2575,17 @@ impl CdpPage {
         if self.is_abroad() {
             let at = |index: usize| read.pointer(&format!("/p/{index}")).and_then(Json::as_f64);
             if let (Some(x), Some(y)) = (at(0), at(1))
-                && let Some(name) = self.cover_outside(x, y)?
+                && let Some(kept) = self.cover_outside(x, y)?
             {
-                return Ok(Over::Cover(format!("{name} lies over {target}")));
+                let why = lies_over(&kept, target);
+                return Ok(match kept.starts_with('!') {
+                    true => Over::Shut(why),
+                    false => Over::Cover(why),
+                });
             }
+        }
+        if let Some(why) = read.get("w").and_then(Json::as_str) {
+            return Ok(Over::Shut(passed_by(why, target)));
         }
         let holds = |key: &str| read.get(key).and_then(Json::as_bool) == Some(true);
         Ok(match read.get("o").and_then(Json::as_str) {
@@ -2527,6 +2607,7 @@ impl CdpPage {
         let until = Instant::now() + wait;
         let mut covered = 0;
         let mut last = None;
+        let mut came = false;
         loop {
             let tried = covered;
             // A read that fails says nothing: the click finds what is wrong.
@@ -2559,7 +2640,14 @@ impl CdpPage {
                                 std::thread::sleep(Duration::from_millis(50));
                                 continue;
                             }
-                            Over::Cover(why) => {
+                            // The page may open the frame to a pointer that
+                            // comes to its place, as a person's does.
+                            Over::Shut(_) if !came => {
+                                came = true;
+                                self.come(x, y)?;
+                                continue;
+                            }
+                            Over::Cover(why) | Over::Shut(why) => {
                                 covered += 1;
                                 not_made(&why)
                             }
@@ -2805,11 +2893,21 @@ impl CdpPage {
         // up again: it may read otherwise now that the pointer is over it.
         self.next_frame()?;
         match self.cover_outside(point.0, point.1)? {
-            Some(name) => Err(PageError::NoEffect(format!(
-                "{name} lies over {target} as the pointer comes, so nothing was done"
+            Some(kept) => Err(PageError::NoEffect(format!(
+                "{} as the pointer comes, so nothing was done",
+                lies_over(&kept, target)
             ))),
             None => Ok(()),
         }
+    }
+
+    /// Bring the pointer to a point of the page, as a person's comes: the
+    /// page may open what lies there to it.
+    fn come(&mut self, x: f64, y: f64) -> Result<(), PageError> {
+        for x in [x + 1.0, x] {
+            self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        }
+        self.next_frame()
     }
 
     /// Listen in the document of `target` for the pointer and for a tap of a
@@ -2877,6 +2975,13 @@ impl CdpPage {
             .map_err(backend)
         });
         let read = read.ok();
+        // Its world went with it, and what that had heard.
+        if read.is_none() && self.frame_taken() {
+            return format!(
+                "; the frame {target} is in was taken out of the page as it was pressed, so \
+                 whether it got the click is not known"
+            );
+        }
         let told = read
             .as_ref()
             .and_then(|out| out.pointer("/result/value")?.as_str())
@@ -2970,12 +3075,11 @@ impl CdpPage {
                  if(![e,...M(e,'querySelectorAll','*')].some(e=>M(e,'getClientRects').length))\
                  return JSON.stringify({b:0});",
                     hit_point!(),
+                    frame_place!(),
                     "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView,o=0;\
              const gone=()=>{if(x<0||y<0||x>=w.innerWidth||y>=w.innerHeight)o=1;};gone();\
              while(w&&w!==w.parent&&w.frameElement){\
-             const k=w.frameElement,f=k.getBoundingClientRect(),c=w.parent.getComputedStyle(k);\
-             x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/k.offsetWidth||1);\
-             y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*(f.height/k.offsetHeight||1);\
+             const t=through(w.frameElement);if(t.odd)return JSON.stringify({q:1});[x,y]=t.at(x,y);\
              w=w.parent;gone();}\
              return JSON.stringify({x:x,y:y,o:o});"
                 ),
@@ -2993,6 +3097,7 @@ impl CdpPage {
         }
         self.resolved(target, &read)?;
         laid_out(target, &read)?;
+        placed(&read)?;
         let at = |key: &str| {
             read.get(key).and_then(Json::as_f64).ok_or_else(|| {
                 PageError::Backend(Error::Protocol(format!("the element box named no {key}")))
@@ -3170,6 +3275,8 @@ enum Over {
     Clear,
     Around(String),
     Cover(String),
+    /// The frame it is in takes no pointer there.
+    Shut(String),
 }
 
 /// A point to click, the words for what takes the click there, and the
@@ -3276,6 +3383,7 @@ pub(crate) const COVER: &str = concat!(
      const h=root.elementFromPoint&&root.elementFromPoint(x,y),wl=h&&M(h,'closest','label');\
      const own=!h||flat(h,e)||flat(e,h)||hosts(h)||wl&&wl.control===e;\
      const wg=above(x,y)||(own?null:h);if(!wg)return JSON.stringify({done:1});\
+     if(typeof wg==='string')return JSON.stringify({o:wg});\
      const wc=P(wg,'classList');return JSON.stringify({o:P(wg,'tagName').toLowerCase()+\
      (P(wg,'id')?(P(wg,'id').length>200?'':'#'+P(wg,'id')):wc.length&&wc[0].length<=200?'.'+wc[0]:'')});"
 );
@@ -3490,6 +3598,34 @@ fn locked(read: &Json) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// What keeps the pointer from `target`, as `cover_outside` tells it.
+pub(crate) fn lies_over(kept: &str, target: &str) -> String {
+    match kept.strip_prefix('!') {
+        Some(why) => passed_by(why, target),
+        None => format!("{kept} lies over {target}"),
+    }
+}
+
+fn passed_by(why: &str, target: &str) -> String {
+    format!("the frame {target} is in takes no pointer: {why}")
+}
+
+/// Refuse a place in a frame whose drawing no script can follow.
+pub(crate) fn placed(read: &Json) -> Result<(), PageError> {
+    if read.get("q").is_some() {
+        return Err(unplaced());
+    }
+    Ok(())
+}
+
+pub(crate) fn unplaced() -> PageError {
+    PageError::NoEffect(
+        "a frame around it is drawn in perspective, turned along a path or so that it cannot be followed, so where on the screen its \
+         elements are is not known, and nothing was done"
+            .to_owned(),
+    )
 }
 
 /// Refuse an element the center script answered `b` for: it has no box,
@@ -4581,6 +4717,10 @@ impl BrowserDriver for CdpPage {
         self.screenshot(shot)
     }
 
+    fn undrawn(&self) -> &[String] {
+        &self.undrawn
+    }
+
     fn freeze(&mut self, hold: bool) -> Result<(), PageError> {
         self.freeze(hold)
     }
@@ -4994,9 +5134,15 @@ impl BrowserDriver for CdpPage {
             }
             // A box that changes all the same was checked: only a
             // failure says what got the click.
-            let over = match self.over(target)? {
+            let mut over = self.over(target)?;
+            if matches!(over, Over::Shut(_)) {
+                self.come(x, y)?;
+                over = self.over(target)?;
+            }
+            let over = match over {
                 Over::Around(said) => said,
                 Over::Cover(why) => format!("; {why} there and got the click"),
+                Over::Shut(why) => format!("; {why}"),
                 Over::Clear => String::new(),
             };
             if over.is_empty() {

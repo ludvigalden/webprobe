@@ -1339,6 +1339,19 @@ Steps that name an element read the frame's; so do `expect-focused`,
 one. A `screenshot target=` and a `mask` find the element where the frame
 shows it. `title`, `url`, `eval`, `hit-test`, `console` and a `screenshot`
 of no target are the page's there too.
+
+A frame that is turned, mirrored or skewed, by itself or by what holds it, is
+followed: a click lands where the element is drawn, and a picture of an
+element shows the upright box around it. In one that perspective bends by more than a
+few pixels, or
+that an `offset-path` turns along itself, a step that needs a place on the
+screen ends `action-no-effect`. So does a click or tap in a frame no person can use there
+(`visibility: hidden`, `pointer-events: none`, `inert`, or clipped away at that
+point or under something drawn around it), once the pointer has come to its
+place and the page has not opened it at that; the step names which. Where the page takes the frame away as the pointer
+comes, a click says that none was seen on the element, or, in a frame of
+another origin, ends `locator-zero` or says that nobody can tell.
+
 A frame whose document is of another origin (a payment form, say) is entered
 on chromium as one of the page's own is, and so are the frames within it.
 Every guard holds there: `allow-hosts`, `external=block`, routes,
@@ -1354,10 +1367,17 @@ frame of another origin differs in this:
   made, as on the page. `click`, `tap`, `check`, `wheel` and `mouse-path` first send
   the pointer there, until the frame has it: where the page around it does
   instead, the step ends `action-no-effect`.
-- The browser draws such a frame only within the window. A `screenshot
-  target=` in it scrolls the page there for the shot and back, and an element
-  larger than the window ends `screenshot-failed`; `scope=full` shows what
-  lies outside the window blank.
+- The browser draws such a frame only while a part of it is in the window,
+  and of one much larger than the window (from some 1.3 times it) not all. A
+  `screenshot target=` in it scrolls the page there for the shot and back, and
+  an element larger than the window ends `screenshot-failed`. A picture of the
+  page around it (`scope=full`, a `target` or a `rect`) scrolls nothing: a
+  frame outside the window is blank in it, and the step's record names it
+  (`blank in it, …`), and one drawn in part as `(a part)`. So it does a
+  `loading=lazy` frame of any origin that has not loaded yet. Scroll to the
+  frame first, or take a larger `viewport`.
+  One in a closed shadow root, in an `<object>` or `<embed>`, or inside another
+  frame of another origin, is blank there unnamed.
 - A frame that shows the browser's own error page is not entered.
 
 firefox and webkit enter no frame of another origin (`locator-zero`, which

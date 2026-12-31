@@ -1,0 +1,23 @@
+<!doctype html>
+<title>A frame below the window</title>
+<style>
+  body { margin: 0; }
+  iframe { display: block; width: 300px; height: 200px; border: 0; }
+</style>
+<div style="height: 1500px">Far above.</div>
+<div id="around" style="width: 300px"><iframe id="frame"></iframe></div>
+<div style="height: 1500px">Between.</div>
+<!-- Nobody sees these. -->
+<iframe id="faint" style="opacity: 0"></iframe>
+<iframe id="aside" style="position: absolute; left: -9999px"></iframe>
+<div style="height: 0; overflow: hidden"><iframe id="folded"></iframe></div>
+<script>
+  const asked = new URLSearchParams(location.search);
+  const other = new URL(asked.get("other"));
+  const from = {
+    same: "dark.html",
+    origin: `http://${location.hostname}:${other.port}/site/dark.html`,
+    site: `http://${location.hostname === "localhost" ? "127.0.0.1" : "localhost"}:${other.port}/site/dark.html`,
+  };
+  for (const frame of document.querySelectorAll("iframe")) frame.src = from[asked.get("from")];
+</script>
