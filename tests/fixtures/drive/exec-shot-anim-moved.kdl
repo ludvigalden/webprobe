@@ -1,0 +1,23 @@
+// A click that opens another document leaves behind what held the last
+// picture's animations and the zoom of its text: the next has its own. What
+// the page kept of the hold holds nothing afterwards.
+probe "shot-anim-moved" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 300 200
+        goto "shot-anim.html"
+        emulate text-zoom=150
+        screenshot scope=viewport animations=disabled as=before
+        click "css=#on"
+        wait-url contains "next"
+        screenshot scope=viewport animations=disabled as=after
+        pixels "${after}" sample at="50,50" as=held
+        expect "${held}" eq "rgb(255, 0, 0)"
+        eval "(document.adoptedStyleSheets = kept).length + getComputedStyle(anibox).animationName" as=moves reason="whether it is held still"
+        expect "${moves}" eq "1swap"
+        emulate text-zoom=200
+        eval "getComputedStyle(document.documentElement).fontSize" as=size reason="the zoom"
+        expect "${size}" eq "32px"
+    }
+}

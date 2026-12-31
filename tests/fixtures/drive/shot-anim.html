@@ -20,5 +20,17 @@
 </head>
 <body>
 <div id="anibox"></div>
+<a id="on" href="?next" style="position: absolute; left: 150px">On</a>
+<!-- Its id is a name of the window, as what webprobe keeps there is. -->
+<p id="wpLetGo"></p>
+<script>
+  // A copy of what the document is styled by while its animations are held.
+  let kept = [];
+  const look = () => {
+    if (document.adoptedStyleSheets.length) kept = [...document.adoptedStyleSheets];
+    else requestAnimationFrame(look);
+  };
+  look();
+</script>
 </body>
 </html>
