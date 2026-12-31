@@ -2630,20 +2630,25 @@ impl Interp<'_, '_> {
                     ),
                 ))
             }
-            // No `keep_up` ahead of these: a `goto` is what takes a run off
-            // a page that hangs, `wait-url` what waits out one that goes on,
-            // and the step that next reads or acts gives the zoom.
+            // No zoom ahead of these: a `goto` is what takes a run off a
+            // page that hangs, and `wait-url` what waits out one that goes on.
             Step::Goto { .. } | Step::History { .. } | Step::WaitLoad { .. } => {
                 self.driver.open_page().map_err(backend_failure)?;
                 self.navigation(step)
             }
+            Step::WaitUrl { .. } => {
+                self.driver.open_page().map_err(backend_failure)?;
+                self.wait(step)
+            }
+            // These look at the page, so it is zoomed for them where it can
+            // be; where it cannot, the next step that reads or acts says so.
             Step::Wait { .. }
             | Step::WaitNetworkIdle { .. }
             | Step::WaitAnimations { .. }
             | Step::WaitFonts { .. }
-            | Step::WaitText { .. }
-            | Step::WaitUrl { .. } => {
+            | Step::WaitText { .. } => {
                 self.driver.open_page().map_err(backend_failure)?;
+                let _ = self.driver.keep_up();
                 self.wait(step)
             }
             Step::WaitAtLeast { .. } => self.duration_wait(step),

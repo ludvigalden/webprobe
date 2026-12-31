@@ -19,6 +19,9 @@ probe "text-zoom-moved" {
         wait-url contains "next"
         box "css=#zoombox" as=before
         expect "${before.width}" approx 640 tol=1 label="the one gone back to"
+        eval "location.search = 'waited'" as=gone-waited reason="one a wait sees first"
+        wait-url contains "waited"
+        wait "css=#zoombox.zoomed" timeout-ms=5000
         emulate text-zoom=100
         box "css=#zoombox" as=restored
         expect "${restored.width}" approx 320 tol=1
