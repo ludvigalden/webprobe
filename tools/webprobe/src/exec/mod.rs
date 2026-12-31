@@ -13,7 +13,9 @@ use ureq::unversioned::transport::{
 use webprobe_driver::{BrowserDriver, PageError, Shot};
 use webprobe_driver::{HostRule, TlsFront};
 use webprobe_kdl::Value as KdlValue;
-use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
+use webprobe_kdl::types::{
+    ElementState, ExternalMode, GuardMode, LoadState, Op, Show as SchemaShow,
+};
 use webprobe_plan::policy::EVAL_TIMEOUT_MAX_MS;
 use webprobe_plan::{
     Axis, Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb, cells,
@@ -2628,10 +2630,11 @@ impl Interp<'_, '_> {
                     ),
                 ))
             }
+            // No `keep_up` ahead of these: a `goto` is what takes a run off
+            // a page that hangs, `wait-url` what waits out one that goes on,
+            // and the step that next reads or acts gives the zoom.
             Step::Goto { .. } | Step::History { .. } | Step::WaitLoad { .. } => {
-                if let Some(flow) = self.ensure_open(step)? {
-                    return Ok(flow);
-                }
+                self.driver.open_page().map_err(backend_failure)?;
                 self.navigation(step)
             }
             Step::Wait { .. }
@@ -2640,9 +2643,7 @@ impl Interp<'_, '_> {
             | Step::WaitFonts { .. }
             | Step::WaitText { .. }
             | Step::WaitUrl { .. } => {
-                if let Some(flow) = self.ensure_open(step)? {
-                    return Ok(flow);
-                }
+                self.driver.open_page().map_err(backend_failure)?;
                 self.wait(step)
             }
             Step::WaitAtLeast { .. } => self.duration_wait(step),
@@ -5417,6 +5418,10 @@ impl Interp<'_, '_> {
             if let Some(flow) = self.picture(step, false)? {
                 return Ok(flow);
             }
+            // The one it went to is pictured once it is loaded, or has had
+            // long enough.
+            let patience = self.step_bound(&info(step)).min(Duration::from_secs(5));
+            let _ = self.driver.wait_load(LoadState::Load, patience);
             if let Some(flow) = self.keep_up(step)? {
                 return Ok(flow);
             }
@@ -5451,6 +5456,7 @@ impl Interp<'_, '_> {
             Ok(())
         };
         let _ = self.driver.settle_window();
+        let released = released.map_err(|error| self.driver.whose_silence(error));
         match released {
             // A document that is gone lets go itself, at `pagehide`.
             Err(error)

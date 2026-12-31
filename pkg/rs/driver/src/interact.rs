@@ -82,8 +82,10 @@ impl CdpPage {
                     "modifiers": bits,
                 }),
             );
-            if !sent(&page, at == 1, pressed)? {
-                return closed_at("click", at, count);
+            match sent(&page, at == 1, pressed)? {
+                Took::Answered => {}
+                Took::Closed => return closed_at("click", at, count),
+                Took::Gone => return closed_at("click", at - 1, count),
             }
             let released = self.mouse(
                 x,
@@ -97,7 +99,9 @@ impl CdpPage {
                     "modifiers": bits,
                 }),
             );
-            if !sent(&page, false, released)? {
+            // The press was taken, so the click was made however its
+            // release fared.
+            if sent(&page, false, released)? != Took::Answered {
                 return closed_at("click", at, count);
             }
         }
@@ -105,25 +109,34 @@ impl CdpPage {
     }
 }
 
-/// What came of one input event sent to `page`: whether the page still
-/// takes another. A page that closes itself at the event mostly takes the
-/// browser's answer with it, and the event was made. One refused before the
-/// `first` was taken never reached a page: the page was gone already.
+/// What came of one input event sent to a page.
+#[derive(PartialEq, Eq)]
+pub(crate) enum Took {
+    /// The browser answered for it.
+    Answered,
+    /// The page closed with it unanswered: a page that closes itself at the
+    /// event mostly takes the answer with it, and the event was made.
+    Closed,
+    /// The browser refused it, the page being gone already.
+    Gone,
+}
+
+/// What came of one input event sent to `page`. One refused before the
+/// `first` was taken never reached a page, which is the step's error.
 pub(crate) fn sent(
     page: &Session,
     first: bool,
     sent: Result<(), PageError>,
-) -> Result<bool, PageError> {
+) -> Result<Took, PageError> {
     let Err(error) = sent else {
-        return Ok(true);
+        return Ok(Took::Answered);
     };
-    let unsent = first
-        && matches!(&error, PageError::Backend(Error::Protocol(why))
-            if why.contains("Session with given id not found"));
-    if unsent || !page.transport().closed(&page.session_id) {
+    let refused = matches!(&error, PageError::Backend(Error::Protocol(why))
+        if why.contains("Session with given id not found"));
+    if (first && refused) || !page.transport().closed(&page.session_id) {
         return Err(error);
     }
-    Ok(false)
+    Ok(if refused { Took::Gone } else { Took::Closed })
 }
 
 /// How `what` ended whose page closed at the `at`th of its `count`: it was

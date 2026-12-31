@@ -1467,7 +1467,11 @@ impl CdpPage {
             self.inspector_sheet = None;
             match self.apply_text_zoom() {
                 Err(_) if transport.closed(id) => return Ok(()),
-                Err(_) if transport.documents(id) != at => {
+                // Refused: it moved, or is moving and has not said so.
+                Err(error)
+                    if transport.documents(id) != at
+                        || matches!(error, PageError::Backend(Error::Protocol(_))) =>
+                {
                     if left == 0 {
                         return Err(PageError::PageGone(
                             "the page went to another document each time it was given its text \
@@ -1475,6 +1479,7 @@ impl CdpPage {
                                 .to_owned(),
                         ));
                     }
+                    std::thread::sleep(Duration::from_millis(100));
                 }
                 done => return done,
             }

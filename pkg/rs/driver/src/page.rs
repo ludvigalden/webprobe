@@ -13,7 +13,7 @@ use webprobe_kdl::types::{Button, FieldKind, LoadState, ScrollTo, SelectBy};
 use webprobe_plan::Capability;
 use webprobe_plan::{ElementKind, History, Locator, parse_locator};
 
-use crate::interact::{SHIFT_BIT, key_of, modifier_bits, quote, set_key_fields};
+use crate::interact::{SHIFT_BIT, Took, key_of, modifier_bits, quote, set_key_fields};
 
 use crate::Error;
 use crate::launch::Driver;
@@ -2863,7 +2863,8 @@ impl CdpPage {
             true,
             json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }] }),
         )?;
-        let up = down && touch(false, json!({ "type": "touchEnd", "touchPoints": [] }))?;
+        let up = down == Took::Answered
+            && touch(false, json!({ "type": "touchEnd", "touchPoints": [] }))? == Took::Answered;
         self.pointer = (x, y);
         // A page that closed itself at the tap has nothing more to say.
         if !up {
@@ -4343,13 +4344,13 @@ impl BrowserDriver for CdpPage {
         if let PageError::Backend(Error::Protocol(why)) = &error {
             let any = |words: &[&str]| words.iter().any(|word| why.contains(word));
             if self.driver.owned().is_none()
-                && any(&[
-                    "No target with given id",
-                    "Session with given id not found",
-                    crate::transport::CLOSED,
-                ])
+                && any(&["No target with given id", "Session with given id not found"])
             {
                 return PageError::PageGone("the page closed itself".into());
+            }
+            // Under a command unanswered, whoever's browser it is.
+            if any(&[crate::transport::CLOSED]) {
+                return PageError::PageGone("the page was closed".into());
             }
             if left_behind(&error) {
                 return PageError::PageGone(
@@ -5119,8 +5120,15 @@ impl BrowserDriver for CdpPage {
                 "modifiers": bits,
             });
             set_key_fields(&mut up, &key);
-            if !(pressed && key_event(false, up)?) {
-                crate::interact::closed_at("key", at, keys.len() as u64)?;
+            // A key the closed page never got was not pressed; one whose
+            // press was taken was, however its release fared.
+            let made = match pressed {
+                Took::Gone => Some(at - 1),
+                Took::Closed => Some(at),
+                Took::Answered => (key_event(false, up)? != Took::Answered).then_some(at),
+            };
+            if let Some(made) = made {
+                crate::interact::closed_at("key", made, keys.len() as u64)?;
                 break;
             }
             if tabbed && self.tab_stuck()? {
