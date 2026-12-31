@@ -8,6 +8,7 @@ change pages-moving-on {
     commit "f4e79750f827ad29d81a9433650f50beeaa5ea0f"
     commit "f7dc3048f8cabe6e88e1b9acaf68bb599346ca76"
     commit "8914121ea540767931907b49855459ed2bc093bf"
+    commit "7edb386c182ba6181f747d4289a93a2ecc34ed6a"
     detail """
         A `click`, a `press` or a `tap` at which a page closes itself passes, and one \
         that closes before the last of several ends the step `page-gone`. A \
