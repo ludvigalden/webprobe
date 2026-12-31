@@ -1142,6 +1142,7 @@ name = "webprobe"
 version = "0.10.0"
 dependencies = [
  "clap",
+ "kdlith-diagnostic",
  "kdlith-parse",
  "libc",
  "regex",
@@ -1290,6 +1291,7 @@ dependencies = [
 name = "webprobe-plan"
 version = "0.10.0"
 dependencies = [
+ "kdlith-diagnostic",
  "kdlith-parse",
  "regex",
  "webprobe-kdl",

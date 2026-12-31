@@ -105,6 +105,7 @@ rapid-goto.ndjson                  valid
 redirect-persist.ndjson            valid
 redirect-wait.ndjson               valid
 # a segment refused at vet is an invalid result: the wire line is valid
+refusal-column.ndjson              valid
 refusal-line.ndjson                valid
 reset-isolation.ndjson             valid
 run-headers.ndjson                 valid

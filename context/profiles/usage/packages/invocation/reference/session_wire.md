@@ -130,9 +130,10 @@ any other. Validate a line against `#/$defs/out` exactly when its
 `const`, as above.
 
 A line is UTF-8 and never empty: one that is not is a protocol
-violation, as one that is no JSON object is. A `result`'s `refusals` and
-the `line` of its `failed_step` count from the segment's own first line; a
-step's `path` counts from the document webprobe wraps the segment in.
+violation, as one that is no JSON object is. A `result`'s `refusals`,
+the `line` of its `failed_step`, and the `line` and the `path` of a `step`
+count from the segment's own first line (a step of an imported file from
+that file's); a `path` also names the page bare steps run in.
 
 A line valid against `#/$defs/in` can still be refused: by the
 session's state (a reused `id`, a `cancel` of an id the session never

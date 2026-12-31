@@ -511,7 +511,9 @@ fn launched(
                     .to_owned(),
             ));
         }
-        let refused = crate::attach::refusals(&accepted.program);
+        let refused = crate::attach::refusals(&accepted.program, &|site| {
+            format!("{}:{}", site.line, site.column)
+        });
         if !refused.is_empty() {
             return Err(Failure::usage(format!(
                 "--attach refuses the document, and nothing is attached: {}",

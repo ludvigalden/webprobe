@@ -1,0 +1,9 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"refusal-column"}
+{"v":1,"id":"kdl","type":"run","kdl":"allow-hosts \"{{HOST}}\"\n/- goto \"/\"; expect \"1\" eq 1; goto 5"}
+{"v":1,"id":"provider","type":"run","kdl":"allow-hosts \"a.test\" /* \u00e9 */; provider undeclared-here op as=x"}
+{"v":1,"id":"open","type":"run","kdl":"allow-hosts \"a.test\"; expect \"1\" eq 1 }"}
+{"v":1,"id":"unclosed","type":"run","kdl":"allow-hosts \"a.test\"\nrepeat 2 {\n  expect \"1\" eq 1\nexpect \"2\" eq 2"}
+{"v":1,"id":"remark","type":"run","kdl":"allow-hosts \"a.test\" // the page's own\nexpect \"1\" eq 1"}
+{"v":1,"id":"loops","type":"run","kdl":"allow-hosts \"a.test\"; repeat 100000 {\n repeat 100000 { goto \"/\"; }\n}"}
+{"v":1,"id":"step","type":"run","kdl":"let a \"1\"\n\nexpect \"${a}\" eq 1"}
+{"v":1,"id":"c9","type":"close"}

@@ -40,10 +40,10 @@ pub const PROBE_LEVEL: [&str; 12] = [
     "print",
 ];
 
-/// Where a segment's leading `allow-hosts` nodes end, as a byte offset
-/// (0 when it leads with none): the part of a segment of bare page
-/// steps that [`wrap`] keeps at the probe level, so that the hosts are
-/// fixed before any step.
+/// Where the steps of a segment that leads with `allow-hosts` begin, as
+/// a byte offset (0 when it leads with none): [`wrap`] keeps what stands
+/// before it at the probe level, so that the hosts are fixed before any
+/// step.
 ///
 /// # Errors
 ///
@@ -52,35 +52,86 @@ pub const PROBE_LEVEL: [&str; 12] = [
 pub fn leading_allow_hosts(segment: &str) -> Result<usize, String> {
     let mut parser = kdlith_parse::Parser::new(segment);
     let mut depth = 0_usize;
-    let mut end = 0_usize;
-    let mut leading = true;
-    let mut current = String::new();
+    let mut led = false;
+    let mut steps = None;
     while let Ok(Some(event)) = parser.next_event() {
         match event.item {
             kdlith_parse::Event::Node { name, .. } => {
                 if depth == 0 {
-                    current = name.to_string();
-                    if current != "allow-hosts" {
-                        leading = false;
-                    } else if !leading {
+                    if &*name != "allow-hosts" {
+                        steps.get_or_insert(event.span.start as usize);
+                    } else if steps.is_some() {
                         return Err(
                             "`allow-hosts` leads a segment: it fixes the hosts before any step"
                                 .to_owned(),
                         );
+                    } else {
+                        led = true;
                     }
                 }
                 depth += 1;
             }
-            kdlith_parse::Event::End => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 && leading && current == "allow-hosts" {
-                    end = event.span.end as usize;
-                }
-            }
+            kdlith_parse::Event::End => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
-    Ok(end.min(segment.len()))
+    Ok(if led {
+        steps.unwrap_or(segment.len())
+    } else {
+        0
+    })
+}
+
+/// The implicit page, as [`wrap`] opens it before a segment's steps.
+const PAGE: &str = "page \"main\" { ";
+
+/// A segment inside the implicit probe, and where its own text stands
+/// there. The wrapper adds no line before the segment's own, so a line is
+/// the segment's wherever it is told, and only a column may be moved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wrapped {
+    text: String,
+    /// The characters the wrapper puts before the segment's first line.
+    header: u32,
+    /// The line and column of the segment an implicit page opens at,
+    /// where it opens amid the segment.
+    opened: Option<(u32, u32)>,
+    /// The place just after the segment's last character.
+    end: (u32, u32),
+}
+
+impl Wrapped {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The segment's own line and column of a wrapped place. A place in
+    /// the wrapper's text is told at the nearest one of the segment: a
+    /// block the segment leaves open, or closes once too often, is one.
+    pub fn place(&self, line: u32, column: u32) -> (u32, u32) {
+        if line > self.end.0 {
+            return self.end;
+        }
+        let column = if line == 1 {
+            column.saturating_sub(self.header).max(1)
+        } else {
+            column
+        };
+        match self.opened {
+            Some((at, from)) if line == at && column > from => {
+                (line, column.saturating_sub(PAGE.len() as u32).max(from))
+            }
+            _ => (line, column),
+        }
+    }
+}
+
+/// The line and column just after `text`, lines broken as KDL breaks
+/// them and columns counted in characters, as the reader's are.
+fn after(text: &str) -> (u32, u32) {
+    let end = kdlith_diagnostic::ByteSpan::new(text.len() as u32, text.len() as u32);
+    let at = kdlith_parse::locate(text, end).start;
+    (at.line, at.column)
 }
 
 /// Wrap one segment's text as the body of the implicit probe the
@@ -89,36 +140,44 @@ pub fn leading_allow_hosts(segment: &str) -> Result<usize, String> {
 /// rebinding across commands are its refusals), and a segment of bare
 /// page-level steps runs inside the session's default `page`.
 ///
-/// `hoisted` is where the segment's leading `allow-hosts` nodes end
-/// ([`leading_allow_hosts`]): with an implicit page they stay at the
-/// probe level and the page opens on their last line, so every line of
-/// the segment keeps its place below the wrapper's header.
-pub fn wrap(segment: &str, bindings: &[String], implicit_page: bool, hoisted: usize) -> String {
-    let mut text = String::from("probe \"session\" {\n");
+/// `steps` is where the steps of a segment that leads with `allow-hosts`
+/// begin ([`leading_allow_hosts`]): with an implicit page the text before
+/// them stays at the probe level and the page opens right before the
+/// first. Whatever the wrapper adds before the segment stands on the
+/// segment's first line, so every line keeps its number.
+pub fn wrap(segment: &str, bindings: &[String], implicit_page: bool, steps: usize) -> Wrapped {
+    let mut text = String::from("probe \"session\" { ");
     for name in bindings {
-        text.push_str("    param \"");
+        text.push_str("param \"");
         text.push_str(name);
-        text.push_str("\"\n");
+        text.push_str("\"; ");
     }
     // An offset that is no character boundary hoists nothing: the
     // `allow-hosts` then stands inside the page, which vet refuses.
-    let body = match (implicit_page, segment.get(..hoisted)) {
-        (true, Some(head)) if hoisted > 0 => {
-            // The page opens where the last hoisted node ends; its line
-            // break moves inside the page's brace.
-            let kept = head.trim_end();
-            let between = &head[kept.len()..];
-            let kept = kept.trim_end_matches(';');
-            let rest = &segment[hoisted..];
-            let rest = rest.strip_prefix(';').unwrap_or(rest);
-            format!("{kept}; page \"main\" {{{between}{rest}\n    }}\n")
+    let hoisted = segment
+        .split_at_checked(steps)
+        .filter(|_| implicit_page && steps > 0);
+    if implicit_page && hoisted.is_none() {
+        text.push_str(PAGE);
+    }
+    let header = text.chars().count() as u32;
+    let opened = hoisted.map(|(hosts, _)| after(hosts));
+    match hoisted {
+        Some((hosts, rest)) => {
+            for part in [hosts, PAGE, rest] {
+                text.push_str(part);
+            }
         }
-        (true, _) => format!("    page \"main\" {{\n{segment}\n    }}\n"),
-        (false, _) => format!("{segment}\n"),
-    };
-    text.push_str(&body);
+        None => text.push_str(segment),
+    }
+    text.push_str(if implicit_page { "\n}\n" } else { "\n" });
     text.push('}');
-    text
+    Wrapped {
+        text,
+        header,
+        opened,
+        end: after(segment.trim_end()),
+    }
 }
 
 /// How one schema field of a node is spelled in KDL: a positional

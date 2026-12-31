@@ -5,7 +5,7 @@
 
 use webprobe_driver::attach::Endpoint;
 use webprobe_kdl::types::Button;
-use webprobe_plan::{Program, Step};
+use webprobe_plan::{Program, Site, Step};
 
 /// The variable that permits `--attach`. A tool host that hands a tool
 /// only the variables its declaration names thereby decides whether the
@@ -42,8 +42,9 @@ pub(crate) fn beside(options: &[(&str, bool)]) -> Result<(), String> {
 }
 
 /// Why `program` cannot run in an attached browser: each header, option
-/// and step that would act on more than webprobe's own tabs there.
-pub(crate) fn refusals(program: &Program) -> Vec<String> {
+/// and step that would act on more than webprobe's own tabs there. `told`
+/// spells the line and column of a step's place.
+pub(crate) fn refusals(program: &Program, told: &dyn Fn(&Site) -> String) -> Vec<String> {
     let mut found = Vec::new();
     let process = &program.process;
     for (name, given) in [
@@ -66,31 +67,30 @@ pub(crate) fn refusals(program: &Program) -> Vec<String> {
                 .to_owned(),
         );
     }
-    walk(&program.body, &mut found);
+    walk(&program.body, told, &mut found);
     found
 }
 
-fn walk(steps: &[Step], found: &mut Vec<String>) {
+fn walk(steps: &[Step], told: &dyn Fn(&Site) -> String, found: &mut Vec<String>) {
     for step in steps {
         if let Some(why) = refusal(step) {
             let site = crate::exec::site_of(step);
             found.push(format!(
-                "{}:{}:{}: `{}` {why}",
+                "{}:{}: `{}` {why}",
                 site.path,
-                site.line,
-                site.column,
+                told(site),
                 crate::exec::name_of(step)
             ));
         }
         if let Some(children) = step.children() {
-            walk(children, found);
+            walk(children, told, found);
         }
         if let Step::If {
             then, otherwise, ..
         } = step
         {
-            walk(then, found);
-            walk(otherwise, found);
+            walk(then, told, found);
+            walk(otherwise, told, found);
         }
     }
 }
