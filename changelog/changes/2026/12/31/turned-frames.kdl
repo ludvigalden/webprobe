@@ -1,0 +1,14 @@
+change turned-frames {
+    summary "Clicks in a turned frame land; one no person can use refuses them"
+    category fixed
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" "tools/webprobe"
+    commit "ed671acacbb4efc52c59125cb14c43478e476b9e"
+    detail """
+        A click, a tap, a checked box and the picture of an element follow a frame \
+        that is turned, mirrored or skewed; in one drawn in perspective they end \
+        `action-no-effect`. So does a click in a frame that is hidden, inert, clipped \
+        away or takes no pointer. A picture names the frames of other origins that are \
+        blank in it, and a click says so where its frame was taken away.
+        """
+}
