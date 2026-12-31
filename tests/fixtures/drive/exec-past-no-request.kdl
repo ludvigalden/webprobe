@@ -1,0 +1,29 @@
+// `expect-no-request` hears a shared worker, what is asked for as a frame
+// is removed or the page is left, and a WebTransport. Five checks fail and
+// the last holds.
+probe "past-no-request" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect-no-request "**/hit/shared" within-ms=1000 {
+            click "css=#shared"
+        }
+        expect-no-request "**/hit/frame" within-ms=1000 {
+            click "css=#frame"
+        }
+        expect-no-request "**/hit/transport" within-ms=1000 {
+            click "css=#transport"
+        }
+        expect-no-request "**/hit/left" within-ms=1000 {
+            click "css=#leave"
+        }
+        wait-url ends-with "/next"
+        expect-no-request "**/hit/left-beacon" within-ms=1000 {
+            click "css=#leave"
+        }
+        expect-no-request "**/hit/**" within-ms=600 {
+            click "css=#nothing"
+        }
+    }
+}

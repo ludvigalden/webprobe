@@ -1,0 +1,5 @@
+rewrite amend-915645c8c25a mode=hook {
+    reason "rewritten by git commit --amend"
+    replace from="ddd4f97bf146d33fd680083977d3e3fb28a12e58" \
+            to="915645c8c25a5ff45c443009bb9f98115eb9e780" committed="2026-12-31T06:23:00Z"
+}

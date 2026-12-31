@@ -1,0 +1,16 @@
+change requests-past-guards {
+    summary "Guards hold what workers and a page being left ask for"
+    category fixed
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" \
+            "tests/tools/webprobe-drive" "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "915645c8c25a5ff45c443009bb9f98115eb9e780"
+    detail """
+        On chromium `route`, `guard external=block`, `expect-no-request` and \
+        `identity` reach shared and service workers, and the first three what a page \
+        asks for as it is left or closed. A WebSocket, a WebTransport or a page loaded \
+        ahead that a `route` was to abort or answer fails the run as `guard/route`. \
+        The browser no longer sends a site the network error reports it asks for. The \
+        guide names what is still not held.
+        """
+}

@@ -1,0 +1,11 @@
+// `guard external=block` hears what a page asks for as the run closes it.
+probe "past-external-closed" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/?at=localhost"
+        click "css=#arm"
+        expect "1" eq "1"
+    }
+}

@@ -1,0 +1,26 @@
+// The browser lets nobody stop a socket: one a `route` was to abort fails
+// the run, and a later `route` that lets it through is the way to have it.
+probe "past-route-socket" {
+    class full
+    base "{{BASE}}"
+    context "aborted" {
+        route "**/hit/**" abort
+        page {
+            goto "/"
+            click "css=#socket"
+            wait-at-least 200 reason="the socket is told of as it opens"
+            click "css=#transport"
+            wait-at-least 200 reason="so is the transport"
+        }
+    }
+    context "let-through" {
+        route "**/hit/**" abort
+        route "**/hit/socket" continue
+        page {
+            goto "/"
+            click "css=#socket"
+            wait-at-least 200 reason="the socket is told of as it opens"
+            expect "1" eq "1"
+        }
+    }
+}

@@ -39,7 +39,12 @@ guard console=fail page-error=fail csp-violation=warn external=block
   external: the guard observes the browser's own network events (both
   classes carry them), so a leak is a failure, never infrastructure.
   A WebSocket belongs to the origin of the same host and port over
-  HTTP; the light engine tells of none, so check sockets on full. A
+  HTTP; the light engine tells of none, so check sockets on full. On
+  chromium a shared or a service worker is heard, and what a page asks for
+  as it is left or closed; not surely what a frame of another site asks for as
+  it goes, a WebSocket opened at the moment its page is left or
+  `<link rel=prerender>`, nor, in an attached browser, a shared or a service worker. In a browser of the
+  run's own, `allow-hosts` keeps every one of them from another host. A
   `data:` address asks no one, and a `blob:` one is its page's own.
   `record` runs with the gap declared as a limit, and `allow` lets
   requests through silently.

@@ -43,8 +43,10 @@ pub(crate) fn argv(
         format!("--host-resolver-rules={}", rules.join(",")),
         // A sandboxed `srcdoc` frame given a process of its own loads before
         // anyone is told of it: its first requests went unheard, unrouted
-        // and under the browser's own identity.
-        "--disable-features=IsolateSandboxedIframes".to_owned(),
+        // and under the browser's own identity. The reports a site asks for
+        // on its network are sent beside all that hears, holds and names a
+        // request.
+        "--disable-features=IsolateSandboxedIframes,NetworkErrorLogging".to_owned(),
     ];
     // The front's leaf is trusted by its key alone, for this launch
     // alone: no blanket certificate-error switch, no trust store. The

@@ -27,6 +27,17 @@ pub struct RouteRule {
     pub method: Option<String>,
 }
 
+/// What a request watch could not hear, of what it saw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Unheard {
+    /// Tabs the page opened that came to no address.
+    pub tabs: usize,
+    /// Frames of another site that left: the browser tells of nothing they
+    /// ask for as they do.
+    pub frames: usize,
+}
+
 /// One cookie of the context jar, as a `cookies` read reports it.
 #[derive(Clone, Debug)]
 pub struct CookieRecord {
@@ -282,7 +293,7 @@ impl CdpPage {
             None
         } else {
             let proxy = self.context_proxy()?;
-            Some(self.driver.create_context(proxy).map_err(backend)?)
+            Some(self.make_context(proxy)?)
         };
         let policy = self.pending_policy.clone();
         self.contexts.push(ContextState::new(None, id, policy));
@@ -336,7 +347,7 @@ impl CdpPage {
                 None
             } else {
                 let proxy = page.context_proxy()?;
-                Some(page.driver.create_context(proxy).map_err(backend)?)
+                Some(page.make_context(proxy)?)
             };
             // The page in front stays its own context's.
             page.park_current_into_context();
@@ -361,6 +372,16 @@ impl CdpPage {
         }
     }
 
+    /// A browser context, known to the follower of the workers before a page
+    /// of it can start one.
+    fn make_context(&mut self, proxy: Option<(String, String)>) -> Result<String, PageError> {
+        let id = self.driver.create_context(proxy).map_err(backend)?;
+        if let Some(workers) = &self.workers {
+            workers.join(Some(&id));
+        }
+        Ok(id)
+    }
+
     /// Close the current context: every page it holds, then the context
     /// itself. The one-shot context block runs this on every way out; a
     /// session never does — its named contexts persist to session end.
@@ -382,7 +403,7 @@ impl CdpPage {
             self.watch.clear();
             self.net = None;
             self.net_error = None;
-            if let Err(error) = self.driver.close_target(&session) {
+            if let Err(error) = self.close_left(&session) {
                 first.get_or_insert(error);
             }
         }
@@ -394,14 +415,17 @@ impl CdpPage {
         self.current = 0;
         if let Some(context) = context {
             for page in context.parked {
-                if let Err(error) = self.driver.close_target(&page.session) {
+                if let Err(error) = self.close_left(&page.session) {
                     first.get_or_insert(error);
                 }
             }
-            if let Some(id) = context.id
-                && let Err(error) = self.driver.dispose_context(&id)
-            {
-                first.get_or_insert(error);
+            if let Some(id) = context.id {
+                if let Err(error) = self.driver.dispose_context(&id) {
+                    first.get_or_insert(error);
+                }
+                if let Some(workers) = &self.workers {
+                    workers.leave(Some(&id));
+                }
             }
         }
         first.map_or(Ok(()), |error| Err(backend(error)))
@@ -426,6 +450,7 @@ impl CdpPage {
         self.current_name = None;
         self.responses = None;
         self.request_watch = None;
+        self.past.lock().unwrap().clear();
         self.download = None;
         self.popup = None;
         self.frames.clear();
@@ -518,6 +543,13 @@ impl CdpPage {
         }
         let setup = self.page_setup();
         self.watch_popups()?;
+        if self.hears_external || self.hears_requests || identity {
+            self.follow_workers()?;
+        }
+        if let (Some(workers), Some(identity)) = (&self.workers, &setup.identity) {
+            let context = self.context().and_then(|context| context.id.as_deref());
+            workers.identify(context, identity);
+        }
         let prepared = prepare(&session, &setup)?;
         self.install_prepared(prepared);
         if light && let Some(sent) = &setup.identity {
@@ -581,8 +613,11 @@ impl CdpPage {
                 // So does a host guard, which judges every request.
                 routes: (!context.routes.lock().unwrap().is_empty()
                     || self.proxy_auth.is_some()
-                    || self.host_guard.is_some())
+                    || self.host_guard.is_some()
+                    || self.tells_whole())
                 .then(|| Arc::clone(&context.routes)),
+                told_whole: self.tells_whole(),
+                past: Arc::clone(&self.past),
                 viewport: context.viewport.clone(),
                 policy: context.policy.clone(),
                 identity: context.policy.identity.as_ref().map(|identity| {
@@ -747,7 +782,7 @@ impl CdpPage {
             self.net_error = None;
             if let Some(session) = self.session.take() {
                 self.await_files(&session.session_id);
-                return self.driver.close_target(&session).map_err(backend);
+                return self.close_left(&session).map_err(backend);
             }
             return Ok(());
         }
@@ -763,7 +798,50 @@ impl CdpPage {
             .ok_or_else(|| PageError::LocatorZero(format!("a page {name:?} to close")))?;
         let page = self.contexts[self.current].parked.remove(at);
         self.await_files(&page.session.session_id);
-        self.driver.close_target(&page.session).map_err(backend)
+        self.close_left(&page.session).map_err(backend)
+    }
+
+    /// Close a page. Under `guard external=block` it is left first: its
+    /// session tells of nothing that it asks for as it closes.
+    pub(crate) fn close_left(&mut self, session: &Session) -> Result<(), Error> {
+        let told = self.hears_external && !self.light() && self.driver.owned().is_none();
+        if !told {
+            return self.driver.close_target(session);
+        }
+        let arrives = session.subscribe("Page.frameNavigated");
+        let until = Instant::now() + LEAVES;
+        let blank = json!({ "url": "about:blank" });
+        // One that cannot be left is closed as it is.
+        if session.call_within("Page.navigate", blank, LEAVES).is_ok() {
+            // The browser answers before the page it had is gone.
+            while let Ok(event) =
+                arrives.recv_timeout(until.saturating_duration_since(Instant::now()))
+            {
+                let its = event.session_id.as_deref() == Some(&session.session_id);
+                if its && event.params.pointer("/frame/parentId").is_none() {
+                    std::thread::sleep(TELLS);
+                    break;
+                }
+            }
+        }
+        // Heard now, while it is known whose it is.
+        self.closing = Some(session.clone());
+        let asked = self.take_request_urls();
+        self.closing = None;
+        self.closed_urls.extend(asked.unwrap_or_default());
+        self.driver.close_target(session)?;
+        // A close that comes as the blank page does is lost now and then,
+        // though the browser answered it.
+        let until = Instant::now() + LEAVES;
+        let mut tries = 0;
+        while self.driver.stands(session) && Instant::now() < until {
+            tries += 1;
+            if tries % 10 == 0 {
+                self.driver.close_target(session)?;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
     }
 
     /// A session of the current context for jar operations: the current
@@ -1107,27 +1185,95 @@ impl CdpPage {
     }
 
     /// Intercept by every rule's pattern on each page of the context, and
-    /// start the router that answers paused requests by the rules.
+    /// on its workers, and start the routers that answer paused requests by
+    /// the rules.
     fn arm_routes(&mut self) -> Result<(), PageError> {
+        self.follow_workers()?;
+        let whole = self.tells_whole();
         let Some(context) = self.context() else {
             return Ok(());
         };
         let rules = Arc::clone(&context.routes);
-        let bypass = self.driver.class() == webprobe_lease::Class::Full
+        let routed = !rules.lock().unwrap().is_empty();
+        let needed = routed || whole || self.proxy_auth.is_some() || self.host_guard.is_some();
+        let bypass = routed
+            && self.driver.class() == webprobe_lease::Class::Full
             && context.policy.service_workers.is_none();
         for page in self.session.clone().into_iter().chain(self.beside()) {
+            if !needed {
+                page.call_all("Fetch.disable", json!({})).map_err(backend)?;
+                continue;
+            }
             arm_routes_on(
                 &page,
                 Arc::clone(&rules),
                 self.proxy_auth.is_some(),
                 self.host_guard.clone(),
+                whole,
+                &self.past,
             )?;
             if bypass {
                 page.call_all("Network.setBypassServiceWorker", json!({ "bypass": true }))
                     .map_err(backend)?;
             }
         }
+        if routed && let Some(workers) = &self.workers {
+            workers
+                .route(
+                    context.id.as_deref(),
+                    asked_by(&rules),
+                    &rules,
+                    &self.past,
+                    self.host_guard.as_ref(),
+                    context.policy.service_workers
+                        == Some(webprobe_kdl::types::ServiceWorkers::Allow),
+                )
+                .map_err(backend)?;
+        }
         Ok(())
+    }
+
+    /// Whether every request of the current page is paused to be told.
+    fn tells_whole(&self) -> bool {
+        !self.light() && (self.hears_external || self.request_watch.is_some())
+    }
+
+    /// Follow the shared and service workers of the run's contexts from
+    /// here on, where the browser is the run's own: one somebody uses has
+    /// workers that are not to be held.
+    fn follow_workers(&mut self) -> Result<(), PageError> {
+        if self.workers.is_some() || self.light() || self.driver.owned().is_some() {
+            return Ok(());
+        }
+        let contexts: Vec<String> = self
+            .contexts
+            .iter()
+            .filter_map(|context| context.id.clone())
+            .collect();
+        let transport = self.driver.transport();
+        let workers = crate::workers::Workers::start(transport, &contexts).map_err(backend)?;
+        self.workers = Some(workers);
+        Ok(())
+    }
+
+    /// `guard external=block` judges every request of the run.
+    pub(crate) fn hear_external_impl(&mut self) {
+        self.hears_external = true;
+    }
+
+    /// The run routes requests or watches for one: what its pages start is
+    /// within reach only where it is followed from their own start on.
+    pub(crate) fn hear_requests_impl(&mut self) {
+        self.hears_requests = true;
+    }
+
+    /// End the watch of an `expect-no-request`, and pause again only what
+    /// the page's routes ask for.
+    pub(crate) fn end_request_watch(&mut self) {
+        if self.request_watch.take().is_some() && !self.light() {
+            // A page that is gone needs none.
+            let _ = self.arm_routes();
+        }
     }
 
     /// Apply the current context's extra headers to the current page's
@@ -1468,12 +1614,23 @@ impl CdpPage {
         self.watch_popups()?;
         // An old watch's end lets the tabs go, which the new one holds.
         self.request_watch = None;
+        self.follow_workers()?;
+        let context = self.context().and_then(|context| context.id.clone());
+        let workers = self.workers.as_ref();
+        let workers = workers.map(|workers| {
+            let context = context.as_deref();
+            (workers.join(context), workers.services(context))
+        });
         self.request_watch = Some(crate::requests::RequestWatch::arm(
             &session,
+            workers,
             // A person's tabs are never held at their start, and a `popup`
             // block holds its own.
             !self.light() && self.driver.owned().is_none() && self.popup.is_none(),
         )?);
+        if self.tells_whole() {
+            self.arm_routes()?;
+        }
         Ok(())
     }
 
@@ -1488,32 +1645,48 @@ impl CdpPage {
         kind: Option<&str>,
         window: Duration,
     ) -> Result<Option<RequestRecord>, PageError> {
-        let Some(mut watch) = self.request_watch.take() else {
+        let answer = self.watch_requests_until(pattern, method, kind, window);
+        self.end_request_watch();
+        answer
+    }
+
+    fn watch_requests_until(
+        &mut self,
+        pattern: &str,
+        method: Option<&str>,
+        kind: Option<&str>,
+        window: Duration,
+    ) -> Result<Option<RequestRecord>, PageError> {
+        let owned = self.driver.owned().is_some();
+        let Some(watch) = self.request_watch.as_mut() else {
             return Err(PageError::Backend(Error::Protocol(
                 "an expect-no-request watch that was never armed".into(),
             )));
         };
+        self.unheard = Unheard::default();
         let started = Instant::now();
         loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            while let Some(asked) = watch.next() {
+            let over = started.elapsed() >= window;
+            while let Some(asked) = watch.next(over) {
                 if !glob_match(pattern, &asked.url)
                     || method.is_some_and(|method| !method.eq_ignore_ascii_case(&asked.method))
-                    || kind.is_some_and(|kind| !kind.eq_ignore_ascii_case(&asked.kind))
+                    || kind.is_some_and(|kind| !asked.is(kind))
                 {
                     continue;
                 }
-                self.unheard_tabs = 0;
                 return Ok(Some(RequestRecord {
                     url: asked.url,
                     method: asked.method,
                 }));
             }
-            if started.elapsed() >= window {
-                let owned = self.driver.owned().is_some();
-                self.unheard_tabs = if owned { watch.unheard() } else { 0 };
+            if over {
+                self.unheard = Unheard {
+                    tabs: if owned { watch.unheard() } else { 0 },
+                    frames: watch.frames_left(),
+                };
                 return Ok(None);
             }
             std::thread::sleep(Duration::from_millis(30));
@@ -2795,6 +2968,54 @@ fn rule_for<'a>(rules: &'a [RouteRule], url: &str, method: &str) -> Option<&'a R
     })
 }
 
+/// Say that a request went past the rule that was to answer it: the
+/// browser holds back no socket, and no page that is loaded ahead. A socket is judged by its address and by that of its host over
+/// HTTP, as a pattern without a scheme is read.
+/// What the hosts' `guard` keeps back went nowhere.
+pub(crate) fn note_past(
+    rules: &[RouteRule],
+    past: &crate::workers::Past,
+    guard: Option<&crate::hostguard::HostGuard>,
+    what: &str,
+    method: &str,
+    url: &str,
+) {
+    if guard.is_some_and(|guard| !guard.allows(url)) {
+        return;
+    }
+    let over_http = url.strip_prefix("ws").map(|rest| format!("http{rest}"));
+    let matched = rules.iter().rev().find(|rule| {
+        let rule = std::slice::from_ref(*rule);
+        rule_for(rule, url, method).is_some()
+            || over_http
+                .as_deref()
+                .is_some_and(|url| rule_for(rule, url, method).is_some())
+    });
+    let Some(rule) = matched.filter(|rule| !matches!(rule.action, RouteAction::Continue)) else {
+        return;
+    };
+    let action = match rule.action {
+        RouteAction::Abort => "abort",
+        _ => "fulfill",
+    };
+    let mut past = past.lock().unwrap();
+    if past.len() < PAST_KEPT {
+        past.push(format!(
+            "`route {:?} {action}` holds back no {what}, and one went to {url}",
+            rule.pattern
+        ));
+    }
+}
+
+/// How long a page may take to be left before it is closed.
+const LEAVES: Duration = Duration::from_secs(2);
+/// How long the browser has to tell what the page asked for as it was left,
+/// once the next stands. It was seen to take some ten milliseconds.
+const TELLS: Duration = Duration::from_millis(100);
+
+/// The most a drain is told of what went past a route.
+const PAST_KEPT: usize = 256;
+
 /// Whether one of the context's routes aborts a page load of `url`.
 pub(crate) fn aborts(rules: &[RouteRule], url: &str) -> bool {
     rule_for(rules, url, "GET").is_some_and(|rule| matches!(rule.action, RouteAction::Abort))
@@ -2804,140 +3025,179 @@ pub(crate) fn aborts(rules: &[RouteRule], url: &str) -> bool {
 /// by the rules it shares with the driver, a later `route`'s included.
 /// A session has one: a second would judge and answer every request
 /// again. It ends with the transport, like every subscriber.
-fn spawn_router(
+pub(crate) fn spawn_router(
     session: Session,
     rules: Arc<Mutex<Vec<RouteRule>>>,
     guard: Option<Arc<crate::hostguard::HostGuard>>,
+    past: crate::workers::Past,
+    spared: Option<Arc<Mutex<std::collections::BTreeSet<String>>>>,
 ) {
     if !session.take_router_seat() {
         return;
     }
     // Subscribed before the thread runs: a page released from a start
     // pause can pause its first request before a late subscriber exists.
-    let paused = session.subscribe("Fetch.requestPaused");
+    let paused = session.transport().subscribe_all(&[
+        "Fetch.requestPaused",
+        "Network.requestWillBeSent",
+        "Network.webSocketCreated",
+        "Network.webTransportCreated",
+    ]);
     std::thread::spawn(move || {
         while let Ok(event) = paused.recv() {
-            if !session.hears(&event) {
+            let of = event.session_id.as_ref();
+            let spares = |all: &Arc<Mutex<std::collections::BTreeSet<String>>>| {
+                of.is_some_and(|session| all.lock().unwrap().contains(session))
+            };
+            if !session.hears(&event) || spared.as_ref().is_some_and(spares) {
                 continue;
             }
-            let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
-                continue;
-            };
-            let url = event
-                .params
-                .pointer("/request/url")
-                .and_then(Json::as_str)
-                .unwrap_or_default();
-            let method = event
-                .params
-                .pointer("/request/method")
-                .and_then(Json::as_str)
-                .unwrap_or_default();
-            // The host guard judges first, whatever a rule would answer:
-            // a request to a host it does not allow, a redirect hop
-            // included, is failed before it is sent, and never fulfilled.
-            if let Some(guard) = &guard {
-                let kind = event
-                    .params
-                    .get("resourceType")
-                    .and_then(Json::as_str)
-                    .unwrap_or_default();
-                let frame = event
-                    .params
-                    .get("frameId")
-                    .and_then(Json::as_str)
-                    .unwrap_or_default();
-                if !guard.judge(url, kind, frame) {
-                    let _ = session.answer(
-                        &event,
-                        "Fetch.failRequest",
-                        json!({ "requestId": id, "errorReason": "BlockedByClient" }),
-                    );
-                    continue;
-                }
-            }
-            // The question a browser asks another origin first is answered
-            // for the request that a mock then answers.
-            let asks = |name: &str| {
-                let headers = event.params.pointer("/request/headers")?.as_object()?;
-                let mut headers = headers.iter();
-                let of = headers.find(|(key, _)| key.eq_ignore_ascii_case(name));
-                of.and_then(|(_, value)| value.as_str())
-            };
-            if method == "OPTIONS"
-                && let Some(wants) = asks("Access-Control-Request-Method")
-                && rule_for(&rules.lock().unwrap(), url, wants)
-                    .is_some_and(|rule| matches!(rule.action, RouteAction::Fulfill))
-            {
-                let given = [
-                    ("Access-Control-Allow-Origin", asks("Origin").unwrap_or("*")),
-                    ("Access-Control-Allow-Credentials", "true"),
-                    ("Access-Control-Allow-Methods", wants),
-                    (
-                        "Access-Control-Allow-Headers",
-                        asks("Access-Control-Request-Headers").unwrap_or("content-type"),
-                    ),
-                ];
-                let headers: Vec<Json> = given
-                    .iter()
-                    .map(|(name, value)| json!({ "name": name, "value": value }))
-                    .collect();
-                let _ = session.answer(
-                    &event,
-                    "Fetch.fulfillRequest",
-                    json!({ "requestId": id, "responseCode": 204, "responseHeaders": headers }),
+            if event.method != "Fetch.requestPaused" {
+                let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+                let (what, url) = match event.method.as_str() {
+                    "Network.webSocketCreated" => ("WebSocket", said("/url")),
+                    "Network.webTransportCreated" => ("WebTransport", said("/url")),
+                    // What speculation rules load ahead is never paused.
+                    _ if said("/type") == Some("Prefetch") => {
+                        ("page loaded ahead", said("/request/url"))
+                    }
+                    _ => continue,
+                };
+                let method = said("/request/method").unwrap_or("GET");
+                let url = url.unwrap_or_default();
+                note_past(
+                    &rules.lock().unwrap(),
+                    &past,
+                    guard.as_deref(),
+                    what,
+                    method,
+                    url,
                 );
                 continue;
             }
-            let matched = rule_for(&rules.lock().unwrap(), url, method).cloned();
-            let answer = match &matched {
-                None => session.answer(&event, "Fetch.continueRequest", json!({ "requestId": id })),
-                Some(rule) => match rule.action {
-                    RouteAction::Abort => session.answer(
-                        &event,
-                        "Fetch.failRequest",
-                        json!({ "requestId": id, "errorReason": "BlockedByClient" }),
-                    ),
-                    RouteAction::Continue => {
-                        session.answer(&event, "Fetch.continueRequest", json!({ "requestId": id }))
-                    }
-                    RouteAction::Fulfill => {
-                        use base64::Engine as _;
-                        let body = base64::engine::general_purpose::STANDARD.encode(&rule.body);
-                        let mut headers = Vec::new();
-                        if let Some(kind) = &rule.content_type {
-                            headers.push(json!({ "name": "Content-Type", "value": kind }));
-                        }
-                        // A page may read what it asked of another origin.
-                        let origin = event.params.pointer("/request/headers/Origin");
-                        if let Some(origin) = origin {
-                            headers.push(
-                                json!({ "name": "Access-Control-Allow-Origin", "value": origin }),
-                            );
-                            headers.push(
-                                json!({ "name": "Access-Control-Allow-Credentials", "value": "true" }),
-                            );
-                        }
-                        session.answer(
-                            &event,
-                            "Fetch.fulfillRequest",
-                            json!({
-                                "requestId": id,
-                                "responseCode": rule.status,
-                                "body": body,
-                                "responseHeaders": headers,
-                            }),
-                        )
-                    }
-                },
-            };
-            if answer.is_err() {
-                // The session ended with its page; the loop ends with
-                // the transport.
-                continue;
-            }
+            answer_paused(&session, &event, &rules, guard.as_deref());
         }
     });
+}
+
+/// Answer a paused request by the rules, the last that matches, on the
+/// session that told of it.
+pub(crate) fn answer_paused(
+    session: &Session,
+    event: &Event,
+    rules: &Mutex<Vec<RouteRule>>,
+    guard: Option<&crate::hostguard::HostGuard>,
+) {
+    let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
+        return;
+    };
+    let url = event
+        .params
+        .pointer("/request/url")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let method = event
+        .params
+        .pointer("/request/method")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    // The host guard judges first, whatever a rule would answer:
+    // a request to a host it does not allow, a redirect hop
+    // included, is failed before it is sent, and never fulfilled.
+    if let Some(guard) = guard {
+        let kind = event
+            .params
+            .get("resourceType")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        let frame = event
+            .params
+            .get("frameId")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        if !guard.judge(url, kind, frame) {
+            let _ = session.answer(
+                event,
+                "Fetch.failRequest",
+                json!({ "requestId": id, "errorReason": "BlockedByClient" }),
+            );
+            return;
+        }
+    }
+    // The question a browser asks another origin first is answered
+    // for the request that a mock then answers.
+    let asks = |name: &str| {
+        let headers = event.params.pointer("/request/headers")?.as_object()?;
+        let mut headers = headers.iter();
+        let of = headers.find(|(key, _)| key.eq_ignore_ascii_case(name));
+        of.and_then(|(_, value)| value.as_str())
+    };
+    if method == "OPTIONS"
+        && let Some(wants) = asks("Access-Control-Request-Method")
+        && rule_for(&rules.lock().unwrap(), url, wants)
+            .is_some_and(|rule| matches!(rule.action, RouteAction::Fulfill))
+    {
+        let given = [
+            ("Access-Control-Allow-Origin", asks("Origin").unwrap_or("*")),
+            ("Access-Control-Allow-Credentials", "true"),
+            ("Access-Control-Allow-Methods", wants),
+            (
+                "Access-Control-Allow-Headers",
+                asks("Access-Control-Request-Headers").unwrap_or("content-type"),
+            ),
+        ];
+        let headers: Vec<Json> = given
+            .iter()
+            .map(|(name, value)| json!({ "name": name, "value": value }))
+            .collect();
+        let _ = session.answer(
+            event,
+            "Fetch.fulfillRequest",
+            json!({ "requestId": id, "responseCode": 204, "responseHeaders": headers }),
+        );
+        return;
+    }
+    let matched = rule_for(&rules.lock().unwrap(), url, method).cloned();
+    // A session that ended with its page takes no answer.
+    let _ = match &matched {
+        None => session.answer(event, "Fetch.continueRequest", json!({ "requestId": id })),
+        Some(rule) => match rule.action {
+            RouteAction::Abort => session.answer(
+                event,
+                "Fetch.failRequest",
+                json!({ "requestId": id, "errorReason": "BlockedByClient" }),
+            ),
+            RouteAction::Continue => {
+                session.answer(event, "Fetch.continueRequest", json!({ "requestId": id }))
+            }
+            RouteAction::Fulfill => {
+                use base64::Engine as _;
+                let body = base64::engine::general_purpose::STANDARD.encode(&rule.body);
+                let mut headers = Vec::new();
+                if let Some(kind) = &rule.content_type {
+                    headers.push(json!({ "name": "Content-Type", "value": kind }));
+                }
+                // A page may read what it asked of another origin.
+                let origin = event.params.pointer("/request/headers/Origin");
+                if let Some(origin) = origin {
+                    headers.push(json!({ "name": "Access-Control-Allow-Origin", "value": origin }));
+                    headers.push(
+                        json!({ "name": "Access-Control-Allow-Credentials", "value": "true" }),
+                    );
+                }
+                session.answer(
+                    event,
+                    "Fetch.fulfillRequest",
+                    json!({
+                        "requestId": id,
+                        "responseCode": rule.status,
+                        "body": body,
+                        "responseHeaders": headers,
+                    }),
+                )
+            }
+        },
+    };
 }
 
 /// The proxy's challenge, answered on one page's session: the credential
@@ -3042,7 +3302,7 @@ fn verify_identity(session: &Session, sent: &Json) -> Result<(), PageError> {
 /// other sites and its workers, each paused at its start so that nothing it
 /// does goes unheard. A shared or a service worker is the context's, and is
 /// attached only to be given the context's identity.
-fn kin_auto_attach(identity: bool) -> Json {
+pub(crate) fn kin_auto_attach(identity: bool) -> Json {
     let mut filter = vec![json!({ "type": "iframe" }), json!({ "type": "worker" })];
     if identity {
         filter.push(json!({ "type": "service_worker" }));
@@ -3084,9 +3344,14 @@ fn follow_kin(session: &Session, identity: Option<Json>) {
             if event.method == "Target.detachedFromTarget" {
                 match said("/sessionId") {
                     Some(gone) if gone == page => return,
-                    Some(gone) => frames.lock().unwrap().sessions.remove(gone).is_some(),
-                    None => false,
-                };
+                    Some(gone) => {
+                        let mut frames = frames.lock().unwrap();
+                        if frames.sessions.remove(gone).is_some() {
+                            frames.left += 1;
+                        }
+                    }
+                    None => {}
+                }
                 continue;
             }
             let Some(parent) = event.session_id.as_deref() else {
@@ -3248,6 +3513,11 @@ pub(crate) struct PageSetup {
     proxy_auth: Option<Arc<crate::page::ProxyCredentials>>,
     /// The `allow-hosts` guard every request is judged by.
     host_guard: Option<Arc<crate::hostguard::HostGuard>>,
+    /// Whether every request is paused, so that those are told too that the
+    /// network domain does not tell of.
+    told_whole: bool,
+    /// Where what goes past a route is told.
+    past: crate::workers::Past,
     /// Whether every document of the page answers `undefined` to
     /// `navigator.webdriver`: so unless the browser reports itself as automation.
     webdriver_patch: bool,
@@ -3328,6 +3598,8 @@ pub(crate) fn prepare(
             Arc::clone(rules),
             setup.proxy_auth.is_some(),
             setup.host_guard.clone(),
+            setup.told_whole,
+            &setup.past,
         )?;
     }
     if let Some((width, height, dpr)) = &setup.viewport {
@@ -3370,6 +3642,7 @@ pub(crate) fn prepare(
 pub(crate) fn prepare_paused(
     session: &Session,
     setup: &PageSetup,
+    hold: &crate::workers::Hold,
 ) -> Result<crate::waits::Watches, PageError> {
     crate::session::answer_dialogs(session, true);
     give_scripts(session, setup);
@@ -3422,10 +3695,17 @@ pub(crate) fn prepare_paused(
             rules,
             setup.proxy_auth.is_some(),
             setup.host_guard.as_deref(),
+            setup.told_whole,
         );
         session.give("Fetch.enable", &params);
         commands.push(("Fetch.enable", params));
-        spawn_router(session.clone(), Arc::clone(rules), setup.host_guard.clone());
+        spawn_router(
+            session.clone(),
+            Arc::clone(rules),
+            setup.host_guard.clone(),
+            Arc::clone(&setup.past),
+            None,
+        );
     }
     if let Some(identity) = &setup.identity {
         commands.push(("Emulation.setUserAgentOverride", identity.clone()));
@@ -3467,6 +3747,9 @@ pub(crate) fn prepare_paused(
             .send("Runtime.runIfWaitingForDebugger", json!({}), id)
             .map_err(backend)?,
     );
+    // Behind the setup on the wire, and before its answers, which a page
+    // still held for another does not give.
+    hold.done(&session.target_id);
     let watches = watches.network_answered(network.wait(crate::session::CALL_TIMEOUT));
     for answer in sent {
         answer.wait(crate::session::CALL_TIMEOUT).map_err(backend)?;
@@ -3481,11 +3764,13 @@ fn arm_routes_on(
     rules: Arc<Mutex<Vec<RouteRule>>>,
     auth: bool,
     guard: Option<Arc<crate::hostguard::HostGuard>>,
+    whole: bool,
+    past: &crate::workers::Past,
 ) -> Result<(), PageError> {
-    let params = routes_param(&rules, auth, guard.as_deref());
+    let params = routes_param(&rules, auth, guard.as_deref(), whole);
     // The router first: a live page can pause a request before the
     // answer to the enable is read, and one nobody hears of never ends.
-    spawn_router(session.clone(), rules, guard);
+    spawn_router(session.clone(), rules, guard, Arc::clone(past), None);
     session.call_all("Fetch.enable", params).map_err(backend)?;
     Ok(())
 }
@@ -3494,8 +3779,25 @@ fn routes_param(
     rules: &Mutex<Vec<RouteRule>>,
     auth: bool,
     guard: Option<&crate::hostguard::HostGuard>,
+    whole: bool,
 ) -> Json {
-    let mut patterns: Vec<Json> = rules
+    let mut patterns = asked_by(rules);
+    if auth || whole || guard.is_some() {
+        // Auth handling pauses what a pattern matches: every request,
+        // which the router continues unless a rule answers it. A host
+        // guard judges every request, so it pauses them all too.
+        let asked = match guard {
+            Some(guard) if !auth && !whole => guard.asks_about(),
+            _ => "*".to_owned(),
+        };
+        patterns.push(json!({ "urlPattern": asked, "requestStage": "Request" }));
+    }
+    json!({ "patterns": patterns, "handleAuthRequests": auth })
+}
+
+/// The patterns of the rules, as the browser takes them.
+fn asked_by(rules: &Mutex<Vec<RouteRule>>) -> Vec<Json> {
+    rules
         .lock()
         .unwrap()
         .iter()
@@ -3506,18 +3808,7 @@ fn routes_param(
             [asked, within]
         })
         .map(|asked| json!({ "urlPattern": asked, "requestStage": "Request" }))
-        .collect();
-    if auth || guard.is_some() {
-        // Auth handling pauses what a pattern matches: every request,
-        // which the router continues unless a rule answers it. A host
-        // guard judges every request, so it pauses them all too.
-        let asked = match guard {
-            Some(guard) if !auth => guard.asks_about(),
-            _ => "*".to_owned(),
-        };
-        patterns.push(json!({ "urlPattern": asked, "requestStage": "Request" }));
-    }
-    json!({ "patterns": patterns, "handleAuthRequests": auth })
+        .collect()
 }
 
 fn extra_headers_on(session: &Session, extra: &[(String, String)]) -> Result<(), PageError> {

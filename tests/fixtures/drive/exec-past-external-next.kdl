@@ -1,0 +1,16 @@
+// What a page asks for as it closes is heard though another opens next.
+probe "past-external-next" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    context {
+        page {
+            goto "/?at=localhost&leaves=closed"
+            expect "1" eq "1"
+        }
+        page {
+            goto "/"
+            expect "1" eq "1"
+        }
+    }
+}

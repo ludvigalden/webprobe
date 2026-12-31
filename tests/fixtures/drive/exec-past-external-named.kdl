@@ -1,0 +1,17 @@
+// And though another page is the current one.
+probe "past-external-named" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    context {
+        page "one" {
+            goto "/?at=localhost&leaves=closed"
+            expect "1" eq "1"
+        }
+        page "two" {
+            goto "/"
+            expect "1" eq "1"
+        }
+        close-page "one"
+    }
+}

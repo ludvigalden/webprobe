@@ -1,0 +1,29 @@
+// Once the run has watched its requests, a `route` holds a shared worker
+// that ran before it too.
+probe "past-later-route" {
+    class full
+    base "{{BASE}}"
+    context "first" {
+        page {
+            goto "/"
+            expect-no-request "**/hit/**" within-ms=100 {
+                click "css=#nothing"
+            }
+        }
+    }
+    context "second" {
+        page "asks" {
+            goto "/"
+            click "css=#worker"
+            wait-at-least 500 reason="the worker runs before the route is there"
+            route "**/hit/**" abort
+            click "css=#later"
+            wait-at-least 300 reason="the worker asks"
+        }
+        page "told" {
+            goto "/hits"
+            text "css=#hits" as=asked
+            expect "${asked}" eq "hits:"
+        }
+    }
+}

@@ -36,6 +36,7 @@ pub mod tlsfront;
 pub mod transport;
 mod tripwire;
 mod waits;
+mod workers;
 
 pub use attach::{NAMES_COOKIES, names_cookies};
 pub use ax::{AxMatch, matches_over};

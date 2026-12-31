@@ -91,7 +91,7 @@ the page's: the guard passes it over, and a `console` read holds it with
 its address on the full class. The light engine writes no such line. On
 the full class the guards and a `console` read hear the page's frames, of
 another site too, and its workers; on light, firefox and webkit only the
-page itself. No guard hears a shared or a service worker. `page-error`
+page itself. Of a shared or a service worker only `external` hears. `page-error`
 trips on what no script caught: an error the page handles itself, a
 `window.onerror` that returns true or a listener that calls
 `preventDefault()` included, is none to the browser. A named page
@@ -291,15 +291,20 @@ says why (`cli_invocation.md`).
 `identity user-agent="…" accept-language="…"` is a context option; at
 least one property is required. It is sent with
 `Emulation.setUserAgentOverride` on every page of the context, popups
-included, and on the workers each page auto-attaches (dedicated and
-shared workers, and the service workers the page's own target reports),
-each held at its start until the override is set, so a worker's own
-requests carry it too; a worker whose override fails stays paused and
-sends nothing. What is verified: pages. What is not: service-worker
-coverage, since a service worker is a browser-level target that a
-page-level auto-attach may not report, in which case its requests carry
-the browser's own identity; the real-browser row `exec-identity-full`
-asserts a service worker's request and decides it. A property left out
+included, and on every dedicated, shared and service worker of the
+context, each held at its start until the override is set, so a worker's own
+requests carry it too; a worker that refuses the override is closed.
+Some things keep the browser's own user agent and language on chromium: the
+request for a service worker's script, which goes out before there is a worker
+to tell (`service-workers="block"` keeps a page from having one); what a page
+asks for as it is left or closed; the WebSocket handshake of a shared or a
+service worker; a window no `popup` block took; `<link rel=prerender>`; what a
+`PaymentRequest` asks its payment method for; a report (see below); and the
+language of the question a worker's request to another origin is preceded by
+(its CORS preflight).
+`navigator.userAgent` read inside a shared or a service worker is the
+browser's too, while `navigator.language` and the worker's requests follow the
+identity. A property left out
 stays the browser's own: a context that writes only `accept-language`
 sends the browser's own user agent beside it. Two contexts may declare
 different identities. Each value is one header line (no control
@@ -645,13 +650,34 @@ one does. The
 latest rule that matches a request wins, so a later `route` for the
 same pattern replaces an earlier answer, and one page can step an
 endpoint through several mocked outcomes. A context with a `route` keeps
-service workers from answering its pages, since what a worker sends on
-passes every route; `service-workers allow` leaves them in, and their
+service workers from answering its pages, since an answer of theirs is none
+of the rule's; `service-workers allow` leaves them in, and their
 requests to the server. A frame of another site is
 routed as the page is, and has its identity, its init scripts, its
 `emulate` and its service-worker stance too; only the context's
 `extra-headers`, which may carry a token, go no further than the frame's
-own document. What a context is given (`route`, `extra-headers`,
+own document. On chromium a `route` also holds what shared and service
+workers ask for, their scripts included, what a page or a frame, of another
+site too, asks for as it is left or closed (a beacon, a `keepalive` fetch),
+and what a window asks for that no `popup` block took; with
+`service-workers "allow"` its service workers are let be. Three things no route
+can hold there: a WebSocket, a WebTransport, and a page that speculation rules
+load ahead. One that the latest matching rule was to `abort` or `fulfill` is
+sent, and fails the run as `guard/route` (exit 1), which names it: keep it
+from its host with `allow-hosts`, or let it through with a later
+`route "<its address>" continue`. A WebSocket that a page opens at the very
+moment it is left may go out untold, and so may one, or a page loaded ahead,
+of a window no `popup` block took: `guard/popup` names the window alone. In a
+session with several contexts, a frame in such a window may be answered by the
+rules of the context whose page opened last. A report the browser sends for a page
+(`Reporting-Endpoints`, a content security policy's `report-to`) goes past
+`route`, `external=block` and `expect-no-request` unheard, and so does WebRTC;
+`allow-hosts` keeps the report from another host. The reports a site asks for on
+its network (`NEL`) are not sent, but in an attached browser. A very large
+upload (tens of MB) may never be sent while requests are held, as `route`,
+`external=block`, `allow-hosts` and `expect-no-request` do for a moment with
+those they are about: test such an upload without them. In an attached browser no shared or service
+worker is routed or heard. What a context is given (`route`, `extra-headers`,
 `viewport`, `emulate text-zoom=`) holds for every page of it, those
 already open beside the current one too; the rest of `emulate` is the
 current page's own, or, written in a `context` before its first page,
@@ -1122,7 +1148,7 @@ that holds where no request whose URL matches the glob (and whose
 method and type match, when written) was sent. A match fails it, and
 its record observes the request (`POST https://…/api/contact`). `type`
 is the request's kind as the browser reports it: `document`, `xhr`,
-`fetch`, `script`, `stylesheet`, `image`, `font` or `websocket`; `type=document`
+`fetch`, `script`, `stylesheet`, `image` or `font`; `type=document`
 around a link's click is a check that the click loaded no document
 (client-side navigation). Its steps are those of a `response` block.
 It needs network events, so it runs where `response` does. It hears the
@@ -1133,10 +1159,14 @@ next). In an attached browser, whose tabs are left alone, only the
 address the tab comes to stand at is heard, never one that was sent on,
 had no content or was a file (the record says how many tabs came to none).
 A link that downloads is heard by the address its file came from, not by
-those it was sent on from. The browser
-tells of no request a page sends while it is left (a beacon on
-`pagehide`), the block takes none from a shared or a service worker, and
-the light engine tells of no WebSocket, loads no frame, asks for no
+those it was sent on from. On chromium it also hears a shared or a service
+worker of the page's context, the script of a new service worker, a
+WebTransport, and what a page or a frame asks for as it is left (a beacon on
+`pagehide`). Not heard, or not surely: what a frame of another site asks for
+as it goes (the record says how many went), a service worker's script that is asked for again
+and has not changed, a WebSocket opened at the moment
+its page is left, `<link rel=prerender>`, and, in an attached browser, a shared or a
+service worker. The light engine tells of no WebSocket, loads no frame, asks for no
 image or font and sends no beacon (the record says so where
 one may be meant): check those on full or at the server.
 

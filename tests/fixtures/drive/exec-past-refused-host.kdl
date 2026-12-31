@@ -1,0 +1,15 @@
+// A socket that `allow-hosts` keeps from its host did not get past a route.
+probe "past-refused-host" {
+    class full
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    context {
+        route "**/hit/**" abort
+        page {
+            goto "/?at=localhost"
+            click "css=#socket"
+            wait-at-least 300 reason="the socket is told of as it opens"
+            expect "1" eq "1"
+        }
+    }
+}

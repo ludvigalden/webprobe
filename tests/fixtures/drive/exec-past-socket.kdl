@@ -1,0 +1,11 @@
+// Light opens a WebSocket and tells of none: a check for one says so.
+probe "past-socket" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect-no-request "ws://*/hit/socket" within-ms=300 {
+            click "css=#socket"
+        }
+    }
+}

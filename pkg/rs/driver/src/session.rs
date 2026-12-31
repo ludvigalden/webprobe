@@ -67,6 +67,8 @@ pub(crate) struct Frames {
     pub(crate) setup: Vec<(&'static str, Value)>,
     /// Each frame's session, and the frame.
     pub(crate) sessions: BTreeMap<String, String>,
+    /// How many of them have gone.
+    pub(crate) left: usize,
 }
 
 struct World {
@@ -169,10 +171,15 @@ impl Session {
             frames.setup.push(("Page.enable", json!({})));
         }
         // A script adds to those before it, any other command replaces.
+        if method == "Fetch.disable" {
+            frames.setup.retain(|(given, _)| *given != "Fetch.enable");
+        }
         if method != "Page.addScriptToEvaluateOnNewDocument" {
             frames.setup.retain(|(given, _)| *given != method);
         }
-        frames.setup.push((method, params.clone()));
+        if method != "Fetch.disable" {
+            frames.setup.push((method, params.clone()));
+        }
         for frame in frames.sessions.keys() {
             let _ = self.transport.send(method, params.clone(), Some(frame));
         }

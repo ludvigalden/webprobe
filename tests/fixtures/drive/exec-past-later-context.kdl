@@ -1,0 +1,20 @@
+// The workers of a context made after the first are the page's as well.
+probe "past-later-context" {
+    class full
+    base "{{BASE}}"
+    context "first" {
+        page {
+            goto "/"
+            expect "1" eq "1"
+        }
+    }
+    context "second" {
+        page {
+            goto "/"
+            click "css=#worker"
+            expect-no-request "**/hit/later" within-ms=1000 {
+                click "css=#later"
+            }
+        }
+    }
+}

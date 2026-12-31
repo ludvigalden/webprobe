@@ -1,0 +1,17 @@
+// A `route` holds what a popup's window asks for as its block closes it.
+probe "past-window" {
+    class full
+    base "{{BASE}}"
+    context {
+        route "**/hit/**" abort
+        page {
+            goto "/"
+            popup "opened" {
+                click "css=#window"
+            }
+            goto "/hits"
+            text "css=#hits" as=closed
+            expect "${closed}" eq "hits:"
+        }
+    }
+}

@@ -445,6 +445,7 @@ impl Runner<'_> {
                 GuardEvent::PageError { .. } => self.guards.page_error,
                 GuardEvent::CspViolation { .. } => self.guards.csp_violation,
                 GuardEvent::Popup { .. } => crate::exec::popup_mode(self.guards.external),
+                GuardEvent::Route { .. } => GuardMode::Fail,
                 _ => continue,
             };
             let status = match mode {
@@ -455,6 +456,7 @@ impl Runner<'_> {
             let kind = raised.kind();
             let unheard = match raised {
                 GuardEvent::Popup { .. } => crate::exec::popup_unheard(self.guards.external),
+                GuardEvent::Route { .. } => crate::exec::ROUTE_PAST,
                 _ => "",
             };
             if !flood.past(kind, status) {
@@ -504,6 +506,19 @@ impl Runner<'_> {
         }
     }
 
+    /// Under `external=block`, close the pages before the browser ends:
+    /// what one asks for as it closes is heard only so.
+    pub(super) fn leave_pages(&mut self) {
+        use webprobe_kdl::types::ExternalMode;
+        if matches!(self.guards.external, ExternalMode::Block) {
+            self.late_guards();
+            if let Some(page) = self.page.as_mut() {
+                // One that will not close ends with the browser.
+                let _ = page.reset_contexts();
+            }
+        }
+    }
+
     /// Close every page and context the browser holds, and open the
     /// default context again where the init's certificate stance asks
     /// for it.
@@ -514,6 +529,12 @@ impl Runner<'_> {
             .as_mut()
             .ok_or_else(|| "the session's browser is gone".to_owned())?;
         let closed = page.reset_contexts().map_err(|error| error.to_string());
+        // What the pages asked for as they closed.
+        self.late_guards();
+        let page = self
+            .page
+            .as_mut()
+            .ok_or_else(|| "the session's browser is gone".to_owned())?;
         // The next context opens under the init stance, as the
         // first one did; an init that ignored certificate
         // errors opens its default context again now.

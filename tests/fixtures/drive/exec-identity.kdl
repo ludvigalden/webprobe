@@ -1,9 +1,8 @@
 // A declared identity: the page's own request, the request of a
-// dedicated worker it starts and the request of a service worker it
-// registers all carry the user agent and language the context names,
-// in place of the browser's own. The echo answers the headers each
-// request was sent with. The service worker is the unrecorded part: a
-// page-level auto-attach may not reach it, and this row decides.
+// dedicated worker it starts, two of a shared worker and the request of
+// a service worker it registers all carry the user agent and language the
+// context names, in place of the browser's own. The echo answers the headers
+// each request was sent with.
 probe "identity" {
     class {{CLASS}}
     serve "tests/fixtures/drive/site" as=site
@@ -23,6 +22,12 @@ probe "identity" {
             }
             text "css=#sw-ua" as=sw-ua
             text "css=#sw-lang" as=sw-lang
+            retry-until every-ms=100 max=50 {
+                text "css=#shared-ua" as=shared-ua-seen
+                until "${shared-ua-seen}" ne "none"
+            }
+            text "css=#shared-ua" as=shared-ua
+            text "css=#shared-lang" as=shared-lang
             text "css=#page-ua" as=page-ua
             text "css=#page-lang" as=page-lang
             text "css=#worker-lang" as=worker-lang
@@ -30,6 +35,8 @@ probe "identity" {
             expect "${page-lang}" contains "de-DE" label="the page sent the declared language"
             expect "${worker-ua}" eq "WebprobeDriveIdentity/1.0" label="the worker sent the declared user agent"
             expect "${worker-lang}" contains "de-DE" label="the worker sent the declared language"
+            expect "${shared-ua}" eq "WebprobeDriveIdentity/1.0 WebprobeDriveIdentity/1.0" label="the shared worker sent the declared user agent"
+            expect "${shared-lang}" contains "de-DE" label="the shared worker sent the declared language"
             expect "${sw-ua}" eq "WebprobeDriveIdentity/1.0" label="the service worker sent the declared user agent"
             expect "${sw-lang}" contains "de-DE" label="the service worker sent the declared language"
         }
