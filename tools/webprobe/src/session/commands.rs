@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+use kdlith_diagnostic::DiagnosticRecord;
 use serde_json::{Value, json};
 use webprobe_driver::{BrowserDriver as _, CdpPage};
 use webprobe_kdl::{Item, Reading};
-use webprobe_plan::{FORBIDDEN, PROBE_LEVEL};
+use webprobe_plan::{FORBIDDEN, PROBE_LEVEL, Wrapped};
 use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, SecretVault};
 
 use crate::exec;
@@ -195,9 +196,9 @@ pub(super) struct Runner<'a> {
     /// The command in hand starts from clean state (`run.reset`): the
     /// browser is reset once its segment is accepted.
     pub(super) command_reset: bool,
-    /// The lines the wrapper adds before the segment's first, which a
-    /// step's `line` counts and a host's segment does not.
-    pub(super) wrap_lines: u32,
+    /// The segment in hand inside the wrapper, whose lines and columns a
+    /// step's place counts and a host's segment does not.
+    pub(super) wrapped: Wrapped,
     /// The name the running command's own document goes by.
     pub(super) segment: String,
     pub(super) is_run: bool,
@@ -811,6 +812,17 @@ impl Runner<'_> {
         )
     }
 
+    /// A step's place as the host counts it: in its own segment, whatever
+    /// the wrapper put before it.
+    fn told(&self, site: &webprobe_plan::Site) -> String {
+        let (line, column) = if site.path == self.segment {
+            self.wrapped.place(site.line, site.column)
+        } else {
+            (site.line, site.column)
+        };
+        format!("{line}:{column}")
+    }
+
     /// The segment pipeline both `run` and `op` walk: persist, accept,
     /// vet against the session's root, execute against the live
     /// browser, and decide the command.
@@ -865,36 +877,35 @@ impl Runner<'_> {
         }
         let implicit_page = top.iter().any(|name| !PROBE_LEVEL.contains(&name.as_str()));
         // The leading `allow-hosts` nodes stay at the probe level.
-        let hoisted = match webprobe_plan::leading_allow_hosts(text) {
+        let steps = match webprobe_plan::leading_allow_hosts(text) {
             Ok(end) => end,
             Err(why) => return self.invalid(id, &[why]),
         };
         let names = self.scope.names();
-        // The wrapper's lines before the segment's first: the `probe`
-        // line, a `param` line per bound name, and the implicit page
-        // unless it opens on the hoisted nodes' last line.
-        self.wrap_lines = 1 + names.len() as u32 + u32::from(implicit_page && hoisted == 0);
-        let wrapper = webprobe_plan::wrap(text, &names, implicit_page, hoisted);
+        self.wrapped = webprobe_plan::wrap(text, &names, implicit_page, steps);
         // The wrapped segment is read in memory as a file of the
         // session's root, shown as its persisted name, so its imports
         // resolve there and no read copy is written.
         let shown = format!("session/{name}");
         self.segment.clone_from(&shown);
-        let reading = crate::document::read_text(&wrapper, &shown, &self.root);
+        let reading = crate::document::read_text(self.wrapped.text(), &shown, &self.root);
         let reading = match reading {
             Ok(reading) => reading,
             Err(failure) => return self.infra(id, failure, started),
         };
         if reading.failed() {
-            return self.invalid(
-                id,
-                &refusals_of(
-                    &reading,
-                    &shown,
-                    self.wrap_lines,
-                    text.lines().count() as u32,
-                ),
-            );
+            // The braces are judged by the indentation of the segment as it
+            // is written, which the wrapper is no part of.
+            let own = if syntax_of(&reading, &shown).next().is_some() {
+                match crate::document::read_text(text, &shown, &self.root) {
+                    Ok(own) => Some(own),
+                    Err(failure) => return self.infra(id, failure, started),
+                }
+            } else {
+                None
+            };
+            let refusals = refusals_of(&reading, own.as_ref(), &shown, &self.wrapped);
+            return self.invalid(id, &refusals);
         }
         let lowered = webprobe_plan::lower_segment(
             &reading,
@@ -909,16 +920,9 @@ impl Runner<'_> {
                 let said: Vec<String> = refusals
                     .iter()
                     .map(|refusal| {
-                        // By the segment's own line, not the wrapper's.
-                        let wrapped = if refusal.site.path == shown {
-                            self.wrap_lines
-                        } else {
-                            0
-                        };
                         format!(
-                            "{}:{}: {}: {}",
-                            refusal.site.line.saturating_sub(wrapped),
-                            refusal.site.column,
+                            "{}: {}: {}",
+                            self.told(&refusal.site),
                             refusal.code.spelling(),
                             refusal.message
                         )
@@ -931,7 +935,7 @@ impl Runner<'_> {
             }
         };
         if self.attached {
-            let refused = crate::attach::refusals(&program);
+            let refused = crate::attach::refusals(&program, &|site| self.told(site));
             if !refused.is_empty() {
                 return self.invalid(id, &refused);
             }
@@ -995,16 +999,9 @@ impl Runner<'_> {
                 let said: Vec<String> = refusals
                     .iter()
                     .map(|refusal| {
-                        // By the segment's own line, not the wrapper's.
-                        let wrapped = if refusal.site.path == shown {
-                            self.wrap_lines
-                        } else {
-                            0
-                        };
                         format!(
-                            "{}:{}: {}: {}",
-                            refusal.site.line.saturating_sub(wrapped),
-                            refusal.site.column,
+                            "{}: {}: {}",
+                            self.told(&refusal.site),
                             refusal.code.spelling(),
                             refusal.message
                         )
@@ -1082,9 +1079,9 @@ impl Runner<'_> {
                 .filter(|(name, _)| !declared.iter().any(|entry| entry == name))
                 .map(|(name, site)| {
                     format!(
-                        "{}:{}: provider-undeclared: `provider {name}` names a provider no \
+                        "{}: provider-undeclared: `provider {name}` names a provider no \
                          session claim or manifest entry declares",
-                        site.line, site.column
+                        self.told(site)
                     )
                 })
                 .collect();
@@ -1103,9 +1100,9 @@ impl Runner<'_> {
                 .filter(|(name, _, _)| !declared.iter().any(|entry| entry == name))
                 .map(|(name, reference, site)| {
                     format!(
-                        "{}:{}: secret-source-undeclared: `secret {reference:?}` names the \
+                        "{}: secret-source-undeclared: `secret {reference:?}` names the \
                          command source `{name}`, which no manifest entry declares",
-                        site.line, site.column
+                        self.told(site)
                     )
                 })
                 .collect();
@@ -1276,7 +1273,7 @@ impl Runner<'_> {
                 // A command that failed or errored names the step that
                 // did it, so a host reports it without reading text.
                 if matches!(status, Status::Fail | Status::Error)
-                    && let Some(failed) = failed_step(id, &vetted, self.wrap_lines)
+                    && let Some(failed) = failed_step(id, &vetted)
                 {
                     body["failed_step"] = failed;
                 }
@@ -1326,15 +1323,13 @@ impl Runner<'_> {
                 }
                 let mut message = failure.message.clone();
                 if let Some(at) = self.scope.stopped.take() {
-                    // The lines put around the host's are none of its own.
-                    let line = at.line.checked_sub(self.wrap_lines);
                     if at.of != self.segment {
                         message = format!(
                             "{message}, in `{}` at line {} of {}",
                             at.node, at.line, at.of
                         );
-                    } else if let Some(line) = line.filter(|line| *line > 0) {
-                        message = format!("{message}, in `{}` at line {line}", at.node);
+                    } else {
+                        message = format!("{message}, in `{}` at line {}", at.node, at.line);
                     }
                 }
                 let mut extra = json!({
@@ -2182,26 +2177,69 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
     file.sync_all()
 }
 
-/// A refused read's diagnostics, one line each.
-fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32, lines: u32) -> Vec<String> {
-    // A line of the reading as the line of the file it names. A block the
-    // segment leaves open, or closes once too often, is told at the
-    // wrapper's own line, so the segment's own lines bound it.
-    let told = |path: Option<&str>, line: u32| match path {
-        Some(path) if path != segment => line,
-        _ => line.saturating_sub(wrap_lines).clamp(1, lines.max(1)),
+/// What a reading says of the syntax of `segment` itself.
+fn syntax_of<'a>(
+    reading: &'a Reading<Item>,
+    segment: &'a str,
+) -> impl Iterator<Item = &'a DiagnosticRecord> {
+    let diagnostics = reading.diagnostics().iter();
+    diagnostics.filter(move |diagnostic| of_syntax(diagnostic, segment))
+}
+
+fn of_syntax(diagnostic: &DiagnosticRecord, segment: &str) -> bool {
+    diagnostic.code.as_str().starts_with("KDLITH-SYN")
+        && diagnostic
+            .source_path
+            .as_deref()
+            .is_none_or(|path| path == segment)
+}
+
+/// A refused read's diagnostics, one line each: what is said of the syntax
+/// from `own`, the reading of the segment without its wrapper, where there
+/// is one.
+fn refusals_of(
+    reading: &Reading<Item>,
+    own: Option<&Reading<Item>>,
+    segment: &str,
+    wrapped: &Wrapped,
+) -> Vec<String> {
+    let own: Vec<_> = own.map_or_else(Vec::new, |own| syntax_of(own, segment).collect());
+    let of_wrapped = reading.diagnostics().iter();
+    let of_wrapped = of_wrapped.filter(|one| own.is_empty() || !of_syntax(one, segment));
+    let mut told = lines_of(of_wrapped, segment, &|line, column| {
+        wrapped.place(line, column)
+    });
+    told.extend(lines_of(own.iter().copied(), segment, &|line, column| {
+        (line, column)
+    }));
+    told
+}
+
+/// Diagnostics, one line each, with every place of `segment` as `place`
+/// has it.
+fn lines_of<'a>(
+    diagnostics: impl Iterator<Item = &'a DiagnosticRecord>,
+    segment: &str,
+    place: &dyn Fn(u32, u32) -> (u32, u32),
+) -> Vec<String> {
+    // A place of the reading as the place in the file it names.
+    let told = |path: Option<&str>, line: Option<u32>, column: Option<u32>| {
+        let (line, column) = (line.unwrap_or(0), column.unwrap_or(0));
+        let (line, column) = match path {
+            Some(path) if path != segment => (line, column),
+            _ => place(line, column),
+        };
+        format!("{line}:{column}")
     };
-    reading
-        .diagnostics()
-        .iter()
+    diagnostics
         .map(|diagnostic| {
             format!(
-                "{}:{}: {}: {}{}",
+                "{}: {}: {}{}",
                 told(
                     diagnostic.source_path.as_deref(),
-                    diagnostic.line.unwrap_or(0)
+                    diagnostic.line,
+                    diagnostic.col
                 ),
-                diagnostic.col.unwrap_or(0),
                 diagnostic.code.as_str(),
                 diagnostic.message.as_deref().unwrap_or(""),
                 diagnostic
@@ -2211,9 +2249,9 @@ fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32, lines: u
                         let elsewhere = label.source_path != diagnostic.source_path
                             || (label.line, label.col) != (diagnostic.line, diagnostic.col);
                         match (label.line, label.col) {
-                            (Some(line), Some(column)) if elsewhere => {
-                                let line = told(label.source_path.as_deref(), line);
-                                format!(" (note: {} (at {line}:{column}))", label.message)
+                            (Some(_), Some(_)) if elsewhere => {
+                                let at = told(label.source_path.as_deref(), label.line, label.col);
+                                format!(" (note: {} (at {at}))", label.message)
                             }
                             _ => format!(" (note: {})", label.message),
                         }
@@ -2228,7 +2266,7 @@ fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32, lines: u
 /// `result`'s `failed_step`: its position among the command's step
 /// records (0-based, in execution order), its address, the node it ran,
 /// its line in the segment, and its code. `None` when no step did.
-fn failed_step(id: &str, vetted: &Vetted, wrap_lines: u32) -> Option<Value> {
+fn failed_step(id: &str, vetted: &Vetted) -> Option<Value> {
     use webprobe_report::Status as StepStatus;
     let (index, step) = vetted
         .events
@@ -2244,9 +2282,7 @@ fn failed_step(id: &str, vetted: &Vetted, wrap_lines: u32) -> Option<Value> {
         "index": index,
         "path": format!("cmd:{id}/{}", detail.path),
         "node": detail.node,
-        // A step's own `line` counts the wrapper's lines; the host's
-        // segment starts after them.
-        "line": detail.line.and_then(|line| line.checked_sub(wrap_lines)).filter(|line| *line > 0),
+        "line": detail.line,
         "label": detail.label,
         "status": step.status().spelling(),
         "code": step.code().map(Code::spelling),

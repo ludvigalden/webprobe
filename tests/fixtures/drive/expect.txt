@@ -1424,6 +1424,17 @@ exec-run-deadline-agent mode=exec doc=run-deadline-wait class=light exit=4 codes
 session-page-hangs mode=session doc=page-hangs page=endless.html class=full exit=3 statuses=error,pass
 session-empty-line mode=session doc=empty-line exit=6 statuses=pass events=hello,ready,accepted,result,protocol-error,summary codes=line
 session-refusal-line mode=session doc=refusal-line exit=3 statuses=invalid stdout="2:1:
+# So it does its own columns, on a line `allow-hosts` leads: a refused
+# value, an undeclared provider, a brace too many, one left out (told by the
+# indentation of the segment as it is written). A remark after the
+# hosts is no part of the steps. A line inside a message, and the `line`
+# of a `step`, are the segment's too.
+session-refusal-column-value    mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout="2:36:
+session-refusal-column-provider mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout="1:31:
+session-refusal-column-brace    mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout="1:39:
+session-refusal-column-unclosed mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout="4:1:
+session-refusal-column-loops    mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout=(session/0006-loops.kdl:1)
+session-refusal-column-step     mode=session doc=refusal-column exit=3 statuses=invalid,invalid,invalid,invalid,pass,invalid,pass stdout="line":3
 # A round of modern pages: smooth scrolling, what stands outside the
 # window, names beyond ASCII, a question answered no, a frame of another
 # origin, a page that never stands still.

@@ -41,8 +41,8 @@ pub use secret::{
     ENV_PREFIX, ONEPASSWORD_PREFIX, SecretReference, SecretSource, parse as parse_secret,
 };
 pub use segment::{
-    FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, leading_allow_hosts, lower_op, quoted,
-    wrap,
+    FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, Wrapped, leading_allow_hosts, lower_op,
+    quoted, wrap,
 };
 pub use template::{FILTERS, Interpolation, next_interpolation, quoted_field, split_filter};
 pub use tree::{VALUE_CUT, cut_values, plain_number};

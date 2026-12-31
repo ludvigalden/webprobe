@@ -348,8 +348,7 @@ errored, as `{"index", "path", "node", "line", "label", "status",
 "code"}`. `index` counts the command's step records from 0 in execution
 order, `path` is the address its `step` event carries (`cmd:<id>/…`),
 `node` the node it ran, `line` its 1-based line in the segment sent
-(not the `step` event's `line`, which counts the lines the session
-wraps around a segment; `null` for a step with no line), `label` its `label=`, `status` its
+(as the `step` event's `line` is; `null` for a step with no line), `label` its `label=`, `status` its
 step status (`FAIL` or `error`) and `code` the code naming the cause
 (`null` when it names none). A command that ended on a deadline, a
 cancel or infrastructure carries none: read its `precedence_reason`.

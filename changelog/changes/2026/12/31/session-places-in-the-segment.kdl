@@ -1,0 +1,15 @@
+change session-places-in-the-segment {
+    summary "A session's refusals and steps are told where the segment has them"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/plan" "tools/webprobe"
+    commit "a47be141ed6b512d24c737415b4fa7f0d19acd1e"
+    detail """
+        What webprobe wraps a `run` segment in no longer shifts a place. On a line \
+        that `allow-hosts` leads, a refusal's column is the segment's own, and a brace \
+        too many or too few is judged by the segment's own indentation. The line in a \
+        message, and the `line` and `path` of a `step` event, count from the segment's \
+        first line too; a host that subtracted the wrapper's lines from them stops \
+        doing so. A remark after `allow-hosts` no longer has the segment refused.
+        """
+}

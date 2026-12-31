@@ -742,7 +742,7 @@ fn run_session(
         command_output: None,
         command_headers: Vec::new(),
         command_reset: false,
-        wrap_lines: 0,
+        wrapped: webprobe_plan::Wrapped::default(),
         segment: String::new(),
         hosts: None,
         is_run: false,
