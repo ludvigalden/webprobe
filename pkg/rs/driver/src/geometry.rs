@@ -544,7 +544,17 @@ impl CdpPage {
                 .call("Page.startScreencast", smallest_cast())
                 .map_err(backend)?;
         }
-        let answer = session.call("Page.captureScreenshot", params);
+        // Of a document that goes meanwhile the browser mostly answers
+        // nothing.
+        let transport = session.transport();
+        let stands = transport.documents(&session.session_id);
+        let answer = transport.call_at(
+            "Page.captureScreenshot",
+            params,
+            &session.session_id,
+            stands,
+            session.patience(),
+        );
         if behind {
             let _ = session.call("Page.stopScreencast", json!({}));
         }

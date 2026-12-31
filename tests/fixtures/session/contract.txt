@@ -88,6 +88,7 @@ load-cookies-inline.ndjson         valid
 load-cookies-inline-marker.ndjson  valid
 meters-partition.ndjson            valid
 meters-per-command.ndjson          valid
+op-odd-characters.ndjson           valid
 page-hangs.ndjson                  valid
 page-only-slow.ndjson              valid
 past-contexts.ndjson               valid

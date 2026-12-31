@@ -1,0 +1,12 @@
+<!doctype html><title>own close</title>
+<button id="go">open</button>
+<button id="press">close as it is pressed</button>
+<button id="click">close when it is clicked</button>
+<button id="key">close as a key goes down</button>
+<button id="tap">close as it is touched</button>
+<script>
+go.onclick = () => window.open("?closes");
+press.onmousedown = click.onclick = () => window.close();
+key.onkeydown = tap.ontouchstart = () => window.close();
+addEventListener("pagehide", () => navigator.sendBeacon("?left", "1"));
+</script>

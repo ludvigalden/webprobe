@@ -1,0 +1,19 @@
+// A page that closes itself at the first click of twenty never takes the rest.
+probe "own-close-twice" {
+    class full
+    base "{{BASE}}"
+    timeout step-ms=10000
+    context "c0" {
+        page {
+            goto "/"
+            popup "p0" {
+                click "css=#go"
+                page "p0" {
+                    click "css=#press" count=20
+                }
+            }
+            count "css=#go" as=n0
+            expect "${n0}" eq 1
+        }
+    }
+}

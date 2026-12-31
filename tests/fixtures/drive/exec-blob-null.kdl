@@ -1,0 +1,13 @@
+// A document without an origin of its own, as a sandboxed frame has, reads a
+// blob it made itself: that asks nobody outside.
+probe "blob-null" {
+    class full
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/"
+        wait-text "css=#said" contains "mine"
+        text "css=#said" as=said
+        expect "${said}" eq "mine"
+    }
+}

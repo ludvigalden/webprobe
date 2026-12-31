@@ -9,6 +9,7 @@ use webprobe_plan::{Capability, Support};
 
 use crate::Error;
 use crate::page::{CdpPage, PageError};
+use crate::session::Session;
 
 impl CdpPage {
     /// Refuse unless the declaration supports `capability` outright.
@@ -65,10 +66,11 @@ impl CdpPage {
             _ => "right",
         };
         let bits = click_modifier_bits(modifiers)?;
+        let page = self.session()?.clone();
         // One press/release pair per click, the Nth carrying clickCount
         // N: a double click is two events, not one event with detail 2.
         for at in 1..=count.max(1) {
-            self.mouse(
+            let pressed = self.mouse(
                 x,
                 y,
                 json!({
@@ -79,8 +81,11 @@ impl CdpPage {
                     "clickCount": at,
                     "modifiers": bits,
                 }),
-            )?;
-            self.mouse(
+            );
+            if !sent(&page, at == 1, pressed)? {
+                return closed_at("click", at, count);
+            }
+            let released = self.mouse(
                 x,
                 y,
                 json!({
@@ -91,10 +96,45 @@ impl CdpPage {
                     "clickCount": at,
                     "modifiers": bits,
                 }),
-            )?;
+            );
+            if !sent(&page, false, released)? {
+                return closed_at("click", at, count);
+            }
         }
         Ok(())
     }
+}
+
+/// What came of one input event sent to `page`: whether the page still
+/// takes another. A page that closes itself at the event mostly takes the
+/// browser's answer with it, and the event was made. One refused before the
+/// `first` was taken never reached a page: the page was gone already.
+pub(crate) fn sent(
+    page: &Session,
+    first: bool,
+    sent: Result<(), PageError>,
+) -> Result<bool, PageError> {
+    let Err(error) = sent else {
+        return Ok(true);
+    };
+    let unsent = first
+        && matches!(&error, PageError::Backend(Error::Protocol(why))
+            if why.contains("Session with given id not found"));
+    if unsent || !page.transport().closed(&page.session_id) {
+        return Err(error);
+    }
+    Ok(false)
+}
+
+/// How `what` ended whose page closed at the `at`th of its `count`: it was
+/// made, unless there was more to do.
+pub(crate) fn closed_at(what: &str, at: u64, count: u64) -> Result<(), PageError> {
+    if at >= count {
+        return Ok(());
+    }
+    Err(PageError::PageGone(format!(
+        "the page closed itself at {what} {at} of {count}"
+    )))
 }
 
 /// One key a chord names: its spelling, its code, its virtual key code,

@@ -311,8 +311,8 @@ fn literal(value: &OpValue) -> Option<String> {
     }
 }
 
-/// A KDL v2 string literal with every character the syntax gives a
-/// meaning escaped.
+/// A KDL v2 string literal with every character escaped that the syntax
+/// gives a meaning, ends a line at, or allows nowhere in a document.
 pub fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -323,6 +323,13 @@ pub fn quoted(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            other
+                if other.is_control()
+                    || matches!(other, '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}' | '\u{feff}') =>
+            {
+                out.push_str(&format!("\\u{{{:x}}}", u32::from(other)));
+            }
             other => out.push(other),
         }
     }

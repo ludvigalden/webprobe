@@ -1,0 +1,19 @@
+// A step on a zoomed popup that closed itself fails as on any closed page:
+// the zoom it can no longer be given never ends the run.
+probe "zoom-own-close" {
+    class full
+    base "{{BASE}}"
+    timeout step-ms=10000
+    page {
+        goto "/"
+        popup "p" {
+            click "css=#go"
+            page "p" {
+                emulate text-zoom=200
+                click "css=#click"
+                text "css=#go" as=gone
+                expect "${gone}" contains ""
+            }
+        }
+    }
+}
