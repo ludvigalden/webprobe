@@ -1,0 +1,12 @@
+change second-held-picture {
+    summary "`animations=disabled` holds again after the page has moved on"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "056f68bcd6e26c6fc8513642b49dd3fdcfc2059a"
+    detail """
+        A second `screenshot animations=disabled` in one page, or an `emulate \
+        text-zoom`, ended the run with exit 4 once a click or a script had opened \
+        another document. Where the animations cannot be held the step now says so.
+        """
+}

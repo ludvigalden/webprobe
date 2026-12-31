@@ -312,23 +312,54 @@ impl CdpPage {
 
     /// `screenshot`: the PNG bytes of one scope. Target and rect clips
     /// are page coordinates; the caller masks and gates the bytes.
-    /// With `freeze_animations`, the freeze rule rides the driver
-    /// sheet for the capture and withdraws after it.
+    /// With `freeze_animations`, the freeze rule stands for the capture
+    /// and withdraws after it.
     pub(crate) fn screenshot(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
         self.gate(Capability::Paint)?;
         self.capture(shot)
     }
 
     /// Hold the page's animations and transitions at their non-animated
-    /// state, or let them go again.
+    /// state, or let them go again. The rule is a sheet of webprobe's own
+    /// world, which no page CSP is asked about. It stands among the
+    /// document's adopted sheets meanwhile, where the page can see it and
+    /// take it off; it is emptied as it goes, so a copy the page kept holds
+    /// nothing. The document takes it off itself as it is left: one kept for
+    /// `back` would else come back held.
     pub(crate) fn freeze(&mut self, hold: bool) -> Result<(), PageError> {
         self.gate(Capability::Paint)?;
         self.gate(Capability::Animations)?;
-        let mut text = self.zoom_rule();
-        if hold {
-            text.push_str(Self::FREEZE_RULE);
-        }
-        self.set_inspector_sheet(&text)
+        // An element's id is a name of the window too, of any world: only a
+        // property of the window's own is webprobe's.
+        let free = "if(Object.hasOwn(globalThis,'wpLetGo'))globalThis.wpLetGo();";
+        let script = if hold {
+            format!(
+                "(()=>{{{free}const sheet=new CSSStyleSheet();sheet.replaceSync('{}');\
+                 document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];\
+                 const left=event=>{{if(event.isTrusted)go();}};\
+                 const go=()=>{{removeEventListener('pagehide',left,true);delete globalThis.wpLetGo;\
+                 sheet.replaceSync('');\
+                 document.adoptedStyleSheets=document.adoptedStyleSheets.filter(one=>one!==sheet)}};\
+                 Object.defineProperty(globalThis,'wpLetGo',{{value:go,configurable:true}});\
+                 addEventListener('pagehide',left,true)}})()",
+                Self::FREEZE_RULE
+            )
+        } else {
+            format!("(()=>{{{free}}})()")
+        };
+        let params = json!({ "expression": script, "returnByValue": true });
+        let page = self.session()?;
+        let answer = page
+            .evaluate_in_world(params, crate::session::CALL_TIMEOUT)
+            .map_err(backend)?;
+        crate::session::value_of(&answer, page.transport())
+            .map_err(backend)?
+            .map(drop)
+            .map_err(|threw| {
+                PageError::Backend(Error::Protocol(format!(
+                    "the page's animations could not be held, or let go: {threw}"
+                )))
+            })
     }
 
     /// Whether an area in page coordinates lies whole in the window.

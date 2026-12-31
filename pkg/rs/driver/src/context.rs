@@ -1246,33 +1246,26 @@ impl CdpPage {
             page.call("CSS.enable", json!({})).map_err(backend)?;
             self.css_on = true;
         }
-        if self.inspector_sheet.is_none() {
-            let tree = page.call("Page.getFrameTree", json!({})).map_err(backend)?;
-            let frame = tree
-                .pointer("/frameTree/frame/id")
-                .and_then(Json::as_str)
-                .ok_or_else(|| {
-                    PageError::Backend(Error::Protocol("the frame tree named no main frame".into()))
-                })?;
-            let made = page
-                .call("CSS.createStyleSheet", json!({ "frameId": frame }))
-                .map_err(backend)?;
-            self.inspector_sheet = made
-                .get("styleSheetId")
-                .and_then(Json::as_str)
-                .map(str::to_owned);
+        // A page that goes on by itself, as at a click, takes its sheet
+        // along: the document that stands is given one of its own.
+        let mut left = 3;
+        loop {
+            left -= 1;
+            let sheet = match self.inspector_sheet.clone() {
+                Some(sheet) => sheet,
+                None => make_sheet(&page)?,
+            };
+            self.inspector_sheet = Some(sheet.clone());
+            let params = json!({ "styleSheetId": sheet, "text": text });
+            match page.call("CSS.setStyleSheetText", params) {
+                Err(Error::Protocol(why))
+                    if left > 0 && why.contains("No style sheet with given id") =>
+                {
+                    self.inspector_sheet = None;
+                }
+                written => return written.map(drop).map_err(backend),
+            }
         }
-        let Some(sheet) = self.inspector_sheet.clone() else {
-            return Err(PageError::Backend(Error::Protocol(
-                "the browser answered no sheet id".into(),
-            )));
-        };
-        page.call(
-            "CSS.setStyleSheetText",
-            json!({ "styleSheetId": sheet, "text": text }),
-        )
-        .map_err(backend)?;
-        Ok(())
     }
 
     /// Apply the current context's text zoom to the current document.
@@ -3658,4 +3651,22 @@ fn bodiless(received: &Json) -> bool {
                     && value.as_str().map(str::trim) == Some("0")
             })
         })
+}
+
+/// An empty driver sheet in the page's present document.
+fn make_sheet(page: &Session) -> Result<String, PageError> {
+    let tree = page.call("Page.getFrameTree", json!({})).map_err(backend)?;
+    let frame = tree
+        .pointer("/frameTree/frame/id")
+        .and_then(Json::as_str)
+        .ok_or_else(|| {
+            PageError::Backend(Error::Protocol("the frame tree named no main frame".into()))
+        })?;
+    let made = page
+        .call("CSS.createStyleSheet", json!({ "frameId": frame }))
+        .map_err(backend)?;
+    let sheet = made.get("styleSheetId").and_then(Json::as_str);
+    sheet.map(str::to_owned).ok_or_else(|| {
+        PageError::Backend(Error::Protocol("the browser answered no sheet id".into()))
+    })
 }
