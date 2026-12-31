@@ -417,16 +417,68 @@ impl CdpPage {
         Ok(())
     }
 
+    /// The frames of another origin that would show in an area of the page, or
+    /// in all of it, and that no part of is in the window, by id or origin:
+    /// the browser draws none of them. One nobody would see there anyway is
+    /// left out; those in a closed shadow root or in a frame of another
+    /// origin itself are not told of, nor what an `object` or an `embed`
+    /// shows. Of one larger than some 1.3 times the window (measured)
+    /// the browser draws a part.
+    fn undrawn_in(&mut self, area: Option<[f64; 4]>) -> Vec<String> {
+        let area = area.map_or("null".to_owned(), |area| json!(area).to_string());
+        let script = format!(
+            "(()=>{{{OWN}{place}const out=[],W=window,T=document.documentElement,X=W.scrollX,Y=W.scrollY,\
+             A={area}||[0,0,T.scrollWidth,T.scrollHeight],seen=[0,0,T.clientWidth,W.innerHeight],\
+             wide=W.innerWidth*1.3,high=W.innerHeight*1.3;\
+             const cut=(a,b)=>{{const l=Math.max(a[0],b[0]),t=Math.max(a[1],b[1]);\
+             return[l,t,Math.min(a[0]+a[2],b[0]+b[2])-l,Math.min(a[1]+a[3],b[1]+b[3])-t];}};\
+             const has=b=>b[2]>=2&&b[3]>=2,box=n=>{{const r=M(n,'getBoundingClientRect');return[r.x,r.y,r.width,r.height];}};\
+             const shown=k=>{{const w=P(k,'ownerDocument').defaultView;let b=box(k),\
+             at=w.getComputedStyle(k).position;if(!M(k,'checkVisibility',{{opacityProperty:true,visibilityProperty:true}}))return[0,0,0,0];\
+             for(let n=k;n=P(n,'assignedSlot')||P(n,'parentElement')||M(n,'getRootNode').host;){{\
+             const s=w.getComputedStyle(n),holds=s.transform!=='none';\
+             if(n===P(n,'ownerDocument').documentElement||n===P(n,'ownerDocument').body)break;\
+             if(at==='fixed'&&!holds||at==='absolute'&&s.position==='static'&&!holds)continue;\
+             if(s.overflowX!=='visible'||s.overflowY!=='visible')b=cut(b,box(n));at=s.position;}}return b;}};\
+             const look=(root,up)=>{{for(const k of root.querySelectorAll('*')){{\
+             const s=P(k,'shadowRoot');if(s)look(s,up);\
+             if(!/^i?frame$/i.test(P(k,'tagName')))continue;\
+             const b=up(shown(k)),src=P(k,'src');let d=P(k,'contentDocument');if(!has(b))continue;\
+             if(d&&src&&P(k,'loading')==='lazy'&&src!=='about:blank'&&P(d,'URL')==='about:blank')d=null;\
+             if(d){{const t=through(k),i=[0,0,P(k,'clientWidth'),P(k,'clientHeight')];\
+             look(d,q=>{{q=cut(q,i);return has(q)?cut(up(t.box(...q)),b):q;}});continue;}}\
+             const asked=cut(b,[A[0]-X,A[1]-Y,A[2],A[3]]),here=cut(asked,seen),part=has(cut(b,seen));\
+             if(!has(asked)||part&&(b[2]<=wide&&b[3]<=high||here[2]>=asked[2]-1&&here[3]>=asked[3]-1))continue;\
+             let o='';try{{o=new URL(src,P(k,'baseURI')).host;}}catch(_){{}}\
+             const id=P(k,'id');out.push('iframe'+(id&&id.length<=200?'#'+id:o?' of '+o:'')+(part?' (a part)':''));}}}};\
+             look(document,b=>b);return JSON.stringify(out);}})()",
+            place = crate::page::FRAME_PLACE,
+        );
+        self.on_page(|page| page.evaluate_json(&script))
+            .ok()
+            .and_then(|read| serde_json::from_value(read).ok())
+            .unwrap_or_default()
+    }
+
     /// The PNG bytes of exactly one scope. The browser draws a frame of
     /// another origin only within the page's window, so what a block in one
-    /// shows is brought there for the capture and the page put back.
+    /// shows is brought there for the capture and the page put back. A picture
+    /// of the page itself is taken where the page stands, and the frames that
+    /// are blank in it are told of.
     fn capture(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
+        self.undrawn.clear();
+        if !self.is_abroad() {
+            let area = match shot {
+                Shot::Viewport => return self.capture_bare(shot),
+                Shot::Full => None,
+                Shot::Rect(x, y, width, height) => Some([*x, *y, *width, *height]),
+            };
+            self.undrawn = self.undrawn_in(area);
+            return self.capture_bare(shot);
+        }
         let Shot::Rect(x, y, width, height) = shot else {
             return self.capture_bare(shot);
         };
-        if !self.is_abroad() {
-            return self.capture_bare(shot);
-        }
         let moved = !self.in_window(*x, *y, *width, *height);
         let held = if moved {
             let script = format!(
@@ -533,23 +585,26 @@ impl CdpPage {
                     top:by(r.top,r.bottom,0,P(s||d.documentElement,'clientHeight')),behavior:'instant'});if(!k)break;n=k;}";
         let show = if all { "" } else { show };
         // A frame counts from its own content: its place, border, padding and
-        // scale are added up the frame chain.
+        // transforms are followed up the frame chain, and of a box in a turned
+        // one the box around it answers.
         // An element with `display: contents` is where what it holds is.
-        let place = "let r=M(e,'getBoundingClientRect');\
+        let place = "for(let w=P(e,'ownerDocument').defaultView;w!==w.parent&&w.frameElement;w=w.parent)\
+                     if(through(w.frameElement).odd)return null;let r=M(e,'getBoundingClientRect');\
                      if(getComputedStyle(e).display==='contents'){const g=P(e,'ownerDocument').createRange();\
                      g.selectNodeContents(e);r=g.getBoundingClientRect();}let x=r.x,y=r.y,W=r.width,H=r.height,\
                      w=P(e,'ownerDocument').defaultView;\
-                     while(w!==w.parent&&w.frameElement){const k=w.frameElement,f=k.getBoundingClientRect(),\
-                     c=w.parent.getComputedStyle(k),sx=f.width/k.offsetWidth||1,sy=f.height/k.offsetHeight||1;\
-                     x=f.left+(k.clientLeft+parseFloat(c.paddingLeft)+x)*sx;\
-                     y=f.top+(k.clientTop+parseFloat(c.paddingTop)+y)*sy;W*=sx;H*=sy;w=w.parent;}";
+                     while(w!==w.parent&&w.frameElement){[x,y,W,H]=through(w.frameElement).box(x,y,W,H);w=w.parent;}";
         let abroad = self.is_abroad();
         let end = if from_window || abroad {
             "return [x,y,W,H];"
         } else {
             "return [x+(window.scrollX||0),y+(window.scrollY||0),W,H];"
         };
-        let found = self.over_matches(target, &format!("{show}{place}{end}"), all)?;
+        let body = format!("{}{show}{place}{end}", crate::page::FRAME_PLACE);
+        let found: Vec<Option<_>> = self.over_matches(target, &body, all)?;
+        let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() else {
+            return Err(crate::page::unplaced());
+        };
         if !abroad {
             return Ok(found);
         }

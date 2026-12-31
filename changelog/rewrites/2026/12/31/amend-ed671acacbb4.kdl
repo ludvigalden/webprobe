@@ -1,0 +1,5 @@
+rewrite amend-ed671acacbb4 mode=hook {
+    reason "rewritten by git commit --amend"
+    replace from="65c72d653a03485c17350523996e40360ab230fb" \
+            to="ed671acacbb4efc52c59125cb14c43478e476b9e" committed="2026-12-31T06:41:37Z"
+}

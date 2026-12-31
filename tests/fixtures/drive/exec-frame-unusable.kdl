@@ -1,0 +1,17 @@
+// A click in a frame no person can use there is not made, and says why.
+probe "frame-unusable" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    serve "tests/fixtures/drive" as=other
+    base "${site}"
+    param from
+    param how
+    page {
+        goto "turned.html?how=${how}&from=${from}&other=${other|url}"
+        in-frame "css=#frame" {
+            click "css=#one" timeout-ms=800
+            text "css=#log" as=log
+        }
+        expect "${log}" eq ""
+    }
+}

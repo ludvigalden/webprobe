@@ -810,7 +810,7 @@ impl Wk {
 
     /// Input lives on the page proxy, not the page: one move, one
     /// press, one release, in the proxy's own verb spellings.
-    fn mouse(
+    pub(crate) fn mouse(
         &mut self,
         t: &Transport,
         page: &str,

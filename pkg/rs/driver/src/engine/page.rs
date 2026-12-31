@@ -258,24 +258,23 @@ impl EnginePage {
     /// The one element's centre, viewport pixels, scrolled into view
     /// first so the click's coordinates cannot clamp away.
     fn center(&mut self, target: &str) -> Result<(i64, i64), PageError> {
-        self.act_eval(
-            target,
-            "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
+        let place = crate::page::FRAME_PLACE;
+        let middle = "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
              else e.scrollIntoView({block:'center'});\
              if(!e.getClientRects().length)return JSON.stringify({b:0});\
              const r=e.getBoundingClientRect();let x=r.x+r.width/2,y=r.y+r.height/2;\
              for(let w=e.ownerDocument.defaultView;w!==window&&w.frameElement;w=w.parent){\
-             const f=w.frameElement,b=f.getBoundingClientRect(),s=f.ownerDocument.defaultView\
-             .getComputedStyle(f);x+=b.x+f.clientLeft+parseFloat(s.paddingLeft);\
-             y+=b.y+f.clientTop+parseFloat(s.paddingTop);}return JSON.stringify({x:x,y:y});",
-        )
-        .and_then(|read| {
-            self.resolved(target, &read)?;
-            crate::page::laid_out(target, &read)?;
-            let x = read.get("x").and_then(Json::as_f64).unwrap_or_default();
-            let y = read.get("y").and_then(Json::as_f64).unwrap_or_default();
-            Ok((x.round() as i64, y.round() as i64))
-        })
+             const t=through(w.frameElement);if(t.odd)return JSON.stringify({q:1});\
+             [x,y]=t.at(x,y);}return JSON.stringify({x:x,y:y});";
+        self.act_eval(target, &format!("{{{place}{middle}}}"))
+            .and_then(|read| {
+                self.resolved(target, &read)?;
+                crate::page::laid_out(target, &read)?;
+                crate::page::placed(&read)?;
+                let x = read.get("x").and_then(Json::as_f64).unwrap_or_default();
+                let y = read.get("y").and_then(Json::as_f64).unwrap_or_default();
+                Ok((x.round() as i64, y.round() as i64))
+            })
     }
 
     fn arrival(&mut self) -> Arrival {
@@ -317,6 +316,16 @@ impl EnginePage {
             Arrival::Failed(why) => Err(PageError::NavigationFailed(unloaded(&why))),
             _ => Ok(()),
         }
+    }
+
+    /// Bring the pointer to a point, and press nothing.
+    fn come(&mut self, x: i64, y: i64) -> Result<(), PageError> {
+        let page = self.page()?.to_owned();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.come(&self.driver.transport, &page, x, y),
+            Adapter::Webkit(wk) => wk.mouse(&self.driver.transport, &page, "move", x, y),
+        };
+        outcome.map_err(PageError::Backend)
     }
 
     fn click_at(&mut self, x: i64, y: i64) -> Result<(), PageError> {
@@ -1057,6 +1066,7 @@ impl BrowserDriver for EnginePage {
         let until = Instant::now() + wait;
         let mut covered = 0;
         let mut last = None;
+        let mut came = false;
         let (x, y) = loop {
             let tried = covered;
             let read = self
@@ -1075,8 +1085,16 @@ impl BrowserDriver for EnginePage {
                         Ok((x, y)) => {
                             let cover = self.act_checked(target, crate::page::COVER)?;
                             if let Some(name) = cover.get("o").and_then(Json::as_str) {
+                                // The page may open the frame to a pointer
+                                // that comes, as a person's does.
+                                if name.starts_with('!') && !came {
+                                    came = true;
+                                    self.come(x, y)?;
+                                    std::thread::sleep(Duration::from_millis(50));
+                                    continue;
+                                }
                                 covered += 1;
-                                crate::page::not_made(&format!("{name} lies over {target}"))
+                                crate::page::not_made(&crate::page::lies_over(name, target))
                             } else if (last.replace((x, y)) == Some((x, y))
                                 && read.get("m").and_then(Json::as_bool) != Some(true))
                                 || Instant::now() >= until

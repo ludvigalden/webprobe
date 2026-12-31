@@ -1,0 +1,105 @@
+<!doctype html>
+<title>Frames turned, tilted and out of use</title>
+<!-- `how` styles the frame or what holds it, `from` says whose document it
+     shows: the page's own, another origin's or another site's. -->
+<style>
+  body { margin: 0; }
+  iframe { width: 320px; height: 220px; border: 0; }
+  .shield { position: relative; }
+  .shield::after { content: ""; position: absolute; inset: 0; }
+  .opens:not(:hover) iframe { pointer-events: none; }
+  .shows:not(:hover) iframe { visibility: hidden; }
+  #holds { margin: 90px 0 0 120px; width: max-content; }
+</style>
+<div id="holds"></div>
+<p id="page"></p>
+<script>
+  const asked = new URLSearchParams(location.search);
+  const how = asked.get("how");
+  const ways = {
+    turned: (frame) => (frame.style.transform = "rotate(15deg)"),
+    upright: (frame) => (frame.style.transform = "rotate(90deg)"),
+    over: (frame) => (frame.style.transform = "rotate(180deg)"),
+    mirrored: (frame) => (frame.style.transform = "scaleX(-1)"),
+    skewed: (frame) => (frame.style.transform = "skewX(20deg)"),
+    held: (frame, holds) => {
+      holds.style.cssText = "rotate: 30deg; zoom: 1.25";
+      frame.style.cssText = "scale: 0.8 -0.6; border: 9px solid; padding: 5px 11px 3px 21px";
+    },
+    tilted: (frame, holds) => {
+      holds.style.perspective = "400px";
+      frame.style.transform = "rotateY(30deg)";
+    },
+    hidden: (frame) => (frame.style.visibility = "hidden"),
+    "let-through": (frame) => (frame.style.pointerEvents = "none"),
+    inert: (frame, holds) => (holds.inert = true),
+    clipped: (frame) => (frame.style.clipPath = "inset(0 0 0 60%)"),
+    behind: (frame, holds) => {
+      holds.style.cssText = "display: grid; background: pink";
+      holds.append(document.createElement("p"));
+      frame.style.cssText = "grid-area: 1 / 1; pointer-events: none";
+      holds.firstChild.style.cssText = "grid-area: 1 / 1; margin: 0";
+    },
+    shielded: (frame, holds) => holds.classList.add("shield"),
+    leaning: (frame) => (frame.style.transform = "perspective(1000px) rotateY(2deg)"),
+    // Far from the middle of what leans, so that it lands elsewhere.
+    far: (frame, holds) => {
+      holds.style.cssText = "margin: 0; width: 800px; height: 3000px; transform: perspective(1000px) rotateY(2deg)";
+      frame.style.cssText = "position: absolute; left: 250px; bottom: 300px";
+    },
+    // From here on the frame is drawn flat, whatever its surroundings say.
+    inline: (frame, holds) => {
+      const span = document.createElement("span");
+      span.style.transform = "rotate(180deg)";
+      holds.append(span);
+      return span;
+    },
+    dialog: (frame, holds) => {
+      holds.style.transform = "scaleX(-1)";
+      const dialog = document.createElement("dialog");
+      holds.append(dialog);
+      dialog.showModal();
+      return dialog;
+    },
+    carousel: (frame, holds) => {
+      holds.style.cssText = "perspective: 900px; width: 320px";
+      const ring = document.createElement("div");
+      ring.style.cssText =
+        "height: 220px; transform-style: preserve-3d; transform: translateZ(-200px) rotateY(-120deg)";
+      frame.style.cssText = "position: absolute; transform: rotateY(120deg) translateZ(200px)";
+      holds.append(ring);
+      return ring;
+    },
+    flattened: (frame, holds) => {
+      holds.style.perspective = "900px";
+      const between = document.createElement("div");
+      frame.style.transform = "rotateX(40deg)";
+      holds.append(between);
+      return between;
+    },
+    along: (frame) => {
+      frame.style.cssText = 'offset-path: path("M160 110 L 360 110"); offset-distance: 30%; offset-rotate: 20deg';
+    },
+    // Out of use until the pointer comes to its place.
+    opened: (frame, holds) => holds.classList.add("opens"),
+    shown: (frame, holds) => holds.classList.add("shows"),
+  };
+  const other = new URL(asked.get("other") || location.href);
+  const from = {
+    same: "turned-in.html",
+    origin: `http://${location.hostname}:${other.port}/site/turned-in.html`,
+    site: `http://${location.hostname === "localhost" ? "127.0.0.1" : "localhost"}:${other.port}/site/turned-in.html`,
+  };
+  const frame = document.createElement("iframe");
+  frame.id = "frame";
+  frame.src = from[asked.get("from")];
+  // Its button has the frame taken away as the pointer comes.
+  if (how === "gone") frame.src += "?gone";
+  const into = how === "gone" ? null : ways[how](frame, holds);
+  (into instanceof Element ? into : holds).append(frame);
+  addEventListener("message", ({ data }) => {
+    if (data === "remove") frame.remove();
+    else page.textContent += data;
+  });
+  addEventListener("click", () => (page.textContent += "the page got it;"), true);
+</script>

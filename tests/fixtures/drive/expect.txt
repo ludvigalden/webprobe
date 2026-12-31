@@ -1993,6 +1993,44 @@ exec-frame-abroad-error-origin-full mode=exec doc=frame-abroad-guards class=full
 exec-frame-abroad-throw-origin-full mode=exec doc=frame-abroad-guards class=full args=--set,frame=origin,--set,act=throw exit=1 serves=2 stdout=the%20frame%20broke
 exec-frame-abroad-refused-origin-firefox mode=exec doc=frame-abroad-refused class=full args=--set,frame=origin,--engine,firefox exit=3 serves=2 codes=locator-zero stdout=firefox%20does%20not
 exec-frame-abroad-refused-origin-webkit mode=exec doc=frame-abroad-refused class=full args=--set,frame=origin,--engine,webkit exit=3 serves=2 codes=locator-zero stdout=webkit%20does%20not
+# A frame turned, mirrored or skewed gets the click where it is drawn; one
+# no person can use there, or drawn in perspective, gets none.
+exec-frame-turned-same-full mode=exec doc=frame-turned class=full args=--set,from=same exit=0 serves=2
+exec-frame-turned-origin-full mode=exec doc=frame-turned class=full args=--set,from=origin exit=0 serves=2
+exec-frame-turned-site-full mode=exec doc=frame-turned class=full args=--set,from=site exit=0 serves=2
+exec-frame-unusable-tilted-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=tilted exit=3 serves=2 codes=action-no-effect stdout=perspective
+exec-frame-unusable-far-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=far exit=3 serves=2 codes=action-no-effect stdout=perspective
+exec-frame-unusable-hidden-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=hidden exit=3 serves=2 codes=action-no-effect stdout=visibility
+exec-frame-unusable-let-through-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=let-through exit=3 serves=2 codes=action-no-effect stdout=pointer-events
+exec-frame-unusable-inert-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=inert exit=3 serves=2 codes=action-no-effect stdout=inert
+exec-frame-unusable-clipped-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=clipped exit=3 serves=2 codes=action-no-effect stdout=clipped
+exec-frame-unusable-tilted-origin-full mode=exec doc=frame-unusable class=full args=--set,from=origin,--set,how=tilted exit=3 serves=2 codes=action-no-effect stdout=perspective
+exec-frame-unusable-hidden-origin-full mode=exec doc=frame-unusable class=full args=--set,from=origin,--set,how=hidden exit=3 serves=2 codes=action-no-effect stdout=visibility
+exec-frame-unusable-let-through-origin-full mode=exec doc=frame-unusable class=full args=--set,from=origin,--set,how=let-through exit=3 serves=2 codes=action-no-effect stdout=pointer-events
+exec-frame-unusable-inert-origin-full mode=exec doc=frame-unusable class=full args=--set,from=origin,--set,how=inert exit=3 serves=2 codes=action-no-effect stdout=inert
+exec-frame-unusable-clipped-origin-full mode=exec doc=frame-unusable class=full args=--set,from=origin,--set,how=clipped exit=3 serves=2 codes=action-no-effect stdout=clipped
+exec-frame-unusable-tilted-site-full mode=exec doc=frame-unusable class=full args=--set,from=site,--set,how=tilted exit=3 serves=2 codes=action-no-effect stdout=perspective
+exec-frame-unusable-hidden-site-full mode=exec doc=frame-unusable class=full args=--set,from=site,--set,how=hidden exit=3 serves=2 codes=action-no-effect stdout=visibility
+exec-frame-unusable-let-through-site-full mode=exec doc=frame-unusable class=full args=--set,from=site,--set,how=let-through exit=3 serves=2 codes=action-no-effect stdout=pointer-events
+exec-frame-unusable-inert-site-full mode=exec doc=frame-unusable class=full args=--set,from=site,--set,how=inert exit=3 serves=2 codes=action-no-effect stdout=inert
+exec-frame-unusable-clipped-site-full mode=exec doc=frame-unusable class=full args=--set,from=site,--set,how=clipped exit=3 serves=2 codes=action-no-effect stdout=clipped
+exec-frame-unusable-behind-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=behind exit=3 serves=2 codes=action-no-effect stdout=pointer-events
+exec-frame-unusable-behind-origin-full mode=exec doc=frame-unusable class=full args=--set,from=origin,--set,how=behind exit=3 serves=2 codes=action-no-effect stdout=pointer-events
+exec-frame-unusable-behind-site-full mode=exec doc=frame-unusable class=full args=--set,from=site,--set,how=behind exit=3 serves=2 codes=action-no-effect stdout=pointer-events
+exec-frame-unusable-shielded-same-full mode=exec doc=frame-unusable class=full args=--set,from=same,--set,how=shielded exit=3 serves=2 codes=action-no-effect stdout=drawn%20around
+exec-frame-unusable-shielded-origin-full mode=exec doc=frame-unusable class=full args=--set,from=origin,--set,how=shielded exit=3 serves=2 codes=action-no-effect stdout=drawn%20around
+exec-frame-unusable-shielded-site-full mode=exec doc=frame-unusable class=full args=--set,from=site,--set,how=shielded exit=3 serves=2 codes=action-no-effect stdout=drawn%20around
+exec-frame-leaves-gone-same-full mode=exec doc=frame-leaves class=full args=--set,from=same,--set,how=gone exit=0 serves=2 stdout=no%20click%20on%20it%20was%20seen
+exec-frame-leaves-gone-origin-full mode=exec doc=frame-leaves class=full args=--set,from=origin,--set,how=gone exit=3 serves=2 codes=locator-zero stdout=is%20gone
+exec-frame-leaves-gone-site-full mode=exec doc=frame-leaves class=full args=--set,from=site,--set,how=gone exit=3 serves=2 codes=locator-zero stdout=is%20gone
+exec-frame-blank-same-full mode=exec doc=frame-blank class=full args=--set,from=same exit=0 serves=2 stdout-lacks=blank%20in%20it
+exec-frame-blank-origin-full mode=exec doc=frame-blank class=full args=--set,from=origin exit=0 serves=2 stdout=frame%20(a%20part) stdout-lacks=faint
+exec-frame-blank-site-full mode=exec doc=frame-blank class=full args=--set,from=site exit=0 serves=2 stdout=frame%20(a%20part) stdout-lacks=faint
+exec-frame-opens-same-full mode=exec doc=frame-opens class=full args=--set,from=same exit=0 serves=2
+exec-frame-opens-origin-full mode=exec doc=frame-opens class=full args=--set,from=origin exit=0 serves=2
+exec-frame-opens-site-full mode=exec doc=frame-opens class=full args=--set,from=site exit=0 serves=2
+exec-frame-opens-firefox mode=exec doc=frame-opens class=full args=--engine,firefox,--set,from=same exit=0 serves=2
+exec-frame-opens-webkit mode=exec doc=frame-opens class=full args=--engine,webkit,--set,from=same exit=0 serves=2
 exec-frame-abroad-hosts-full mode=exec doc=frame-abroad-hosts class=full exit=3 serves=2 codes=locator-zero stdout=refused%20a%20document%20request
 # Requests past the page's own session: a shared worker's, those sent as a
 # document is left, a socket's, a service worker's script. Each guard holds

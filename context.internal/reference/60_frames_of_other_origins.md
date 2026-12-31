@@ -48,11 +48,29 @@ to come is waited for.
 | Keys and inserted text | the frame's session, once the frame's document says it has the focus: the focus is followed down every frame it can read, and one it cannot read refuses the key |
 | Captures, `title`, `url`, `eval`, `hit-test`, `console`, `storage`, `cookies` | the page, as in any `in-frame` |
 
-A point or box in a frame is mapped out one holding element at a time
-(border, padding, scale), each in the document that holds it. There the
-same questions are asked again: is the point in the window, does something
-lie over it, is the frame shown at all. Scrolling into view does the same,
-from the inside out.
+A point or box in a frame is mapped out one holding element at a time, each in
+the document that holds it (`frame_place!`, one script for frames of the
+page's origin and of others). The element's border and padding come first, then
+the linear parts of every `transform`, `rotate` and `scale` from it up to its
+document's root, multiplied. Where they turn, mirror or skew, the middle of the
+frame is taken to be the middle of its bounding rectangle, which holds for every
+affine drawing, so no translation or origin has to be followed; zoom is read
+off the rectangle's size. An inline or `contents` element takes no transform, a
+modal dialog, popover or fullscreen element is not drawn within what holds it,
+and depth ends at the first element without `preserve-3d` or with a property
+that flattens. What then still leans into the depth under a `perspective`, by more than
+a few pixels of the picture, is not
+affine, and a path that turns the frame does not tell its angle, so there the
+step is refused. The browser's own answer
+(`DOM.getContentQuads`) was not used, since the scripts that ask for a cover or
+scroll into view need the place several times in one go.
+
+In the holding document the same questions are asked again: is the point in the
+window, does something lie over it, is the frame shown at all. Where the
+browser's own hit test there does not find the frame, the frame takes no
+pointer, whatever its document says of itself; the reason named is looked up
+after that. The pointer is sent to the place once before that refusal, since a
+page may open the frame on `:hover`. Scrolling into view does the same, from the inside out.
 
 The browser hands input on by what its compositor drew last, which after a
 scroll is still the page around the frame, however many frames the renderers
@@ -64,8 +82,15 @@ element is not looked up again by then: a button may call itself something
 else while the pointer is over it;
 whether a tap came is asked afterwards as well. In a tab behind a person's own
 (`--attach`) the page is cast meanwhile, since chromium stops drawing it, and
-the frame's session is told that it has the focus, as the page's is. A frame outside the window is not drawn either, not even for a
-capture beyond the window: the page is scrolled there for a target's picture.
+the frame's session is told that it has the focus, as the page's is. A frame
+with no part in the window is not drawn either, not even for a capture
+beyond it: the page is scrolled there for the picture of a target in the
+frame, and a picture of the page names the frames it shows blank. (To scroll
+for those as well was tried and left: headers come over the picture, and a mask
+is read before the page moves.) Nothing in the protocol was found that
+draws them unseen by the page: a second capture, a visible area or scale set
+through `Emulation`, and having shown the frame before all leave it blank,
+and a taller window changes what is laid out by its height.
 
 ## The guards
 
