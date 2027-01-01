@@ -84,4 +84,5 @@ release webprobe version="0.10.1" channel=stable {
             and then `step-timeout`.
             """
     }
+    sealed at="32e12a8a25906a489dda6cfff65632bf1ceff379"
 }
