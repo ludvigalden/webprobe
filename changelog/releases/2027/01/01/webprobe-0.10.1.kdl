@@ -1,0 +1,87 @@
+release webprobe version="0.10.1" channel=stable {
+    summary "Guards hold workers; pages that move on pass"
+    paragraph """
+        A `route` that aborts or fulfils and matches a WebSocket now fails, and a very \
+        large upload may never go out while requests are held. Guards reach workers, \
+        clicks land in turned frames, and pages that close or move on keep the run \
+        going.
+        """
+    includes pages-moving-on requests-past-guards second-held-picture \
+            session-header-stays-fixed session-places-in-the-segment turned-frames
+    section "Documents that passed before may now fail" {
+        item """
+            On chromium, a WebSocket, a WebTransport or a page loaded ahead that the \
+            latest matching `route` was to `abort` or `fulfill` fails the run as \
+            `guard/route` (exit 1). Keep it from its host with `allow-hosts`, or let it \
+            through with a later `route "<its address>" continue`.
+            """ covers="requests-past-guards"
+        item """
+            `route`, `guard external=block` and `expect-no-request` now reach shared and \
+            service workers, and what a page asks for as it is left or closed (a beacon, a \
+            `keepalive` fetch). A probe that passed though such a request was made now \
+            fails, and one a `route` matches is answered or aborted.
+            """ covers="requests-past-guards"
+        item """
+            A very large upload (tens of MB) may never be sent under `route`, \
+            `external=block` or `expect-no-request`, as already under `allow-hosts`. Test \
+            such an upload without them.
+            """
+        item """
+            A click, tap or check in a frame that is hidden, inert, clipped away or takes \
+            no pointer is refused, and in a frame drawn in perspective can end \
+            `action-no-effect`.
+            """ covers="turned-frames"
+        item """
+            A session `run` segment whose braces do not balance is refused, and so is a \
+            `set` or `serve` name that no document could bind, such as `user_name`.
+            """ covers="session-header-stays-fixed"
+    }
+    section "Fixed and changed" {
+        item """
+            A `click`, `press` or `tap` at which a page closes itself passes. One that \
+            closes before the last of several ends the step `page-gone`.
+            """ covers="pages-moving-on"
+        item """
+            `emulate text-zoom` follows the page to a document it goes to by itself, so \
+            sizes read and pictures taken there are the zoomed ones.
+            """ covers="pages-moving-on"
+        item """
+            A `screenshot` taken as the page goes to another document shows the one it \
+            goes to.
+            """ covers="pages-moving-on"
+        item """
+            A second `screenshot animations=disabled`, or `emulate text-zoom`, no longer \
+            ends the run after a click or a script has opened another document.
+            """ covers="second-held-picture"
+        item """
+            A click, a tap, a checked box and the picture of an element land right in a \
+            turned, mirrored or skewed frame.
+            """ covers="turned-frames"
+        item """
+            `identity` reaches workers, and chromium no longer sends the network error \
+            reports a site asks for.
+            """ covers="requests-past-guards"
+        item """
+            A session tells refusals and `step` events by the segment's own lines and \
+            columns. A host that subtracted the wrapper's lines must stop doing so.
+            """ covers="session-places-in-the-segment"
+    }
+    section "Known limits" {
+        item """
+            Still not held or heard: a WebSocket opened as its page is left, reports of \
+            the Reporting API, WebRTC, and workers in an attached browser.
+            """
+        item """
+            A frame of another origin below the window is still blank in a picture of the \
+            page, which now says so.
+            """
+        item """
+            A click still lands in the wrong place in a frame turned by a closed shadow \
+            root, under two large 3D turns, or in webkit in a turned SVG group.
+            """
+        item """
+            A page that never stops going on fails a `screenshot` step `page-gone`, or now \
+            and then `step-timeout`.
+            """
+    }
+}

@@ -1,0 +1,99 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "patch",
+  "changes": [
+    {
+      "commits": [
+        "7edb386c182ba6181f747d4289a93a2ecc34ed6a",
+        "8914121ea540767931907b49855459ed2bc093bf",
+        "f4e79750f827ad29d81a9433650f50beeaa5ea0f",
+        "f7dc3048f8cabe6e88e1b9acaf68bb599346ca76"
+      ],
+      "id": "pages-moving-on",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "915645c8c25a5ff45c443009bb9f98115eb9e780"
+      ],
+      "id": "requests-past-guards",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "056f68bcd6e26c6fc8513642b49dd3fdcfc2059a"
+      ],
+      "id": "second-held-picture",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "8397339d2f9882eb8da860a2e8ff35e67d5c55c9"
+      ],
+      "id": "session-header-stays-fixed",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "a47be141ed6b512d24c737415b4fa7f0d19acd1e"
+      ],
+      "id": "session-places-in-the-segment",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ed671acacbb4efc52c59125cb14c43478e476b9e"
+      ],
+      "id": "turned-frames",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:f0c64f5b185943f31251b5c96f3ac9a65f725aeb2a2a6c16c3fe844620ce8556",
+  "heads": [
+    "7edb386c182ba6181f747d4289a93a2ecc34ed6a"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:72b00ad6e88a514ee00dc260071cdd3cf2a12d780f1adf4e60108a6a9b2493ce",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "7edb386c182ba6181f747d4289a93a2ecc34ed6a",
+  "release": "changelog/releases/2027/01/01/webprobe-0.10.1.kdl",
+  "schema": 2,
+  "version": "0.10.1"
+}

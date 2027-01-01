@@ -70,6 +70,62 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.10.1 (2027-01-01)
+
+Guards hold workers; pages that move on pass
+
+A `route` that aborts or fulfils and matches a WebSocket now fails, and a very
+large upload may never go out while requests are held. Guards reach workers,
+clicks land in turned frames, and pages that close or move on keep the run
+going.
+
+#### Documents that passed before may now fail
+
+- On chromium, a WebSocket, a WebTransport or a page loaded ahead that the
+  latest matching `route` was to `abort` or `fulfill` fails the run as
+  `guard/route` (exit 1). Keep it from its host with `allow-hosts`, or let it
+  through with a later `route "<its address>" continue`.
+- `route`, `guard external=block` and `expect-no-request` now reach shared and
+  service workers, and what a page asks for as it is left or closed (a beacon, a
+  `keepalive` fetch). A probe that passed though such a request was made now
+  fails, and one a `route` matches is answered or aborted.
+- A very large upload (tens of MB) may never be sent under `route`,
+  `external=block` or `expect-no-request`, as already under `allow-hosts`. Test
+  such an upload without them.
+- A click, tap or check in a frame that is hidden, inert, clipped away or takes
+  no pointer is refused, and in a frame drawn in perspective can end
+  `action-no-effect`.
+- A session `run` segment whose braces do not balance is refused, and so is a
+  `set` or `serve` name that no document could bind, such as `user_name`.
+
+#### Fixed and changed
+
+- A `click`, `press` or `tap` at which a page closes itself passes. One that
+  closes before the last of several ends the step `page-gone`.
+- `emulate text-zoom` follows the page to a document it goes to by itself, so
+  sizes read and pictures taken there are the zoomed ones.
+- A `screenshot` taken as the page goes to another document shows the one it
+  goes to.
+- A second `screenshot animations=disabled`, or `emulate text-zoom`, no longer
+  ends the run after a click or a script has opened another document.
+- A click, a tap, a checked box and the picture of an element land right in a
+  turned, mirrored or skewed frame.
+- `identity` reaches workers, and chromium no longer sends the network error
+  reports a site asks for.
+- A session tells refusals and `step` events by the segment's own lines and
+  columns. A host that subtracted the wrapper's lines must stop doing so.
+
+#### Known limits
+
+- Still not held or heard: a WebSocket opened as its page is left, reports of
+  the Reporting API, WebRTC, and workers in an attached browser.
+- A frame of another origin below the window is still blank in a picture of the
+  page, which now says so.
+- A click still lands in the wrong place in a frame turned by a closed shadow
+  root, under two large 3D turns, or in webkit in a turned SVG group.
+- A page that never stops going on fails a `screenshot` step `page-gone`, or now
+  and then `step-timeout`.
+
 ### 0.10.0 (2026-12-27)
 
 Schema 3; fill and in-frame act in more places
@@ -138,11 +194,6 @@ that throws fails its step.
 ### 0.9.4 (2026-12-25)
 
 Mask secrets that were printed, type signs
-
-Secrets reaching stderr on firefox and webkit, or left in a line, trimmed form
-or cut quote of one, are masked. `press` types signs and accented letters.
-
-#### Fixed
 
 - Mask secrets that were printed, and type signs
 
@@ -287,14 +338,9 @@ Probes can now fail where they passed
 - Breaking: --declared-automation replaces the flag's earlier name
 - Tools webprobe starts before a grant begin with the default mask
 
-### 0.6.0 (2026-12-13)
-
-Budget shares for single-tenant hosts
-
-- Set the lease budget's shares of a single-tenant host
-
 ### Older releases
 
+- 0.6.0 (2026-12-13): Budget shares for single-tenant hosts
 - 0.5.0 (2026-12-13): Text waits, history commit, luminance, captures
 - 0.4.0 (2026-12-13): Fetch to file, secrets by reference, more checks
 - 0.3.0 (2026-12-09): Schema v2 (breaking), cookie jars, HTML capture
