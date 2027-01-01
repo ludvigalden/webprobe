@@ -1,0 +1,9 @@
+<!doctype html><title>moves on</title>
+<style>body{margin:0}#c{width:100px;height:100px}#b{width:100px;height:100px;background:red;animation:s 1s infinite alternate}@keyframes s{to{background:green}}</style>
+<div id="b"></div><button id="soon">soon</button>
+<script>
+const at = new URLSearchParams(location.search);
+if (at.has("next")) b.style.background = "blue", b.style.animation = "none", b.id = "c";
+else document.getElementById("soon").onclick = () => setTimeout(() => location.search = "next", +at.get("w"));
+if (at.has("always")) setTimeout(() => location.search = "always=" + Math.random(), 5);
+</script>

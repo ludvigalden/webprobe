@@ -1,0 +1,153 @@
+// A picture asked as the page goes to another document comes: the browser
+// drops the one of a document that is gone, which is asked for anew. When the
+// move falls into the picture turns on the machine, so the page goes after
+// several waits. Which of the two documents a picture is of turns on that too,
+// so each is only held to be of one of them: never blank, the box red to
+// green on the first and blue on the second.
+probe "shot-moves-on" {
+    class full
+    base "{{BASE}}"
+    timeout step-ms=10000
+    context {
+        page {
+            goto "/?w=0"
+            click "css=#soon"
+            screenshot scope=viewport as=shot0
+            pixels "${shot0}" sample at="50,50" as=at0
+            expect "${at0}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot0}" contains "shot-"
+        }
+        page {
+            goto "/?w=10"
+            click "css=#soon"
+            screenshot scope=viewport animations=disabled as=shot1
+            pixels "${shot1}" sample at="50,50" as=at1
+            expect "${at1}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot1}" contains "shot-"
+        }
+        page {
+            goto "/?w=15"
+            click "css=#soon"
+            screenshot scope=viewport as=shot2
+            pixels "${shot2}" sample at="50,50" as=at2
+            expect "${at2}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot2}" contains "shot-"
+        }
+        page {
+            goto "/?w=20"
+            click "css=#soon"
+            screenshot scope=viewport animations=disabled as=shot3
+            pixels "${shot3}" sample at="50,50" as=at3
+            expect "${at3}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot3}" contains "shot-"
+        }
+        page {
+            goto "/?w=25"
+            click "css=#soon"
+            screenshot scope=viewport as=shot4
+            pixels "${shot4}" sample at="50,50" as=at4
+            expect "${at4}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot4}" contains "shot-"
+        }
+        page {
+            goto "/?w=30"
+            click "css=#soon"
+            screenshot scope=viewport animations=disabled as=shot5
+            pixels "${shot5}" sample at="50,50" as=at5
+            expect "${at5}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot5}" contains "shot-"
+        }
+        page {
+            goto "/?w=35"
+            click "css=#soon"
+            screenshot scope=viewport as=shot6
+            pixels "${shot6}" sample at="50,50" as=at6
+            expect "${at6}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot6}" contains "shot-"
+        }
+        page {
+            goto "/?w=40"
+            click "css=#soon"
+            screenshot scope=viewport animations=disabled as=shot7
+            pixels "${shot7}" sample at="50,50" as=at7
+            expect "${at7}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot7}" contains "shot-"
+        }
+        page {
+            goto "/?w=50"
+            click "css=#soon"
+            screenshot scope=viewport as=shot8
+            pixels "${shot8}" sample at="50,50" as=at8
+            expect "${at8}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot8}" contains "shot-"
+        }
+        page {
+            goto "/?w=60"
+            click "css=#soon"
+            screenshot scope=viewport animations=disabled as=shot9
+            pixels "${shot9}" sample at="50,50" as=at9
+            expect "${at9}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot9}" contains "shot-"
+        }
+        page {
+            goto "/?w=80"
+            click "css=#soon"
+            screenshot scope=viewport as=shot10
+            pixels "${shot10}" sample at="50,50" as=at10
+            expect "${at10}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot10}" contains "shot-"
+        }
+        page {
+            goto "/?w=100"
+            click "css=#soon"
+            screenshot scope=viewport animations=disabled as=shot11
+            pixels "${shot11}" sample at="50,50" as=at11
+            expect "${at11}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+            expect "${shot11}" contains "shot-"
+        }
+        page {
+            goto "/?w=0"
+            click "css=#soon"
+            screenshot target="css=div" as=shot12
+            pixels "${shot12}" sample at="50,50" as=at12
+            expect "${at12}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+        }
+        page {
+            goto "/?w=15"
+            click "css=#soon"
+            screenshot target="css=div" as=shot13
+            pixels "${shot13}" sample at="50,50" as=at13
+            expect "${at13}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+        }
+        page {
+            goto "/?w=0"
+            click "css=#soon"
+            screenshot scope=viewport as=shot14 { mask "css=div" }
+            pixels "${shot14}" sample at="50,50" as=at14
+            expect "${at14}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+        }
+        page {
+            goto "/?w=15"
+            click "css=#soon"
+            screenshot scope=viewport as=shot15 { mask "css=div" }
+            pixels "${shot15}" sample at="50,50" as=at15
+            expect "${at15}" ne "rgb(255, 255, 255)"
+            wait-url contains "next"
+        }
+    }
+}

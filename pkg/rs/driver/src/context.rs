@@ -1399,7 +1399,18 @@ impl CdpPage {
             left -= 1;
             let sheet = match self.inspector_sheet.clone() {
                 Some(sheet) => sheet,
-                None => make_sheet(&page)?,
+                None => {
+                    let made = make_sheet(&page)?;
+                    // A document that `back` or the page itself came back to
+                    // was kept with the sheet it had: that one holds no more.
+                    let of = self.zoomed.entry(page.session_id.clone()).or_default();
+                    for sheet in of.sheets.iter().rev().take(KEPT_SHEETS) {
+                        let empty = json!({ "styleSheetId": sheet, "text": "" });
+                        let _ = page.call("CSS.setStyleSheetText", empty);
+                    }
+                    of.sheets.push(made.clone());
+                    made
+                }
             };
             self.inspector_sheet = Some(sheet.clone());
             let params = json!({ "styleSheetId": sheet, "text": text });
@@ -1424,8 +1435,55 @@ impl CdpPage {
         {
             return Ok(());
         }
+        let page = self.page_mut()?.clone();
+        // Read before the sheet is made: a page that goes on meanwhile is
+        // given another at the next step.
+        let at = page.transport().documents(&page.session_id);
         let rule = self.zoom_rule();
-        self.set_inspector_sheet(&rule)
+        self.set_inspector_sheet(&rule)?;
+        self.zoomed.entry(page.session_id).or_default().at = at;
+        Ok(())
+    }
+
+    /// Give the text zoom to the document the page went to by itself, by a
+    /// link or a script: the sheet stayed with the one it left. A page that
+    /// is closed needs none, and a later step says that it is.
+    pub(crate) fn keep_text_zoom(&mut self) -> Result<(), PageError> {
+        let Some(page) = self.session.clone() else {
+            return Ok(());
+        };
+        let Some(zoomed) = self.zoomed.get(&page.session_id) else {
+            return Ok(());
+        };
+        let (transport, id) = (page.transport(), &page.session_id);
+        if transport.documents(id) == zoomed.at || transport.closed(id) {
+            return Ok(());
+        }
+        // A page that redirects moves again as its sheet is made.
+        let mut left = 3;
+        loop {
+            left -= 1;
+            let at = transport.documents(id);
+            self.inspector_sheet = None;
+            match self.apply_text_zoom() {
+                Err(_) if transport.closed(id) => return Ok(()),
+                // Refused: it moved, or is moving and has not said so.
+                Err(error)
+                    if transport.documents(id) != at
+                        || matches!(error, PageError::Backend(Error::Protocol(_))) =>
+                {
+                    if left == 0 {
+                        return Err(PageError::PageGone(
+                            "the page went to another document each time it was given its text \
+                             zoom; wait for the page it ends at first (`wait-url`)"
+                                .to_owned(),
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                done => return done,
+            }
+        }
     }
 
     /// The static and media emulation forms, gated per property; `again`
@@ -2969,9 +3027,9 @@ fn rule_for<'a>(rules: &'a [RouteRule], url: &str, method: &str) -> Option<&'a R
 }
 
 /// Say that a request went past the rule that was to answer it: the
-/// browser holds back no socket, and no page that is loaded ahead. A socket is judged by its address and by that of its host over
-/// HTTP, as a pattern without a scheme is read.
-/// What the hosts' `guard` keeps back went nowhere.
+/// browser holds back no socket, and no page that is loaded ahead. A socket
+/// is judged by its address and by that of its host over HTTP, as a pattern
+/// without a scheme is read. What the hosts' `guard` keeps back went nowhere.
 pub(crate) fn note_past(
     rules: &[RouteRule],
     past: &crate::workers::Past,
@@ -3943,6 +4001,19 @@ fn bodiless(received: &Json) -> bool {
             })
         })
 }
+
+/// What the text zoom of one page rests on.
+#[derive(Default)]
+pub(crate) struct Zoomed {
+    /// The document it was last given to, as the transport counts them.
+    at: u64,
+    /// Every sheet made for it, the newest last.
+    sheets: Vec<String>,
+}
+
+/// How many of a page's earlier documents may still be kept with their
+/// sheets: ample for what a browser keeps.
+const KEPT_SHEETS: usize = 12;
 
 /// An empty driver sheet in the page's present document.
 fn make_sheet(page: &Session) -> Result<String, PageError> {

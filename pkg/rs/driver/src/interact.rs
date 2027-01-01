@@ -9,6 +9,7 @@ use webprobe_plan::{Capability, Support};
 
 use crate::Error;
 use crate::page::{CdpPage, PageError};
+use crate::session::Session;
 
 impl CdpPage {
     /// Refuse unless the declaration supports `capability` outright.
@@ -65,10 +66,11 @@ impl CdpPage {
             _ => "right",
         };
         let bits = click_modifier_bits(modifiers)?;
+        let page = self.session()?.clone();
         // One press/release pair per click, the Nth carrying clickCount
         // N: a double click is two events, not one event with detail 2.
         for at in 1..=count.max(1) {
-            self.mouse(
+            let pressed = self.mouse(
                 x,
                 y,
                 json!({
@@ -79,8 +81,13 @@ impl CdpPage {
                     "clickCount": at,
                     "modifiers": bits,
                 }),
-            )?;
-            self.mouse(
+            );
+            match sent(&page, at == 1, pressed)? {
+                Took::Answered => {}
+                Took::Closed => return closed_at("click", at, count),
+                Took::Gone => return closed_at("click", at - 1, count),
+            }
+            let released = self.mouse(
                 x,
                 y,
                 json!({
@@ -91,10 +98,56 @@ impl CdpPage {
                     "clickCount": at,
                     "modifiers": bits,
                 }),
-            )?;
+            );
+            // The press was taken, so the click was made however its
+            // release fared.
+            if sent(&page, false, released)? != Took::Answered {
+                return closed_at("click", at, count);
+            }
         }
         Ok(())
     }
+}
+
+/// What came of one input event sent to a page.
+#[derive(PartialEq, Eq)]
+pub(crate) enum Took {
+    /// The browser answered for it.
+    Answered,
+    /// The page closed with it unanswered: a page that closes itself at the
+    /// event mostly takes the answer with it, and the event was made.
+    Closed,
+    /// The browser refused it, the page being gone already.
+    Gone,
+}
+
+/// What came of one input event sent to `page`. One refused before the
+/// `first` was taken never reached a page, which is the step's error.
+pub(crate) fn sent(
+    page: &Session,
+    first: bool,
+    sent: Result<(), PageError>,
+) -> Result<Took, PageError> {
+    let Err(error) = sent else {
+        return Ok(Took::Answered);
+    };
+    let refused = matches!(&error, PageError::Backend(Error::Protocol(why))
+        if why.contains("Session with given id not found"));
+    if (first && refused) || !page.transport().closed(&page.session_id) {
+        return Err(error);
+    }
+    Ok(if refused { Took::Gone } else { Took::Closed })
+}
+
+/// How `what` ended whose page closed at the `at`th of its `count`: it was
+/// made, unless there was more to do.
+pub(crate) fn closed_at(what: &str, at: u64, count: u64) -> Result<(), PageError> {
+    if at >= count {
+        return Ok(());
+    }
+    Err(PageError::PageGone(format!(
+        "the page closed itself at {what} {at} of {count}"
+    )))
 }
 
 /// One key a chord names: its spelling, its code, its virtual key code,

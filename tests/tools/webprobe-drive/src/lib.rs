@@ -2966,8 +2966,12 @@ fn exec_case(
     let stdout = String::from_utf8_lossy(&output.stdout);
     for code in &case.codes {
         // A step's code rides its record on stdout and the verdict's
-        // reason; an infra code rides stderr.
-        if !stderr.contains(code.as_str()) && !stdout.contains(code.as_str()) {
+        // reason; an infra code rides stderr. `a|b` is either of two, where
+        // the browser decides which the case meets.
+        if !code
+            .split('|')
+            .any(|code| stderr.contains(code) || stdout.contains(code))
+        {
             return Err(format!(
                 "neither stream names {code:?}; stderr {stderr:?}, stdout {stdout:?}"
             ));

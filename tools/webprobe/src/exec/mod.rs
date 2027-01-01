@@ -13,7 +13,9 @@ use ureq::unversioned::transport::{
 use webprobe_driver::{BrowserDriver, PageError, Shot};
 use webprobe_driver::{HostRule, TlsFront};
 use webprobe_kdl::Value as KdlValue;
-use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
+use webprobe_kdl::types::{
+    ElementState, ExternalMode, GuardMode, LoadState, Op, Show as SchemaShow,
+};
 use webprobe_plan::policy::EVAL_TIMEOUT_MAX_MS;
 use webprobe_plan::{
     Axis, Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb, cells,
@@ -943,10 +945,12 @@ enum Flow {
 
 /// The scope a screenshot resolved to: the shot, its clip origin (its
 /// masks translate against it), and whether masks stay in viewport
-/// coordinates. `Done` carries an already-recorded outcome.
+/// coordinates. `Done` carries an already-recorded outcome, `Moved` says
+/// that the page went to another document as it was measured.
 enum ResolvedShot {
     Shot(Shot, Option<(f64, f64)>, bool),
     Done(Flow),
+    Moved,
 }
 
 /// What an execution needs from its caller.
@@ -2626,17 +2630,25 @@ impl Interp<'_, '_> {
                     ),
                 ))
             }
+            // No zoom ahead of these: a `goto` is what takes a run off a
+            // page that hangs, and `wait-url` what waits out one that goes on.
             Step::Goto { .. } | Step::History { .. } | Step::WaitLoad { .. } => {
-                self.ensure_open()?;
+                self.driver.open_page().map_err(backend_failure)?;
                 self.navigation(step)
             }
+            Step::WaitUrl { .. } => {
+                self.driver.open_page().map_err(backend_failure)?;
+                self.wait(step)
+            }
+            // These look at the page, so it is zoomed for them where it can
+            // be; where it cannot, the next step that reads or acts says so.
             Step::Wait { .. }
             | Step::WaitNetworkIdle { .. }
             | Step::WaitAnimations { .. }
             | Step::WaitFonts { .. }
-            | Step::WaitText { .. }
-            | Step::WaitUrl { .. } => {
-                self.ensure_open()?;
+            | Step::WaitText { .. } => {
+                self.driver.open_page().map_err(backend_failure)?;
+                let _ = self.driver.keep_up();
                 self.wait(step)
             }
             Step::WaitAtLeast { .. } => self.duration_wait(step),
@@ -2653,24 +2665,34 @@ impl Interp<'_, '_> {
             | Step::HitTest { .. }
             | Step::ClsRead { .. }
             | Step::StabilityRead { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.read(step)
             }
             Step::StabilityArm { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.stability_arm_step(step)
             }
             Step::Screenshot { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.screenshot_step(step)
             }
             Step::Pixels { .. } => self.pixels_step(step),
             Step::Eval { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.eval_step(step)
             }
             Step::Axe { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.axe_step(step)
             }
             Step::Lighthouse { .. } => self.lighthouse_step(step),
@@ -2693,11 +2715,15 @@ impl Interp<'_, '_> {
             | Step::Mutate { .. }
             | Step::SetAttr { .. }
             | Step::RemoveAttr { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.interaction(step)
             }
             Step::ExpectFocused { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.focus_check(step)
             }
             Step::InFrame { .. } => self.frame(step),
@@ -2805,7 +2831,9 @@ impl Interp<'_, '_> {
             // The jar is the context's: it is read with no page open too.
             Step::CookiesRead { .. } => self.read(step),
             Step::StorageRead { .. } | Step::ConsoleRead { .. } => {
-                self.ensure_open()?;
+                if let Some(flow) = self.ensure_open(step)? {
+                    return Ok(flow);
+                }
                 self.read(step)
             }
             Step::Provider { .. } => self.provider(step),
@@ -2822,9 +2850,22 @@ impl Interp<'_, '_> {
 
     /// The page's target opens before the page's first browser-touching
     /// step, so a page whose steps never reach a driver call never
-    /// attaches one. A page already current is left alone.
-    fn ensure_open(&mut self) -> Result<(), Failure> {
-        self.driver.open_page().map_err(backend_failure)
+    /// attaches one. A page already current is left alone, save for what
+    /// it keeps across a move of its own: where that cannot be given, the
+    /// step fails, and nothing is returned where it can go on.
+    fn ensure_open(&mut self, step: &Step) -> Result<Option<Flow>, Failure> {
+        self.driver.open_page().map_err(backend_failure)?;
+        self.keep_up(step)
+    }
+
+    /// See [`Interp::ensure_open`].
+    fn keep_up(&mut self, step: &Step) -> Result<Option<Flow>, Failure> {
+        let Err(error) = self.driver.keep_up() else {
+            return Ok(None);
+        };
+        let info = info(step);
+        let detail = self.detail(&info);
+        self.failed(error, &info, detail, Instant::now()).map(Some)
     }
 
     /// A browser or `http` step's bound: its own `timeout-ms`, else the
@@ -4804,7 +4845,9 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
-        self.ensure_open()?;
+        if let Some(flow) = self.ensure_open(step)? {
+            return Ok(flow);
+        }
         let pattern = match self.url_pattern(pattern, false) {
             Ok(pattern) => pattern,
             Err((code, why)) => return self.error_flow(detail, &info, code, why),
@@ -4911,7 +4954,9 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
-        self.ensure_open()?;
+        if let Some(flow) = self.ensure_open(step)? {
+            return Ok(flow);
+        }
         let pattern = match self.url_pattern(pattern, true) {
             Ok(pattern) => pattern,
             Err((code, why)) => return self.error_flow(detail, &info, code, why),
@@ -5006,7 +5051,9 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let mut detail = self.detail(&info);
-        self.ensure_open()?;
+        if let Some(flow) = self.ensure_open(step)? {
+            return Ok(flow);
+        }
         let pattern = match self.url_pattern(pattern, false) {
             Ok(pattern) => pattern,
             Err((code, why)) => return self.error_flow(detail, &info, code, why),
@@ -5094,7 +5141,9 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
-        self.ensure_open()?;
+        if let Some(flow) = self.ensure_open(step)? {
+            return Ok(flow);
+        }
         let strict = Info {
             optional: false,
             ..info.clone()
@@ -5263,7 +5312,9 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
-        self.ensure_open()?;
+        if let Some(flow) = self.ensure_open(step)? {
+            return Ok(flow);
+        }
         if let Err(error) = self.driver.arm_popup() {
             return self.failed(error, &info, detail, started);
         }
@@ -5362,15 +5413,45 @@ impl Interp<'_, '_> {
     /// gate the PNG the browser answered, and persist it under the run's
     /// `shots/`. A gate or write failure is a persistence failure: the
     /// run never claims a shot it cannot show.
+    ///
+    /// A page that goes to another document meanwhile takes with it what was
+    /// held, measured and masked for the picture, and mostly the picture:
+    /// all of it is done again where the page stands then.
     fn screenshot_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        const TRIES: usize = 4;
+        for _ in 1..TRIES {
+            if let Some(flow) = self.picture(step, false)? {
+                return Ok(flow);
+            }
+            // The one it went to is pictured once it is loaded, or has had
+            // long enough.
+            let patience = self.step_bound(&info(step)).min(Duration::from_secs(5));
+            let _ = self.driver.wait_load(LoadState::Load, patience);
+            if let Some(flow) = self.keep_up(step)? {
+                return Ok(flow);
+            }
+        }
+        Ok(self.picture(step, true)?.unwrap_or(Flow::Next))
+    }
+
+    /// One try at a `screenshot`; nothing where the page went to another
+    /// document under it, unless this is the `last`.
+    fn picture(&mut self, step: &Step, last: bool) -> Result<Option<Flow>, Failure> {
         let freeze =
             matches!(step, Step::Screenshot { animations, .. } if animations == "disabled");
+        let stood = self.driver.documents();
         if freeze && let Err(error) = self.driver.freeze(true) {
+            // The page may have gone as it was held.
+            let moved = self.driver.documents() != stood;
+            if moved && !last {
+                return Ok(None);
+            }
+            let error = if moved { went_on() } else { error };
             let info = info(step);
             let detail = self.detail(&info);
-            return self.failed(error, &info, detail, Instant::now());
+            return self.failed(error, &info, detail, Instant::now()).map(Some);
         }
-        let flow = self.take_screenshot(step);
+        let flow = self.take_screenshot(step, stood, last);
         // Withdrawn on every way out, so that no failed capture leaves the
         // page frozen. A page that is gone has nothing to let go, nor a
         // layout to give back.
@@ -5380,8 +5461,14 @@ impl Interp<'_, '_> {
             Ok(())
         };
         let _ = self.driver.settle_window();
+        let released = released.map_err(|error| self.driver.whose_silence(error));
         match released {
-            Err(error) if flow.is_ok() && step_error(&error).is_none() => {
+            // A document that is gone lets go itself, at `pagehide`.
+            Err(error)
+                if matches!(flow, Ok(Some(_)))
+                    && self.driver.documents() == stood
+                    && step_error(&error).is_none() =>
+            {
                 Err(backend_failure(error))
             }
             _ => flow,
@@ -5429,16 +5516,25 @@ impl Interp<'_, '_> {
         }
     }
 
-    fn take_screenshot(&mut self, step: &Step) -> Result<Flow, Failure> {
+    /// Take the picture of the page's `stood`th document and record it;
+    /// nothing where the page stands at another and this is not the `last`
+    /// try.
+    fn take_screenshot(
+        &mut self,
+        step: &Step,
+        stood: u64,
+        last: bool,
+    ) -> Result<Option<Flow>, Failure> {
         let Step::Screenshot {
             scope,
             target,
             rect,
             mask,
+            animations,
             ..
         } = step
         else {
-            return Ok(Flow::Next);
+            return Ok(Some(Flow::Next));
         };
         let started = Instant::now();
         let info = info(step);
@@ -5447,16 +5543,21 @@ impl Interp<'_, '_> {
         // Resolve the scope: a clip origin in page coordinates, the
         // space masks and rect children speak in.
         let (shot, origin, viewport_space) =
-            match self.shot_of(scope, target, rect, &info, &mut detail)? {
+            match self.shot_of(scope, target, rect, &info, &mut detail, stood, last)? {
                 ResolvedShot::Shot(shot, origin, viewport_space) => (shot, origin, viewport_space),
-                ResolvedShot::Done(flow) => return Ok(flow),
+                ResolvedShot::Done(flow) => return Ok(Some(flow)),
+                ResolvedShot::Moved => return Ok(None),
             };
         let mut origin = origin;
         let mut hidden = Vec::new();
         for locator in mask {
             match self.interp(locator) {
                 Ok(resolved) => hidden.push(resolved),
-                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                Err(why) => {
+                    return self
+                        .error_flow(detail, &info, Code::UnsetVariable, why)
+                        .map(Some);
+                }
             }
         }
         if let Shot::Rect(x, _, width, _) = shot
@@ -5465,13 +5566,22 @@ impl Interp<'_, '_> {
         {
             let why = "the area lies left of where the page starts, and the browser pictures \
                        nothing there; `scope=viewport` shows what the window does";
-            return self.error_flow(detail, &info, Code::ScreenshotFailed, why.to_owned());
+            return self
+                .error_flow(detail, &info, Code::ScreenshotFailed, why.to_owned())
+                .map(Some);
         }
         let (shot, mut left) = within_page(shot);
         let taken = self.masked_shot(&shot, &hidden, viewport_space);
         let (mut captured, mut rects) = match taken {
+            Err(error) if self.driver.documents() == stood => {
+                return self.failed(error, &info, detail, started).map(Some);
+            }
+            // Of a page that goes on and on no picture need come.
+            Err(_) if last => {
+                return self.failed(went_on(), &info, detail, started).map(Some);
+            }
+            Err(_) => return Ok(None),
             Ok(taken) => taken,
-            Err(error) => return self.failed(error, &info, detail, started),
         };
         // An element past the window may have moved as the browser laid
         // the page out for the picture: then it is taken where it is now.
@@ -5495,6 +5605,16 @@ impl Interp<'_, '_> {
             left = cut;
             origin = Some((x, y));
         }
+        if self.driver.documents() != stood {
+            if !last {
+                return Ok(None);
+            }
+            // What was held, measured or masked was of a document that is
+            // gone.
+            if animations == "disabled" || target.is_some() || !hidden.is_empty() {
+                return self.failed(went_on(), &info, detail, started).map(Some);
+            }
+        }
         let mut image = webprobe_ext::pixels::decode_png(&captured).map_err(|_| {
             Failure::coded(
                 Code::PersistenceFailed,
@@ -5506,7 +5626,9 @@ impl Interp<'_, '_> {
         let missing = (left * scale).round() as u64;
         if missing + image.width > WIDEST_SHOT {
             let why = format!("the area is {} pixels wide", missing + image.width);
-            return self.error_flow(detail, &info, Code::ScreenshotFailed, why);
+            return self
+                .error_flow(detail, &info, Code::ScreenshotFailed, why)
+                .map(Some);
         }
         if missing > 0 {
             image.pad_left(missing);
@@ -5574,7 +5696,7 @@ impl Interp<'_, '_> {
             let value = Val::Scalar(Scalar::Str(shown));
             if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                 detail.capture = None;
-                return self.short_secret(detail, &info, started, why);
+                return self.short_secret(detail, &info, started, why).map(Some);
             }
             self.bind(into, value, source);
         }
@@ -5598,10 +5720,11 @@ impl Interp<'_, '_> {
             record = record.reporting();
         }
         self.record(record);
-        Ok(Flow::Next)
+        Ok(Some(Flow::Next))
     }
 
     #[allow(clippy::type_complexity)]
+    #[allow(clippy::too_many_arguments)] // the step's scope, and the try it is read in
     fn shot_of(
         &mut self,
         scope: &Option<String>,
@@ -5609,6 +5732,8 @@ impl Interp<'_, '_> {
         rect: &Option<(String, String, String, String)>,
         info: &Info,
         detail: &mut Detail,
+        stood: u64,
+        last: bool,
     ) -> Result<ResolvedShot, Failure> {
         if scope.as_deref() == Some("viewport") {
             return Ok(ResolvedShot::Shot(Shot::Viewport, None, true));
@@ -5629,11 +5754,21 @@ impl Interp<'_, '_> {
                     )?));
                 }
             };
-            let (x, y, width, height) = match self
+            let read = self
                 .driver
                 .read_page_box(&resolved, false, false)
-                .map(|boxes| boxes.first().copied())
-            {
+                .map(|boxes| boxes.first().copied());
+            // What was measured, or not found, was of a document that is
+            // gone: measured again where the page stands.
+            if self.driver.documents() != stood {
+                if !last {
+                    return Ok(ResolvedShot::Moved);
+                }
+                let moved = std::mem::take(detail);
+                let flow = self.failed(went_on(), info, moved, Instant::now())?;
+                return Ok(ResolvedShot::Done(flow));
+            }
+            let (x, y, width, height) = match read {
                 Ok(Some(boxed)) => boxed,
                 Ok(None) => {
                     let moved = std::mem::take(detail);
@@ -6578,7 +6713,9 @@ impl Interp<'_, '_> {
                 return self.error_flow(detail, &info, Code::UnsetVariable, why);
             }
         };
-        self.ensure_open()?;
+        if let Some(flow) = self.ensure_open(step)? {
+            return Ok(flow);
+        }
         let info = info(step);
         let entered = self.driver.enter_frame(&target, self.step_bound(&info));
         let detail = self.detail(&info);
@@ -10265,12 +10402,22 @@ fn broken_pattern(op: Op, pattern: &str) -> Option<String> {
     Some(pattern_failure(pattern, &error))
 }
 
+/// Why no picture came of a page that never stood still.
+fn went_on() -> PageError {
+    PageError::PageGone(
+        "the page went to another document each time its picture was taken, so there is none; \
+         wait for the page it ends at first (`wait-url`)"
+            .to_owned(),
+    )
+}
+
 /// Whom a request asks, for the external guard: the origin of its address,
-/// or the address where it has none. What the page holds itself (`data:`) is
-/// asked of no one, a `blob:` of the origin that made it, and a socket
-/// belongs to the origin of the pages its host serves.
+/// or the address where it has none. What the page holds itself (`data:`, and
+/// a `blob:` that a document or worker without an origin made) is asked of no
+/// one, any other `blob:` of the origin that made it, and a socket belongs to
+/// the origin of the pages its host serves.
 fn asked_of(url: &str) -> Option<String> {
-    if url.starts_with("data:") {
+    if url.starts_with("data:") || url.starts_with("blob:null/") {
         return None;
     }
     let of = url.strip_prefix("blob:").unwrap_or(url);

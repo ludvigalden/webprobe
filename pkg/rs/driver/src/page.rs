@@ -13,7 +13,7 @@ use webprobe_kdl::types::{Button, FieldKind, LoadState, ScrollTo, SelectBy};
 use webprobe_plan::Capability;
 use webprobe_plan::{ElementKind, History, Locator, parse_locator};
 
-use crate::interact::{SHIFT_BIT, key_of, modifier_bits, quote, set_key_fields};
+use crate::interact::{SHIFT_BIT, Took, key_of, modifier_bits, quote, set_key_fields};
 
 use crate::Error;
 use crate::launch::Driver;
@@ -654,6 +654,16 @@ pub trait BrowserDriver {
         tags: &[String],
         timeout: Duration,
     ) -> Result<Vec<AxeViolation>, PageError>;
+    /// Give the page, where it went to another document by itself, what the
+    /// document it left was given and is to hold on.
+    fn keep_up(&mut self) -> Result<(), PageError> {
+        Ok(())
+    }
+    /// How many documents the page has gone to: another number than before
+    /// says that it stands at another one.
+    fn documents(&self) -> u64 {
+        0
+    }
     /// `screenshot`: the PNG bytes of exactly one scope.
     fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError>;
 
@@ -1356,6 +1366,8 @@ pub struct CdpPage {
     /// inspector channel, browser-applied so no page CSP is
     /// consulted — or `None` until the next write creates it.
     pub(crate) inspector_sheet: Option<String>,
+    /// The text zoom each page was given, by its session.
+    pub(crate) zoomed: std::collections::HashMap<String, crate::context::Zoomed>,
     /// Whether the current session's CSS channel is on; per-session,
     /// like the sheet it carries.
     pub(crate) css_on: bool,
@@ -1503,6 +1515,7 @@ impl CdpPage {
             answered_type: None,
             shared_profile: false,
             inspector_sheet: None,
+            zoomed: std::collections::HashMap::new(),
             css_on: false,
             sticky_default: false,
             cancel: crate::cancel::Cancel::new(),
@@ -2838,18 +2851,26 @@ impl CdpPage {
             // pointer move at a tap as well.
             self.arrive_at(target, x, y)?;
         }
-        let page = self.session()?;
-        page.call(
-            "Input.dispatchTouchEvent",
+        let page = self.session()?.clone();
+        let touch = |first: bool, event: Json| {
+            let answer = page
+                .call("Input.dispatchTouchEvent", event)
+                .map(drop)
+                .map_err(backend);
+            crate::interact::sent(&page, first, answer)
+        };
+        let down = touch(
+            true,
             json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }] }),
-        )
-        .map_err(backend)?;
-        page.call(
-            "Input.dispatchTouchEvent",
-            json!({ "type": "touchEnd", "touchPoints": [] }),
-        )
-        .map_err(backend)?;
+        )?;
+        let up = down == Took::Answered
+            && touch(false, json!({ "type": "touchEnd", "touchPoints": [] }))? == Took::Answered;
         self.pointer = (x, y);
+        // A page that closed itself at the tap has nothing more to say.
+        if !up {
+            self.doubtful = !around.is_empty();
+            return Ok(format!("tapped {target} at {x:.0},{y:.0}{around}"));
+        }
         // One that took the frame away came.
         let until = Instant::now() + TAP_ARRIVES;
         while abroad && !self.tapped().unwrap_or(true) {
@@ -3648,8 +3669,9 @@ pub(crate) fn placed(read: &Json) -> Result<(), PageError> {
 
 pub(crate) fn unplaced() -> PageError {
     PageError::NoEffect(
-        "a frame around it is drawn in perspective, turned along a path or so that it cannot be followed, so where on the screen its \
-         elements are is not known, and nothing was done"
+        "a frame around it is drawn in perspective or along a path, or is turned in a way \
+         webprobe cannot follow, so where on the screen its elements are is not known, and \
+         nothing was done"
             .to_owned(),
     )
 }
@@ -4326,6 +4348,10 @@ impl BrowserDriver for CdpPage {
             {
                 return PageError::PageGone("the page closed itself".into());
             }
+            // Under a command unanswered, whoever's browser it is.
+            if any(&[crate::transport::CLOSED]) {
+                return PageError::PageGone("the page was closed".into());
+            }
             if left_behind(&error) {
                 return PageError::PageGone(
                     "the page left for another while the step worked on it: wait for what the \
@@ -4739,6 +4765,16 @@ impl BrowserDriver for CdpPage {
         self.run_axe(bundle, scope, tags, timeout)
     }
 
+    fn keep_up(&mut self) -> Result<(), PageError> {
+        self.keep_text_zoom()
+    }
+
+    fn documents(&self) -> u64 {
+        self.session
+            .as_ref()
+            .map_or(0, |page| page.transport().documents(&page.session_id))
+    }
+
     fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError> {
         self.screenshot(shot)
     }
@@ -5042,7 +5078,7 @@ impl BrowserDriver for CdpPage {
         if self.light() {
             self.types_on_light(keys)?;
         }
-        for chord in keys {
+        for (at, chord) in (1_u64..).zip(keys) {
             let key = key_of(chord)?;
             let bits = modifier_bits(std::slice::from_ref(chord))?;
             self.focus_abroad()?;
@@ -5070,14 +5106,31 @@ impl BrowserDriver for CdpPage {
             if let Some(text) = key.text.as_ref().filter(|_| bits & !SHIFT_BIT == 0) {
                 down["text"] = json!(text);
             }
-            page.call("Input.dispatchKeyEvent", down).map_err(backend)?;
+            let key_event = |first: bool, event: Json| {
+                let answer = page
+                    .call("Input.dispatchKeyEvent", event)
+                    .map(drop)
+                    .map_err(backend);
+                crate::interact::sent(&page, first, answer)
+            };
+            let pressed = key_event(at == 1, down)?;
             let mut up = json!({
                 "type": "keyUp",
                 "key": key.spelling,
                 "modifiers": bits,
             });
             set_key_fields(&mut up, &key);
-            page.call("Input.dispatchKeyEvent", up).map_err(backend)?;
+            // A key the closed page never got was not pressed; one whose
+            // press was taken was, however its release fared.
+            let made = match pressed {
+                Took::Gone => Some(at - 1),
+                Took::Closed => Some(at),
+                Took::Answered => (key_event(false, up)? != Took::Answered).then_some(at),
+            };
+            if let Some(made) = made {
+                crate::interact::closed_at("key", made, keys.len() as u64)?;
+                break;
+            }
             if tabbed && self.tab_stuck()? {
                 return Err(PageError::NoEffect(
                     "light's Tab cannot pass an element nobody can see: check the keyboard order \

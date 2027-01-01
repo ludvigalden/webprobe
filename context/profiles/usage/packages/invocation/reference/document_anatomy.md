@@ -682,7 +682,18 @@ worker is routed or heard. What a context is given (`route`, `extra-headers`,
 already open beside the current one too; the rest of `emulate` is the
 current page's own, or, written in a `context` before its first page,
 that of every page the context opens from then on. A later step adds to
-what an earlier one emulates and changes only what it names.
+what an earlier one emulates and changes only what it names. Where a page
+goes to another document by itself, by a link or a script, the text zoom is
+given to that one before the next step, which fails where it cannot be.
+
+A `screenshot` taken as the page goes to another document shows the one it
+goes to, with its masks and its animations held anew. A page that never
+stops going on ends the step `page-gone`, unless the picture is of a page or
+window as it stands, with neither `mask` nor `animations=disabled`: then any
+that came is taken.
+
+A page that closes itself at a `click`, a `press` or a `tap` got it, so the
+step passes. One that closes before the last of several ends it `page-gone`.
 
 `response "<pattern>" as=<name> [method=<M>] { <steps> }` binds the first
 matching answer to a request its steps cause: `status`, `url`, `headers`,

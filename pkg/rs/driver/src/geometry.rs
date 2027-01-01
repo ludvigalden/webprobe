@@ -544,7 +544,31 @@ impl CdpPage {
                 .call("Page.startScreencast", smallest_cast())
                 .map_err(backend)?;
         }
-        let answer = session.call("Page.captureScreenshot", params);
+        // Of a document that goes meanwhile the browser mostly answers
+        // nothing.
+        let transport = session.transport();
+        let stands = transport.documents(&session.session_id);
+        // Refused while another document takes the place of the one asked:
+        // the same capture answers a moment later.
+        let asked = std::time::Instant::now();
+        let answer = loop {
+            let answer = transport.call_at(
+                "Page.captureScreenshot",
+                params.clone(),
+                &session.session_id,
+                stands,
+                session.patience(),
+            );
+            match answer {
+                Err(error)
+                    if error.to_string().contains("Not attached to an active page")
+                        && asked.elapsed() < std::time::Duration::from_secs(2) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                answer => break answer,
+            }
+        };
         if behind {
             let _ = session.call("Page.stopScreencast", json!({}));
         }

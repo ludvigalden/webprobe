@@ -667,6 +667,14 @@ exec-download-light               mode=exec doc=download-light exit=0 serves=1 d
 exec-popup-full                   mode=exec doc=popup class=full exit=0 serves=1 stdout-lacks=guard/popup
 exec-popup-missing-full           mode=exec doc=popup-missing class=full exit=3 codes=step-timeout serves=1
 exec-popup-closed-full            mode=exec doc=popup-closed class=full exit=1 serves=1
+# The popup's own script closes it at the click, which the click survives.
+exec-own-close-full               mode=exec doc=own-close class=full exit=0 page=own-close.html
+exec-own-close-twice-full         mode=exec doc=own-close-twice class=full exit=3 codes=page-gone page=own-close.html
+exec-own-close-keys-full          mode=exec doc=own-close-keys class=full exit=0 page=own-close.html
+exec-own-close-press-on-full      mode=exec doc=own-close-press-on class=full exit=3 codes=page-gone page=own-close.html
+exec-zoom-own-close-full          mode=exec doc=zoom-own-close class=full exit=3 codes=page-gone page=own-close.html
+exec-zoom-hangs-full              mode=exec doc=zoom-hangs class=full exit=3 codes=step-timeout page=zoom-hangs.html
+exec-zoom-hangs-left-full         mode=exec doc=zoom-hangs-left class=full exit=0 codes=step-timeout page=zoom-hangs.html
 exec-popup-stray-full             mode=exec doc=popup-stray class=full exit=0 serves=1 stdout=guard/popup
 exec-window-unheard-full          mode=exec doc=window-unheard page=window-unheard.html class=full exit=1 stdout=cannot%20hold
 exec-window-last-full             mode=exec doc=window-last page=window-unheard.html class=full exit=1 stdout=cannot%20hold
@@ -757,8 +765,12 @@ exec-luminance-range-full         mode=exec doc=luminance-range class=full exit=
 # holds a forever-animating swatch at its non-animated red across two
 # captures taken inside one animation cycle.
 exec-text-zoom-full               mode=exec doc=text-zoom class=full exit=0 page=text-zoom.html
+exec-text-zoom-moved-full         mode=exec doc=text-zoom-moved class=full exit=0 page=text-zoom.html
 exec-shot-anim-full               mode=exec doc=shot-anim class=full exit=0 page=shot-anim.html
 exec-shot-anim-moved-full         mode=exec doc=shot-anim-moved class=full exit=0 page=shot-anim.html
+# The page goes to another document as its picture is taken.
+exec-shot-moves-on-full           mode=exec doc=shot-moves-on class=full exit=0 page=moves-on.html
+exec-shot-moves-always-full       mode=exec doc=shot-moves-always class=full exit=3 codes=page-gone|step-timeout page=moves-on.html
 # The stability verb: the frame-loop instrument is webprobe's own, so
 # the document names no script. The negative control comes first — the
 # caption box jumps when the late caption arrives, the read names it,
@@ -1020,6 +1032,9 @@ session-extract-vacuous    mode=session doc=extract-vacuous exit=5 events=hello,
 session-extract-below-min  mode=session doc=extract-below-min exit=3 events=hello,ready,accepted,result,summary statuses=pass,error codes=capture-below-min
 session-purpose-unknown    mode=session doc=purpose-unknown exit=6 skip-record events=hello,protocol-error codes=purpose
 session-extract-check-vacuous mode=session doc=extract-check-vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="captures_executed":0
+# An op's text is written into the segment escaped where KDL ends a line at
+# a character of it or allows it nowhere.
+session-op-odd-characters  mode=session doc=op-odd-characters exit=0 events=hello,ready,accepted,result,summary statuses=pass
 session-purpose-in-segment mode=session doc=purpose-in-segment exit=3 events=hello,ready,accepted,result,summary statuses=invalid,pass
 session-purpose-number     mode=session doc=purpose-number exit=6 skip-record events=hello,protocol-error codes=purpose
 session-purpose-null       mode=session doc=purpose-null exit=6 skip-record events=hello,protocol-error codes=purpose
@@ -2050,6 +2065,7 @@ exec-past-external-closed-full mode=exec doc=past-external-closed page=past.html
 exec-past-external-next-full mode=exec doc=past-external-next page=past.html class=full exit=1 hops=1 stdout=/hit/closed
 exec-past-external-named-full mode=exec doc=past-external-named page=past.html class=full exit=1 hops=1 stdout=/hit/closed
 exec-past-external-window-full mode=exec doc=past-external-window page=past.html class=full exit=1 hops=1 stdout=/hit/window
+exec-blob-null-full mode=exec doc=blob-null page=blob-null.html class=full exit=0
 exec-past-refused-host-full mode=exec doc=past-refused-host page=past.html class=full exit=0 hops=1
 exec-past-service-again-full mode=exec doc=past-service-again page=past.html class=full exit=1 hops=1 records=expect-no-request:8|FAIL,expect-no-request:11|FAIL
 exec-past-reports-full mode=exec doc=past-reports class=full exit=0 secure-page=1 tls-host=login.app.example.test

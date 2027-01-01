@@ -1,0 +1,18 @@
+// A zoomed page that hangs after it moves is left by a `goto`, which the
+// zoom that page cannot be given never keeps from running. The page
+// gone to has the zoom.
+probe "zoom-hangs-left" {
+    class full
+    base "{{BASE}}"
+    timeout step-ms=5000
+    page {
+        goto "/"
+        emulate text-zoom=200
+        eval "setTimeout(() => location.search = 'hang', 50)" as=gone reason="a move of the page's own"
+        wait-at-least 500 reason="let the page go and hang"
+        text "css=body" as=never optional=#true
+        goto "/"
+        eval "getComputedStyle(document.documentElement).fontSize" as=size reason="the size"
+        expect "${size}" eq "32px"
+    }
+}

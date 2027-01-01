@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"odd-characters"}
+{"v":1,"id":"c2","type":"op","op":"expect","args":{"actual":"a\u2028b\u2029c\u0085d\fe\u000bf\u200eg\u2066h\ufeffi\u0001j","op":"eq","expected":"a\u2028b\u2029c\u0085d\fe\u000bf\u200eg\u2066h\ufeffi\u0001j"}}
+{"v":1,"id":"c3","type":"close"}

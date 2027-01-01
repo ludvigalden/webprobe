@@ -1,0 +1,33 @@
+// The text zoom holds for the document a page goes to by itself, by a link,
+// a script or its history, and for a picture of it.
+probe "text-zoom-moved" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "text-zoom.html"
+        emulate text-zoom=200
+        eval "location.search = 'next'" as=gone reason="a move of the page's own"
+        wait-url contains "next"
+        box "css=#zoombox" as=next
+        expect "${next.width}" approx 640 tol=1 label="the next document"
+        eval "location.search = 'third'" as=gone-again reason="another"
+        wait-url contains "third"
+        screenshot target="css=#zoombox" as=shot
+        box "css=#zoombox" as=third
+        expect "${third.width}" approx 640 tol=1 label="the one after, a picture first"
+        eval "setTimeout(() => history.back()), 1" as=back reason="back by itself"
+        wait-url contains "next"
+        box "css=#zoombox" as=before
+        expect "${before.width}" approx 640 tol=1 label="the one gone back to"
+        eval "location.search = 'waited'" as=gone-waited reason="one a wait sees first"
+        wait-url contains "waited"
+        wait "css=#zoombox.zoomed" timeout-ms=5000
+        emulate text-zoom=100
+        box "css=#zoombox" as=restored
+        expect "${restored.width}" approx 320 tol=1
+        eval "location.search = 'last'" as=gone-last reason="a move of the page's own"
+        wait-url contains "last"
+        box "css=#zoombox" as=last
+        expect "${last.width}" approx 320 tol=1
+    }
+}

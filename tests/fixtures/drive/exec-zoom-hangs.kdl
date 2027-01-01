@@ -1,0 +1,15 @@
+// A zoomed page that goes to one whose script never ends: the step that
+// cannot give it its zoom runs out of time, and the run is not lost.
+probe "zoom-hangs" {
+    class full
+    base "{{BASE}}"
+    timeout step-ms=5000
+    page {
+        goto "/"
+        emulate text-zoom=200
+        eval "setTimeout(() => location.search = 'hang', 50)" as=gone reason="a move of the page's own"
+        wait-at-least 500 reason="let the page go and hang"
+        text "css=body" as=never
+        expect "${never}" contains ""
+    }
+}

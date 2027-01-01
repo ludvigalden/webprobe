@@ -1,0 +1,15 @@
+// Of a page that never stops going on there is no picture whose animations
+// were held, and the step says so, exit 3. It turns on no capture fitting
+// between two moves, 5 ms apart. It also lets the animations go on a page
+// that moved again, which must not end the run. Now and then the browser
+// leaves a document of such a page loading and answers no capture of it:
+// the step then runs out of time instead, the run kept all the same.
+probe "shot-moves-always" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/?always=0"
+        screenshot scope=viewport animations=disabled as=shot
+        expect "${shot}" contains "shot-"
+    }
+}

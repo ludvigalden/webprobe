@@ -1,0 +1,3 @@
+<!doctype html><title>blob</title><p id="said"></p>
+<iframe sandbox="allow-scripts" srcdoc="<script>fetch(URL.createObjectURL(new Blob(['mine']))).then(r=>r.text()).then(t=>parent.postMessage(t,'*'))</script>"></iframe>
+<script>onmessage = event => said.textContent = event.data</script>

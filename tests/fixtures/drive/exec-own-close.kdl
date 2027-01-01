@@ -1,0 +1,140 @@
+// A click at which a popup closes itself is made, though the browser mostly
+// has no answer left to give for it. c0 to c3 close as the button goes down,
+// which takes the answer along every time: without the mend each of them
+// waits out its step. c4 to c9 close at the click itself, which takes it
+// only now and then, so there are several.
+probe "own-close" {
+    class full
+    base "{{BASE}}"
+    timeout step-ms=10000
+    context "c0" {
+        page {
+            goto "/"
+            popup "p0" {
+                click "css=#go"
+                page "p0" {
+                    click "css=#press"
+                }
+            }
+            count "css=#go" as=n0
+            expect "${n0}" eq 1
+        }
+    }
+    context "c1" {
+        page {
+            goto "/"
+            popup "p1" {
+                click "css=#go"
+                page "p1" {
+                    click "css=#press"
+                }
+            }
+            count "css=#go" as=n1
+            expect "${n1}" eq 1
+        }
+    }
+    context "c2" {
+        page {
+            goto "/"
+            popup "p2" {
+                click "css=#go"
+                page "p2" {
+                    click "css=#press"
+                }
+            }
+            count "css=#go" as=n2
+            expect "${n2}" eq 1
+        }
+    }
+    context "c3" {
+        page {
+            goto "/"
+            popup "p3" {
+                click "css=#go"
+                page "p3" {
+                    click "css=#press"
+                }
+            }
+            count "css=#go" as=n3
+            expect "${n3}" eq 1
+        }
+    }
+    context "c4" {
+        page {
+            goto "/"
+            popup "p4" {
+                click "css=#go"
+                page "p4" {
+                    click "css=#click"
+                }
+            }
+            count "css=#go" as=n4
+            expect "${n4}" eq 1
+        }
+    }
+    context "c5" {
+        page {
+            goto "/"
+            popup "p5" {
+                click "css=#go"
+                page "p5" {
+                    click "css=#click"
+                }
+            }
+            count "css=#go" as=n5
+            expect "${n5}" eq 1
+        }
+    }
+    context "c6" {
+        page {
+            goto "/"
+            popup "p6" {
+                click "css=#go"
+                page "p6" {
+                    click "css=#click"
+                }
+            }
+            count "css=#go" as=n6
+            expect "${n6}" eq 1
+        }
+    }
+    context "c7" {
+        page {
+            goto "/"
+            popup "p7" {
+                click "css=#go"
+                page "p7" {
+                    click "css=#click"
+                }
+            }
+            count "css=#go" as=n7
+            expect "${n7}" eq 1
+        }
+    }
+    context "c8" {
+        page {
+            goto "/"
+            popup "p8" {
+                click "css=#go"
+                page "p8" {
+                    click "css=#click"
+                }
+            }
+            count "css=#go" as=n8
+            expect "${n8}" eq 1
+        }
+    }
+    context "c9" {
+        page {
+            goto "/"
+            popup "p9" {
+                click "css=#go"
+                page "p9" {
+                    click "css=#click"
+                }
+            }
+            count "css=#go" as=n9
+            expect "${n9}" eq 1
+        }
+    }
+}

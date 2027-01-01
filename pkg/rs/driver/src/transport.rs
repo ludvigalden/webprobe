@@ -114,6 +114,10 @@ struct Shared {
     redact: Mutex<Option<Redact>>,
     /// The sessions whose page lost its renderer.
     crashed: Mutex<BTreeSet<String>>,
+    /// The sessions the browser let go: their page, frame or worker closed.
+    closed: Mutex<BTreeSet<String>>,
+    /// How many documents each session's page has gone to.
+    documents: Mutex<HashMap<String, u64>>,
     /// What ends a wait for a page's answer before its deadline.
     cancel: Mutex<Option<crate::cancel::Cancel>>,
     /// When the step that runs is to end, where the document says so.
@@ -146,6 +150,8 @@ pub struct Sent {
     method: String,
     /// Whether a page is to answer, and not the browser itself.
     page: bool,
+    /// The session it was asked of.
+    session: Option<String>,
     /// The page's session, where a script of webprobe's is to run in it.
     runs_in: Option<String>,
     wait: Receiver<Reply>,
@@ -164,6 +170,13 @@ struct Limit {
 /// that runs, and no wait for one that hangs.
 const CANCELLED_GRACE: Duration = Duration::from_millis(500);
 
+/// What is said of a page that closed with a command unanswered.
+pub(crate) const CLOSED: &str = "the page closed and did not answer";
+
+/// How long a page's answer may still come once the page went to another
+/// document: a capture asked of the one that is gone mostly never does.
+const LEFT_GRACE: Duration = Duration::from_secs(1);
+
 impl Sent {
     /// Whether the page that is to run the script lost its renderer.
     fn crashed(&self) -> bool {
@@ -173,9 +186,25 @@ impl Sent {
             .is_some_and(|session| crashed.contains(session))
     }
 
+    /// Whether the page that is to answer was closed.
+    fn closed(&self) -> bool {
+        let closed = self.shared.closed.lock().unwrap();
+        self.session
+            .as_ref()
+            .is_some_and(|session| closed.contains(session))
+    }
+
+    /// Whether the page is at another document than its `stands`th.
+    fn left(&self, stands: Option<u64>) -> bool {
+        stands
+            .zip(self.session.as_ref())
+            .is_some_and(|(stands, session)| documents(&self.shared, session) != stands)
+    }
+
     /// The reply, awaited to the deadline, or to shortly after the run is
-    /// cancelled or the page crashed where a page is to give it.
-    fn answer(&self, deadline: Duration) -> Result<Reply, RecvTimeoutError> {
+    /// cancelled, or the page crashed, closed or left the document it is
+    /// asked of (its `stands`th), where a page is to give it.
+    fn answer(&self, deadline: Duration, stands: Option<u64>) -> Result<Reply, RecvTimeoutError> {
         let cancel = self.shared.cancel.lock().unwrap().clone();
         let Some(cancel) = cancel.filter(|_| self.page) else {
             return self.wait.recv_timeout(deadline);
@@ -183,10 +212,15 @@ impl Sent {
         let slice = Duration::from_millis(50);
         let mut left = deadline;
         let mut seen = false;
+        let mut moved = false;
         loop {
-            if !seen && (cancel.tripped() || self.crashed()) {
+            if !seen && (cancel.tripped() || self.crashed() || self.closed()) {
                 seen = true;
                 left = left.min(CANCELLED_GRACE);
+            }
+            if !moved && self.left(stands) {
+                moved = true;
+                left = left.min(LEFT_GRACE);
             }
             let started = Instant::now();
             match self.wait.recv_timeout(slice.min(left)) {
@@ -203,6 +237,11 @@ impl Sent {
     /// The command's reply, within `deadline` from now, or by shortly after
     /// the end of a step whose limit the document sets.
     pub fn wait(self, deadline: Duration) -> Result<Value, Error> {
+        self.wait_at(deadline, None)
+    }
+
+    /// The same, of a page that is to stand at its `stands`th document.
+    fn wait_at(self, deadline: Duration, stands: Option<u64>) -> Result<Value, Error> {
         let limit = *self.shared.limit.lock().unwrap();
         let written = limit.filter(|limit| self.page && limit.written);
         let deadline = written.map_or(deadline, |limit| {
@@ -210,8 +249,9 @@ impl Sent {
             deadline.min(left + CANCELLED_GRACE)
         });
         let asked = Instant::now();
-        let answer = self.answer(deadline);
+        let answer = self.answer(deadline, stands);
         self.shared.slots.lock().unwrap().remove(&self.id);
+        let closed = self.closed();
         let method = self.method;
         match answer {
             Ok(Ok(value)) => Ok(value),
@@ -220,6 +260,9 @@ impl Sent {
             // met it.
             Ok(Err(Ended::Rejected(why))) => Err(Error::Protocol(format!("{method}: {why}"))),
             Ok(Err(Ended::Ended(why))) => Err(Error::BackendCrashed(why)),
+            Err(RecvTimeoutError::Timeout) if closed => {
+                Err(Error::Protocol(format!("{method}: {CLOSED}")))
+            }
             Err(RecvTimeoutError::Timeout) => Err(Error::CallDeadline(format!(
                 "{method} answered nothing within {} ms",
                 deadline.min(asked.elapsed()).as_millis()
@@ -265,6 +308,8 @@ impl Transport {
             refused: Mutex::new(HashMap::new()),
             redact: Mutex::new(None),
             crashed: Mutex::new(BTreeSet::new()),
+            closed: Mutex::new(BTreeSet::new()),
+            documents: Mutex::new(HashMap::new()),
             cancel: Mutex::new(None),
             limit: Mutex::new(None),
         });
@@ -398,6 +443,7 @@ impl Transport {
             id,
             method: method.to_owned(),
             page: session_id.is_some() || page_proxy.is_some(),
+            session: session_id.map(str::to_owned),
             runs_in: session_id
                 .filter(|_| method.starts_with("Runtime."))
                 .map(str::to_owned),
@@ -410,6 +456,31 @@ impl Transport {
     /// receiver ends when the transport does.
     pub fn subscribe(&self, method: &str) -> Receiver<Event> {
         self.subscribe_with(method, None)
+    }
+
+    /// One command asked of the document a page stands at, its
+    /// `stands`th: it is not waited for long once the page is at another.
+    pub(crate) fn call_at(
+        &self,
+        method: &str,
+        params: Value,
+        session: &str,
+        stands: u64,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
+        self.send(method, params, Some(session))?
+            .wait_at(deadline, Some(stands))
+    }
+
+    /// How many documents the page of `session` has gone to: another number
+    /// than before says that it stands at another one.
+    pub(crate) fn documents(&self, session: &str) -> u64 {
+        documents(&self.shared, session)
+    }
+
+    /// Whether the browser let `session` go: its page was closed.
+    pub(crate) fn closed(&self, session: &str) -> bool {
+        self.shared.closed.lock().unwrap().contains(session)
     }
 
     /// Whether the page of `session` lost its renderer.
@@ -555,6 +626,11 @@ impl Transport {
 /// console line, script result, response body or screenshot, and one
 /// past the limit ends the connection and with it the run.
 const MESSAGE_MAX: usize = 256 * 1024 * 1024;
+
+fn documents(shared: &Shared, session: &str) -> u64 {
+    let documents = shared.documents.lock().unwrap();
+    documents.get(session).copied().unwrap_or_default()
+}
 
 fn shared_dead(shared: &Shared) -> Option<String> {
     shared.dead.lock().unwrap().clone()
@@ -841,6 +917,21 @@ fn dispatch(shared: &Shared, text: &str) {
         && let Some(session) = &event.session_id
     {
         shared.crashed.lock().unwrap().insert(session.clone());
+    }
+    if event.method == "Target.detachedFromTarget"
+        && let Some(session) = event.params.get("sessionId").and_then(Value::as_str)
+    {
+        // Said closed before its count goes: a count of none is read as a
+        // move otherwise.
+        shared.closed.lock().unwrap().insert(session.to_owned());
+        shared.documents.lock().unwrap().remove(session);
+    }
+    if event.method == "Page.frameNavigated"
+        && event.params.pointer("/frame/parentId").is_none()
+        && let Some(session) = &event.session_id
+    {
+        let mut documents = shared.documents.lock().unwrap();
+        *documents.entry(session.clone()).or_default() += 1;
     }
     // A page that loads again has a new renderer.
     if matches!(

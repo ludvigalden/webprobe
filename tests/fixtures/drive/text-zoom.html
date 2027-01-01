@@ -10,5 +10,10 @@ html { font-size: 16px; }
 </head>
 <body>
 <div id="zoombox"></div>
+<script>
+// Says in the page itself that the zoom is on, for a wait to see.
+new ResizeObserver(([box]) => box.target.classList.toggle("zoomed", box.contentRect.width > 600))
+  .observe(document.getElementById("zoombox"));
+</script>
 </body>
 </html>
